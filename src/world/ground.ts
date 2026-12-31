@@ -97,6 +97,8 @@ export class Ground {
       geometry.setAttribute('surface', new THREE.BufferAttribute(new Uint8Array(count * 4), 4, true));
       geometry.setAttribute('cover', new THREE.BufferAttribute(new Uint8Array(count * 4), 4, true));
       const mesh = new THREE.Mesh(geometry, PRIMER);
+      // Last of the solid things: ground behind grass, trees and rocks is then never shaded.
+      mesh.renderOrder = 1;
       mesh.receiveShadow = true;
       mesh.visible = false;
       mesh.matrixAutoUpdate = false;

@@ -160,7 +160,7 @@ export class SceneryLibrary {
       herb: { cell: 'leaves', height: 0.3, width: 0.62 },
       stone: { geometry: g(boulder('boulderB', 1)), material: 'rock', cap: 500 },
     };
-    this.tuftPlanes = 3;
+    this.tuftPlanes = low ? 2 : 3;
 
     const { materials } = ctx.render;
     // Odd base colours keep these private even if the library caches by options.

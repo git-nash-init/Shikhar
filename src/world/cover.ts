@@ -19,11 +19,11 @@ import { COLS, COLUMN_U, HALF_COLS, span, type TerrainField } from './terrain';
 export const TILE = 6;
 /** Numbers per plant: kind, x, y, z, yaw, width, height, rank, r, g, b. */
 const STRIDE = 11;
-/** `tries` is how many places are looked at per frame; `lens` clears plants from right in front of the camera. */
-const TIERS: Record<QualityTier, { reach: number; density: number; tries: number; lens: number }> = {
-  low: { reach: 19, density: 0.72, tries: 40, lens: 2.2 },
-  medium: { reach: 26, density: 0.85, tries: 110, lens: 1.6 },
-  high: { reach: 38, density: 1, tries: 320, lens: 0 },
+/** `tries` is how many places are looked at per frame; `lens` clears plants from right in front of the camera; `family` is how many young tufts crowd around each one, which is mostly layer upon layer of the same grass. */
+const TIERS: Record<QualityTier, { reach: number; density: number; tries: number; lens: number; family: number }> = {
+  low: { reach: 19, density: 0.72, tries: 40, lens: 2.6, family: 1 },
+  medium: { reach: 26, density: 0.85, tries: 110, lens: 1.6, family: 2 },
+  high: { reach: 38, density: 1, tries: 320, lens: 0, family: 3 },
 };
 const TRIES = 230;
 /** A plant of the highest rank sinks away at this share of the reach before the first. */
@@ -49,6 +49,8 @@ export class TilePlan {
   /** Numbers written so far. */
   length = 0;
   done = true;
+  /** The most young tufts around one. */
+  family = 3;
   /** Reads the finished terrain mesh instead of working its colours out again. */
   sample: GroundSample | null = null;
   private field!: TerrainField;
@@ -226,7 +228,7 @@ export class TilePlan {
     if (pick > 0.86 && dry > 0.42) this.put('seedGrass', x, z, yaw, 0.5 + tall * 0.5, tall * 1.05, rank, light, 0.7);
     else this.put('grass', x, z, yaw, tall * (0.9 + 0.4 * size), tall, rank, light, 0.8);
     // Younger tufts crowd around it, leaning on what is already known about the spot.
-    const family = clump > 0.25 || shelter > 0.4 ? 3 : 2;
+    const family = Math.min(this.family, clump > 0.25 || shelter > 0.4 ? 3 : 2);
     for (let k = 1; k <= family; k++) {
       const turn = yaw + k * 2.4;
       const off = 0.16 + 0.2 * tall + 0.05 * k;
@@ -354,6 +356,9 @@ export class GroundCover {
   private before = new Int32Array(COVER_KINDS.length);
   /** A `side` x `side` window; tile (i, j) always sits at (i mod side, j mod side). */
   private tiles: Tile[] = [];
+  /** The tiles from near to far, and how far each is from the camera. */
+  private order = new Uint16Array(0);
+  private away = new Float32Array(0);
   private side = 0;
   private waiting = 0;
   private plan = new TilePlan();
@@ -422,6 +427,8 @@ export class GroundCover {
     const size = Math.min(TRIES, Math.ceil((TRIES * density) / THIN)) * STRIDE * 2;
     this.tiles = [];
     for (let k = 0; k < this.side * this.side; k++) this.tiles.push({ i: 1e9, j: 1e9, y: 0, length: 0, drawn: false, data: new Float32Array(size) });
+    this.order = Uint16Array.from(this.tiles.keys());
+    this.away = new Float32Array(this.tiles.length);
     this.waiting = 0;
     this.planned = 0;
     this.planning = null;
@@ -483,6 +490,7 @@ export class GroundCover {
           this.planning = tile;
         }
         if (!this.planning) return finished;
+        this.plan.family = TIERS[this.tier!].family;
         this.plan.begin(this.field, this.layout, this.planning.i, this.planning.j, this.planning.data, density / THIN);
       }
       tries = this.plan.step(tries, this.watch.openings);
@@ -521,8 +529,10 @@ export class GroundCover {
     this.drawnFocus.copy(focus);
     this.drawnCamera.copy(camera);
     counts.fill(0);
+    // Nearest tiles first: what they hide is then never shaded.
+    this.sortByDistance(camera);
     for (let t = 0; t < tiles.length; t++) {
-      const tile = tiles[t];
+      const tile = tiles[this.order[t]];
       // A margin, so that turning a little further needs nothing new.
       tile.drawn = tile.length > 0 && this.inView(tile, frustum, focus, reach, 1.5);
       if (!tile.drawn) continue;
@@ -578,6 +588,21 @@ export class GroundCover {
     for (let i = 0; i < meshes.length; i++) {
       if (counts[i] || this.before[i]) commit(meshes[i], counts[i]);
       this.before[i] = counts[i];
+    }
+  }
+
+  /** An insertion sort of an order that is nearly right already; allocates nothing. */
+  private sortByDistance(camera: THREE.Vector3): void {
+    const { tiles, order, away } = this;
+    for (let t = 0; t < tiles.length; t++) away[t] = span((tiles[t].i + 0.5) * TILE - camera.x, (tiles[t].j + 0.5) * TILE - camera.z);
+    for (let a = 1; a < order.length; a++) {
+      const t = order[a];
+      let b = a - 1;
+      while (b >= 0 && away[order[b]] > away[t]) {
+        order[b + 1] = order[b];
+        b--;
+      }
+      order[b + 1] = t;
     }
   }
 

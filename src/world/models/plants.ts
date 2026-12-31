@@ -452,6 +452,9 @@ export function stump(seed: number): MeshBuilder {
   return mb;
 }
 
+/** Height, left and right edge of what is painted in the cells of grasses and flowers. */
+const TUFT_OUTLINE = [[0, 0.17, 0.8], [0.26, 0, 1], [0.66, 0, 1], [0.95, 0.2, 0.84]] as const;
+
 /** Ground cover: `planes` crossed cards leaning out from the middle, one metre wide and tall, showing a whole picture. */
 export function tuft(planes: number, lean = 0.2): MeshBuilder {
   const height = 1;
@@ -466,13 +469,23 @@ export function tuft(planes: number, lean = 0.2): MeshBuilder {
     const lx = ox * (1 + lean * 12);
     const lz = oz * (1 + lean * 12);
     const up: P3 = unit(ox * 0.8, 1, oz * 0.8);
-    mb.card(
-      [[ox - sx, -0.04, oz - sz], [ox + sx, -0.04, oz + sz], [lx + sx, height, lz + sz], [lx - sx, height, lz - sz]],
-      [up, up, up, up],
-      [[0, 0], [1, 0], [1, 1], [0, 1]],
-      // Dark where the blades crowd together at the root, so a clump sits in the ground.
-      [0.55, 0.55, 1.06, 1.06],
-    );
+    // The pictures leave the corners of their cell empty: a card cut to them costs a fifth less to fill.
+    const at = (across: number, v: number): P3 => {
+      const e = across * 2 - 1;
+      return [ox + (lx - ox) * v + sx * e, -0.04 + (height + 0.04) * v, oz + (lz - oz) * v + sz * e];
+    };
+    // Dark where the blades crowd together at the root, so a clump sits in the ground.
+    const shade = (v: number) => 0.55 + 0.51 * v;
+    for (let b = 0; b + 1 < TUFT_OUTLINE.length; b++) {
+      const [v0, l0, r0] = TUFT_OUTLINE[b];
+      const [v1, l1, r1] = TUFT_OUTLINE[b + 1];
+      mb.card(
+        [at(l0, v0), at(r0, v0), at(r1, v1), at(l1, v1)],
+        [up, up, up, up],
+        [[l0, v0], [r0, v0], [r1, v1], [l1, v1]],
+        [shade(v0), shade(v0), shade(v1), shade(v1)],
+      );
+    }
   }
   return mb;
 }
