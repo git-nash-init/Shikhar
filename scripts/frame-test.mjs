@@ -35,8 +35,11 @@ try {
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto(`http://127.0.0.1:${parent.address().port}/`);
   const frame = page.frameLocator('#f');
-  await frame.locator('[data-action="begin"]').click({ timeout: 60000 });
+  await frame.locator('[data-action="begin"]').click({ timeout: 60000, force: true });
   await page.waitForTimeout(1500);
+  // The camp itself no longer scrolls vertically; the settings sheet does.
+  await frame.locator('[data-action="settings"]').first().click({ timeout: 30000, force: true });
+  await page.waitForTimeout(1200);
   const child = page.frames().find((f) => f.url().includes(`:${gamePort}`));
   // Scroll the first scrollable panel down in steps, then back up.
   const scrolled = await child.evaluate(async () => {
