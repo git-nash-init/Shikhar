@@ -49,6 +49,10 @@ ${GLOBALS_GLSL}
 	attribute vec3 color;
 #endif
 attribute vec4 surface;
+#ifdef SK_TERRAIN
+	attribute vec4 cover;
+	varying vec4 vCover;
+#endif
 varying vec3 vObjPos;
 varying vec3 vObjNormal;
 varying vec3 vTint;
@@ -68,6 +72,9 @@ varying vec4 vSurface;
 `;
 
 const VERTEX_MAIN = /* glsl */ `
+	#ifdef SK_TERRAIN
+		vCover = cover;
+	#endif
 	vObjPos = transformed;
 	#ifdef USE_INSTANCING
 		// In metres, whatever the size of the copy.
@@ -81,6 +88,9 @@ const VERTEX_MAIN = /* glsl */ `
 
 const FRAGMENT_PARS = /* glsl */ `
 #define SK_SURFACE
+#ifdef SK_TERRAIN
+	varying vec4 vCover;
+#endif
 ${GLOBALS_GLSL}
 uniform highp sampler2DArray tDetail;
 varying vec3 vObjPos;
@@ -350,12 +360,21 @@ export const TERRAIN: SurfaceProgram = {
 	float peak = max( under.r, max( under.g, under.b ) );
 	float chroma = 1.0 - min( under.r, min( under.g, under.b ) ) / peak;
 	float green = under.g / max( under.r, 1e-3 );
+	// The world says what it knows (trodden earth, litter, stones, grass); colour answers for the rest.
+	vec4 cover = clamp( vCover, 0.0, 1.0 );
+	float unknown = clamp( 1.0 - dot( cover, vec4( 1.0 ) ), 0.0, 1.0 );
 	float wTurf = smoothstep( 0.76, 0.99, green ) * smoothstep( 0.4, 0.6, chroma ) * ( 1.0 - smoothstep( 0.25, 0.6, snow ) );
 	float wStones = max( 1.0 - smoothstep( 0.34, 0.6, chroma ), wet * 0.8 ) ;
 	wTurf *= 1.0 - wStones;
 	float earth = max( 1.0 - wTurf - wStones, 0.0 );
 	float wNeedles = earth * ( 1.0 - smoothstep( 0.1, 0.16, dot( under, vec3( 0.3, 0.6, 0.1 ) ) ) );
 	float wTrail = earth - wNeedles;
+	wTurf = wTurf * unknown + cover.w * ( 1.0 - wet );
+	wNeedles = wNeedles * unknown + cover.y * ( 1.0 - wet );
+	wTrail = wTrail * unknown + cover.x;
+	// Wet stones are river pebbles; dry ones broke off the cliff and are sharp.
+	float wScree = cover.z * ( 1.0 - smoothstep( 0.05, 0.35, wet ) );
+	wStones = max( wStones * unknown, wet * 0.8 ) + cover.z - wScree;
 
 	float turn = smoothstep( 0.42, 0.58, broad.a ) * ( 1.0 - smoothstep( 60.0, 90.0, dist ) );
 	// Tiles grow with distance: up close grains, far away patches.
@@ -378,6 +397,7 @@ export const TERRAIN: SurfaceProgram = {
 	SK_SOIL( wTurf, ${photoIndex('meadow')}, ${scale('meadow')}, 0.74 )
 	SK_SOIL( wNeedles, ${photoIndex('forest')}, ${scale('forest')}, 0.45 )
 	SK_SOIL( wTrail, ${photoIndex('trail')}, ${scale('trail')}, 0.5 )
+	SK_SOIL( wScree, ${photoIndex('boulder')}, ${(Number(scale('boulder')) * 1.7).toFixed(4)}, 0.5 )
 	SK_SOIL( wStones, ${photoIndex('pebbles')}, ${scale('pebbles')}, 0.45 )
 	if ( total > 0.0 ) {
 		float k = 1.0 / total;
@@ -422,15 +442,15 @@ export const TERRAIN: SurfaceProgram = {
 		snowMask = smoothstep( 0.3, 0.55, snow + ( 0.5 - ledge ) * 0.55 * skNoiseAmt - cliff * 0.3 );
 	}
 	vec3 snowMean = packed > 0.5 ? SK_MEAN[ ${photoIndex('packed')} ] : SK_MEAN[ ${photoIndex('snow')} ];
-	vec3 snowCol = mix( base, vec3( 0.79, 0.83, 0.88 ), 0.7 ) * mix( vec3( 1.0 ), mix( vec3( 1.0 ), drift.color / snowMean, 0.5 ) * ( 0.93 + broad.a * 0.12 ), skNoiseAmt );
+	vec3 snowCol = mix( base, vec3( 0.71, 0.76, 0.82 ), 0.75 ) * mix( vec3( 1.0 ), mix( vec3( 1.0 ), drift.color / snowMean, 0.8 ) * mix( vec3( 0.86, 0.91, 1.0 ), vec3( 1.03, 1.02, 1.0 ), smoothstep( 0.35, 0.65, broad.a ) ), skNoiseAmt );
 
 	diffuseColor.rgb *= mix( mix( soilCol, rockCol, rockMask ), snowCol, snowMask );
 	// Long wind ripples under the scanned grain.
 	vec2 ripple = skSlope( textureGrad( tDetail, vec3( p.xz * 0.13, ${detailIndex('snow')}.0 ), dx * 0.13, dy * 0.13 ) );
 	skGrad = mix( soilGrad * 0.85, face.grad * 1.05, rockMask );
-	skGrad = mix( skGrad, drift.grad * 0.6 - vec3( ripple.x, 0.0, ripple.y ) * 0.55 + skGrad * 0.1, snowMask );
+	skGrad = mix( skGrad, drift.grad * 1.0 - vec3( ripple.x, 0.0, ripple.y ) * 1.0 + skGrad * 0.1, snowMask );
 	float dry = mix( mix( mix( soilRough, 1.0, 0.4 ), face.rough, rockMask ), 0.35 + drift.rough * 0.45, snowMask );
-	skAo *= mix( 1.0, mix( mix( soilAo, face.ao, rockMask ), mix( 1.0, drift.ao, 0.5 ), snowMask ), skAoAmt * 0.9 );
+	skAo *= mix( 1.0, mix( mix( soilAo, face.ao, rockMask ), mix( 1.0, drift.ao, 0.8 ), snowMask ), skAoAmt * 0.9 );
 
 	// Wet banks: water fills the hollows first, darkens the ground and shines.
 	float film = smoothstep( 0.1, 0.75, wet * 1.25 - ( mix( soilHigh, face.height, rockMask ) - 0.5 ) * 0.6 ) * ( 1.0 - snowMask );
@@ -446,10 +466,26 @@ export const TERRAIN: SurfaceProgram = {
   lighting: SNOW_LIGHTING,
 };
 
-/** A scan wrapped around a prop. `wanted` is the colour the mix is pulled to. */
-const WRAP = (name: PhotoName, opts: { amount: number; relief: number; stretch?: string; extra?: string }) => /* glsl */ `
-	SkScan s = skProjectScan( ${photoIndex(name)}.0, vObjPos * ${opts.stretch ?? scale(name)}, skN );
-	diffuseColor.rgb = skTowards( s.color, ${photoIndex(name)}, diffuseColor.rgb * skTint, ${opts.amount.toFixed(3)} );
+/**
+ * A scan wrapped around a prop. The mesh's colour is a tint of the scan: 1 is the scan
+ * as photographed. Tints are kept from bleaching the scan or painting over its hue.
+ */
+const WRAP = (name: PhotoName, opts: { gain: readonly [number, number, number]; relief: number; close?: number; extra?: string }) => /* glsl */ `
+	SkScan s = skProjectScan( ${photoIndex(name)}.0, vObjPos * ${scale(name)}, skN );
+	vec3 wrapTint = skTint * vec3( ${opts.gain.map((v) => v.toFixed(3)).join(', ')} );
+	float wrapLuma = dot( wrapTint, vec3( 0.3, 0.6, 0.1 ) );
+	wrapTint = mix( vec3( wrapLuma ), wrapTint, 0.6 ) * min( 1.0, 1.3 / max( wrapLuma, 1e-3 ) );
+	#ifndef SK_CHEAP
+		// Close up the same scan returns at grain size, so big faces never go blurry.
+		float close = ( 1.0 - smoothstep( 5.0, 15.0, vViewPosition.z ) ) * ${(opts.close ?? 0).toFixed(2)};
+		if ( close > 0.01 ) {
+			SkScan grain = skProjectScan( ${photoIndex(name)}.0, vObjPos.yzx * ${(Number(scale(name)) * 4.3).toFixed(4)}, skN.yzx );
+			s.color *= mix( vec3( 1.0 ), clamp( grain.color / SK_MEAN[ ${photoIndex(name)} ], 0.3, 2.2 ), close * 0.6 );
+			s.grad += grain.grad.zxy * close * 0.75;
+			s.ao *= mix( 1.0, grain.ao, close * 0.6 );
+		}
+	#endif
+	diffuseColor.rgb = mix( SK_MEAN[ ${photoIndex(name)} ], s.color, skNoiseAmt ) * wrapTint;
 	skRough = s.rough;
 	skGrad = s.grad * ${opts.relief.toFixed(3)};
 	skAo *= mix( 1.0, s.ao, skAoAmt * 0.9 );
@@ -459,21 +495,23 @@ const WRAP = (name: PhotoName, opts: { amount: number; relief: number; stretch?:
 const ROCK: SurfaceProgram = {
   key: 'rock',
   surface: WRAP('boulder', {
-    amount: 0.55,
-    relief: 1.25,
+    gain: [1, 1, 1],
+    relief: 1.35,
+    close: 1,
     // Lichen and old damp on what faces the sky.
     extra: /* glsl */ `
 	vec4 patches = skTex( ${detailIndex('ground')}.0, vObjPos.xz * 0.31 + vObjPos.y * 0.17 );
 	float lichen = smoothstep( 0.52, 0.66, patches.a ) * smoothstep( 0.1, 0.75, skN.y ) * skNoiseAmt;
-	diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 0.62, 0.66, 0.5 ), lichen * 0.75 );`,
+	diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 0.62, 0.66, 0.5 ), lichen * 0.75 );
+	diffuseColor.rgb *= mix( 1.0, 0.8 + patches.b * 0.4, skNoiseAmt );`,
   }),
 };
 const STONE: SurfaceProgram = {
   key: 'stone',
-  surface: WRAP('masonry', { amount: 0.4, relief: 1.1 }) + 'skRough = mix( skRough, 1.0, 0.45 );',
+  surface: WRAP('masonry', { gain: [1, 1, 1], relief: 1.1, close: 0.6 }) + 'skRough = mix( skRough, 1.0, 0.45 );',
 };
-const BARK: SurfaceProgram = { key: 'bark', surface: WRAP('bark', { amount: 0.5, relief: 1.2 }) };
-const WOOD: SurfaceProgram = { key: 'wood', surface: WRAP('planks', { amount: 0.5, relief: 1.0 }) + 'skRough = mix( skRough, 1.0, 0.25 );' };
+const BARK: SurfaceProgram = { key: 'bark', surface: WRAP('bark', { gain: [1, 1, 1], relief: 1.2 }) };
+const WOOD: SurfaceProgram = { key: 'wood', surface: WRAP('planks', { gain: [1, 1, 1], relief: 1.0 }) + 'skRough = mix( skRough, 1.0, 0.25 );' };
 const SNOW: SurfaceProgram = {
   key: 'snow',
   surface: /* glsl */ `
@@ -603,7 +641,9 @@ export function createMaterialSystem(detail: THREE.IUniform<THREE.DataArrayTextu
     material.defines = { ...material.defines, ...program.defines };
     if (cheap) material.defines.SK_CHEAP = 1;
     material.customProgramCacheKey = () => `shikhar:${program.key}`;
-    material.onBeforeCompile = (shader) => {
+    const before = material.onBeforeCompile;
+    material.onBeforeCompile = (shader, renderer) => {
+      before.call(material, shader, renderer);
       shader.uniforms.uSk = { value: globals };
       shader.uniforms.tDetail = detail;
       shader.uniforms.tScanColor = scans.color;
@@ -705,8 +745,6 @@ export function createMaterialSystem(detail: THREE.IUniform<THREE.DataArrayTextu
         opacity: opts.opacity ?? 1,
         flatShading: opts.flatShading ?? false,
       });
-      // The world's campfire is two see-through glowing cones; fire.ts draws the flames instead.
-      if (opts.transparent && (opts.emissiveIntensity ?? 1) >= 2 && (opts.opacity ?? 1) >= 0.75 && opts.roughness === 1) material.visible = false;
       return material;
     },
   };

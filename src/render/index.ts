@@ -60,12 +60,11 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
   const sky = new SkySystem(detail, bufferType, skyPhotos);
   const groundAt = (x: number, z: number) => ctx.world?.heightAt(x, z) ?? Number.NaN;
   const particles = new ParticleSystem(detail, TIERS.high.burstParticles, TIERS.high.ambientParticles, groundAt);
-  const fire = new FireSystem(ctx, detail);
+  const fire = new FireSystem(ctx);
   const post = new PostChain(bufferType, detail);
   const water = new WaterSystem(materials, groundAt);
   scene.add(sky.mesh);
   for (const object of particles.objects) scene.add(object);
-  for (const object of fire.objects) scene.add(object);
   const mirrorHidden: THREE.Object3D[] = [...particles.objects];
 
   const layers = new Map<RealismLayer, boolean>(REALISM_LAYERS.map((layer) => [layer, true]));
@@ -355,7 +354,7 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       particles.update(env, dt, running('particles'), camera.position);
       fire.update(dt, camera, smoke);
       // The world gives the low tier no point light at its fires.
-      const firelight = tier === 'low' ? fire.heat.strength : 0;
+      const firelight = tier === 'low' ? fire.glow : 0;
       globals[G.fire] = fire.heat.at.x;
       globals[G.fire + 1] = fire.heat.at.y + 0.9;
       globals[G.fire + 2] = fire.heat.at.z;
@@ -426,7 +425,6 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
       water.dispose();
       particles.dispose();
-      fire.dispose();
       sky.dispose();
       skyPhotos.dispose();
       scans.dispose();

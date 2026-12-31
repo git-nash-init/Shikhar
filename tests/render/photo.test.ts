@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { skyLevelAt } from '../../src/render/environment';
-import { createMaterialSystem } from '../../src/render/materials';
 import { BURSTS, ParticleSystem } from '../../src/render/particles';
 import { PHOTO_SKIES, PHOTO_SURFACES } from '../../src/render/photoAssets';
 import { photoIndex } from '../../src/render/photoTextures';
@@ -79,14 +78,5 @@ describe('particles', () => {
       }
       system.dispose();
     }
-  });
-});
-
-describe('campfire material', () => {
-  it('hides only the see-through flame cones', () => {
-    const { library } = createMaterialSystem({ value: null as unknown as THREE.DataArrayTexture }, { color: { value: null }, data: { value: null } });
-    expect(library.standard({ color: 0x401000, emissive: 0xff6a1a, emissiveIntensity: 2.2, roughness: 1, transparent: true, opacity: 0.78 }).visible).toBe(false);
-    expect(library.standard({ color: 0xffffff, emissive: 0xffaa55, emissiveIntensity: 3 }).visible).toBe(true);
-    expect(library.standard({ color: 0xffffff, transparent: true, opacity: 0.5 }).visible).toBe(true);
   });
 });

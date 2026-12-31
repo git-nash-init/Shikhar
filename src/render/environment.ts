@@ -283,7 +283,7 @@ export class EnvironmentModel {
     // Beams need something in the air and a sun that comes in from the side.
     this.beams = (0.05 + evening * 0.14 + mist * 0.36) * lerp(0.75, 1.25, clamp(biomeMix[2] + biomeMix[3] * 0.5, 0, 1)) * lerp(1, 0.15, dimmed) * key.strength;
     // Snow fields are a light meter's 'overexposed': stop down.
-    this.exposure *= lerp(1, 0.66, this.glacier * (1 - this.night));
+    this.exposure *= lerp(1, 0.58, this.glacier * (1 - this.night));
 
     this.fogFar = this.visibility * 1.1;
     this.fogNear = this.visibility * lerp(0.12, 0.02, clamp(mist + blizzard + snow * 0.6, 0, 1));
