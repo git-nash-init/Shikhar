@@ -58,13 +58,16 @@ await tap('set-out');
 await page.waitForFunction(() => window.__shikhar.flow.state === 'run', null, { timeout: 60000 });
 await wait(800);
 const coach = () => run(`document.querySelector('.sk-tutorial.is-on .sk-coach small')?.textContent ?? null`);
+// Steps count game time, which a software renderer plays more slowly than the clock on the wall.
+const step = (n) =>
+  page.waitForFunction((v) => parseInt(document.querySelector('.sk-tutorial.is-on .sk-coach small')?.textContent ?? '0', 10) >= v, n, { timeout: 12000 }).catch(() => {});
 check('tutorial shows step 1', (await coach()) === '1 / 8', await coach());
 
 // Joystick hold.
 const z0 = await run(`window.__shikhar.player.position.z`);
 await down(1, 160, 250);
 await move(1, 160, 160);
-await wait(1800);
+await step(2);
 let i = await input();
 check('joystick forward', i.y > 0.95 && Math.abs(i.x) < 0.05, JSON.stringify(i));
 const z1 = await run(`window.__shikhar.player.position.z`);
@@ -85,9 +88,10 @@ check('tutorial advanced past look', (await coach()) === '3 / 8', await coach())
 // Sprint held with another finger.
 const [sx, sy] = await centre('sprint');
 await down(2, sx, sy);
-await wait(1500);
+await wait(300);
 i = await input();
 check('move + sprint together', i.sprint && i.y > 0.95);
+await step(4);
 await up(2);
 await wait(200);
 i = await input();

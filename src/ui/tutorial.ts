@@ -1,5 +1,6 @@
 /** First-run coach marks. They wait for the player and never block the controls. */
-import { classToggler, h } from './dom';
+import { classToggler, h, iconEl } from './dom';
+import type { IconName } from './icons';
 import type { Kit } from './kit';
 import { TUTORIAL_STEPS, TutorialProgress, type TutorialStep } from './logic';
 import type { ControlId, TouchControls } from './touch';
@@ -10,6 +11,17 @@ const BUTTON_FOR: Partial<Record<TutorialStep, ControlId>> = {
   attack: 'attack',
   dodge: 'dodge',
   tea: 'tea',
+};
+
+const ICON_FOR: Record<TutorialStep, IconName> = {
+  move: 'trail',
+  look: 'eye',
+  sprint: 'sprint',
+  jump: 'jump',
+  attack: 'axe',
+  dodge: 'roll',
+  tea: 'tea',
+  meters: 'heart',
 };
 
 export class Tutorial {
@@ -58,6 +70,7 @@ export class Tutorial {
 
   hide(): void {
     this.visible(false);
+    this.element.parentElement?.classList.remove('has-coach');
     this.touch.highlight(null);
     this.shown = null;
   }
@@ -93,11 +106,11 @@ export class Tutorial {
         ? h(
             'ul',
             '',
-            h('li', 'is-health', kit.t('ui.tut.health')),
-            h('li', 'is-warmth', kit.t('ui.tut.warmth')),
-            h('li', 'is-stamina', kit.t('ui.tut.stamina')),
+            h('li', 'is-health', iconEl('heart'), kit.t('ui.tut.health')),
+            h('li', 'is-warmth', iconEl('flame'), kit.t('ui.tut.warmth')),
+            h('li', 'is-stamina', iconEl('bolt'), kit.t('ui.tut.stamina')),
           )
-        : h('p', '', kit.t(key)),
+        : h('p', '', iconEl(ICON_FOR[step]), h('span', '', kit.t(key))),
     );
     const actions = h(
       'div',
@@ -121,5 +134,6 @@ export class Tutorial {
     }
     this.touch.highlight(BUTTON_FOR[step] ?? null);
     this.visible(true);
+    this.element.parentElement?.classList.add('has-coach');
   }
 }
