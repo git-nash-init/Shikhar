@@ -176,12 +176,12 @@ float skShade( vec3 litColor ) { return clamp( dot( litColor, vec3( 1.0 ) ) / ma
 const TRANSMISSION = (strength: string) => /* glsl */ `
 	{
 		vec3 L = skKeyDir();
-		float shade = mix( 0.3, 1.0, SK_KEY_SHADE );
+		float shade = mix( 0.2, 1.0, SK_KEY_SHADE );
 		float ndl = dot( geometryNormal, L );
 		// Light wraps around thin blades and leaks through from behind.
 		float wrap = max( ( ndl + 0.5 ) / 2.25, 0.0 ) - max( ndl, 0.0 ) * 0.4444;
 		float behind = max( dot( geometryViewDir, - normalize( L + geometryNormal * 0.35 ) ), 0.0 );
-		float through = pow( behind, 4.0 ) * 1.5 + max( - ndl, 0.0 ) * 0.55;
+		float through = pow( behind, 4.0 ) * 0.9 + max( - ndl, 0.0 ) * 0.45;
 		vec3 leafLight = diffuseColor.rgb / max( max( diffuseColor.r, max( diffuseColor.g, diffuseColor.b ) ), 0.05 );
 		vec3 through3 = mix( diffuseColor.rgb, leafLight * leafLight * 0.24, 0.55 );
 		reflectedLight.directDiffuse += skSssAmt * shade * skKeyColor() * RECIPROCAL_PI
