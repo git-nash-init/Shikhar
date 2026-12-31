@@ -321,11 +321,11 @@ const SNOW_LIGHTING = /* glsl */ `
 			// Sparkle: single grains flash when their random facet meets the half vector.
 			float near = 1.0 - smoothstep( 6.0, 22.0, vViewPosition.z );
 			if ( near > 0.0 && skRoughAmt > 0.0 ) {
-				vec2 cell = floor( vObjPos.xz * 70.0 );
+				vec2 cell = floor( vObjPos.xz * 130.0 );
 				float h = skHash( cell );
 				vec3 facet = normalize( vec3( skHash( cell + 17.0 ), skHash( cell + 31.0 ), skHash( cell + 47.0 ) ) * 2.0 - 1.0 + geometryNormal * 1.6 );
 				float flash = pow( max( dot( facet, normalize( L + geometryViewDir ) ), 0.0 ), 90.0 );
-				reflectedLight.directSpecular += skSnow * near * shade * step( 0.8, h ) * flash * skKeyColor() * 2.6;
+				reflectedLight.directSpecular += skSnow * near * shade * step( 0.9, h ) * flash * skKeyColor() * 2.2;
 			}
 		#endif
 	}
