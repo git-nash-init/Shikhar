@@ -14,7 +14,7 @@ import { COVER_KINDS, type CoverKind, type SceneryLibrary } from './library';
 import { cellUv } from './models/atlas';
 import { tuft } from './models/plants';
 import { linear, shadeVertex, shaded } from './shading';
-import { COLS, COLUMN_U, HALF_COLS, type TerrainField } from './terrain';
+import { COLS, COLUMN_U, HALF_COLS, span, type TerrainField } from './terrain';
 
 export const TILE = 6;
 /** Numbers per plant: kind, x, y, z, yaw, width, height, rank, r, g, b. */
@@ -133,7 +133,7 @@ export class TilePlan {
     const river = field.riverDistance(x, z);
     if (river < 0.15) return;
     // Trodden ground: nothing in the middle, stragglers at the edge.
-    const worn = spec.camp ? Math.min(smoothstep(3.6, 8.5, Math.hypot(x, z)), 0.25 + 0.75 * smoothstep(1, 2.6, a)) : smoothstep(1.15, 3, a + 0.5 * noise.get(x * 0.5, z * 0.5));
+    const worn = spec.camp ? Math.min(smoothstep(3.6, 8.5, span(x, z)), 0.25 + 0.75 * smoothstep(1, 2.6, a)) : smoothstep(1.15, 3, a + 0.5 * noise.get(x * 0.5, z * 0.5));
     // Stones sit in the trodden earth and line its edges, sunk to their shoulders.
     const verge = spec.camp || wG > 0.4 ? 0 : 1 - Math.min(1, Math.abs(a - 1.75) / 0.9);
     if (roll > 0.985 - 0.12 * Math.max(0, verge) && a < 3 && !spec.camp && wG <= 0.4 && !hitsPad(field, x, z) && field.deckAt(x, z) !== field.deckAt(x, z) && !(openings.length && inOpening(openings, x, z))) {
@@ -189,7 +189,7 @@ export class TilePlan {
     const clump = smoothstep(0.28, 0.72, heart + 0.18 * patch);
     // It is left standing against rocks and trunks, and along the lip of the trail.
     const shelter = clamp(shadeHere * 0.7 + Math.max(0, verge) * 0.45, 0, 1);
-    const lush = (wV * (0.72 + 0.4 * patch) + wF * (0.42 + 0.7 * patch) + wR * (0.4 + 0.6 * patch)) * (0.34 + 0.9 * Math.max(clump, shelter)) * Math.max(worn, verge > 0.35 ? 0.4 : 0) * (1 - rock) * (1 - smoothstep(0.75, 1.15, slope) * 0.6);
+    const lush = (wV * (0.94 + 0.3 * patch) + wF * (0.64 + 0.6 * patch) + wR * (0.62 + 0.55 * patch)) * (0.42 + 0.8 * Math.max(clump, shelter)) * Math.max(worn, verge > 0.35 ? 0.4 : 0) * (1 - rock) * (1 - smoothstep(0.75, 1.15, slope) * 0.6);
     if (wF > 0.3 && roll > 1 - 0.22 * wF * (0.5 + shadeHere)) {
       this.put('litter', x, z, yaw, 0.8 + size * 0.7, 1, rank, light, 0, 0.0);
       return;
@@ -234,7 +234,7 @@ export class TilePlan {
       const px = x + Math.sin(turn) * off;
       const pz = z + Math.cos(turn) * off;
       if (a < 1.6 && Math.abs(px - field.pathCenterX(pz)) < 1) continue;
-      if (river < 0.8 && field.riverDistance(px, pz) < 0.15) continue;
+      if (field.riverDistance(px, pz) < 0.15) continue;
       if (hitsPad(field, px, pz) || (openings.length && inOpening(openings, px, pz))) continue;
       this.put('grass', px, pz, turn, less * 1.25, less, Math.min(1, rank + 0.02 * k), light * (1.06 - 0.07 * k), 0.85);
     }
@@ -247,7 +247,7 @@ function hitsPad(field: TerrainField, x: number, z: number): boolean {
     // A few tufts break through the outer paving.
     if (Math.abs(z - pad.z) < pad.hz - 0.4 && Math.abs(x - field.pathCenterX(z) - pad.u) < pad.hu - 0.4) return true;
   }
-  for (const cave of caves) if (Math.hypot(x - field.pathCenterX(z) - cave.u, z - cave.z) < 5.5) return true;
+  for (const cave of caves) if (span(x - field.pathCenterX(z) - cave.u, z - cave.z) < 5.5) return true;
   return false;
 }
 
@@ -282,7 +282,7 @@ export function findOpenings(root: THREE.Object3D, skip: THREE.Object3D | null):
           corner.push(v.x, v.z);
         }
         let r = 0;
-        for (let k = 0; k < 8; k += 2) r = Math.max(r, Math.hypot(corner[k] - x, corner[k + 1] - z));
+        for (let k = 0; k < 8; k += 2) r = Math.max(r, span(corner[k] - x, corner[k + 1] - z));
         // The blades lean out about half a metre from where they stand.
         out.push(x, z, r + 0.65);
       }
@@ -391,7 +391,7 @@ export class GroundCover {
       }
     }
 
-    const moved = Math.hypot(focus.x - this.at.x, focus.z - this.at.z);
+    const moved = span(focus.x - this.at.x, focus.z - this.at.z);
     let fresh = false;
     if (tier !== this.tier) {
       this.tier = tier;
@@ -407,7 +407,7 @@ export class GroundCover {
     if (this.waiting > 0 || this.planning) dirty = this.grow(fresh ? Infinity : tries, focus, reach, density) || dirty;
 
     // Redraw when the hero has moved a step, or when a tile that is not in the buffers comes into view.
-    if (Math.hypot(focus.x - this.drawnFocus.x, focus.z - this.drawnFocus.z) > 0.6 || camera.distanceToSquared(this.drawnCamera) > 1) dirty = true;
+    if (span(focus.x - this.drawnFocus.x, focus.z - this.drawnFocus.z) > 0.6 || camera.distanceToSquared(this.drawnCamera) > 1) dirty = true;
     if (!dirty && turned) {
       for (let k = 0; k < this.tiles.length && !dirty; k++) {
         const tile = this.tiles[k];
@@ -477,7 +477,7 @@ export class GroundCover {
         for (let k = 0; k < this.tiles.length; k++) {
           const tile = this.tiles[k];
           if (tile.length >= 0) continue;
-          const d = Math.hypot((tile.i + 0.5) * TILE - focus.x, (tile.j + 0.5) * TILE - focus.z);
+          const d = span((tile.i + 0.5) * TILE - focus.x, (tile.j + 0.5) * TILE - focus.z);
           if (d >= best) continue;
           best = d;
           this.planning = tile;
@@ -509,7 +509,7 @@ export class GroundCover {
   private inView(tile: Tile, frustum: THREE.Frustum, focus: THREE.Vector3, reach: number, margin: number): boolean {
     const x = (tile.i + 0.5) * TILE;
     const z = (tile.j + 0.5) * TILE;
-    if (Math.hypot(x - focus.x, z - focus.z) > reach + TILE_RADIUS) return false;
+    if (span(x - focus.x, z - focus.z) > reach + TILE_RADIUS) return false;
     SPHERE.center.set(x, tile.y, z);
     SPHERE.radius = TILE_RADIUS + margin;
     return frustum.intersectsSphere(SPHERE);

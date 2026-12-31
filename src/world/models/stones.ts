@@ -137,7 +137,13 @@ export function sastrugi(seed: number, cols = 12, rows = 14): MeshBuilder {
     const f = w - Math.floor(w);
     const ridge = f < 0.7 ? Math.pow(f / 0.7, 1.6) : (1 - f) / 0.3;
     return [(s - 0.5) * 3.4, edge * 0.17 * ridge * (0.55 + 0.45 * Math.sin(Math.floor(w) * 2.1 + s * 6)) - 0.16 * (1 - Math.min(1, edge * 2.2)), (t - 0.5) * 2.6];
-  }, 0xffffff);
+  }, 0xe6edf6).recolor((x, _y, z, _up, out) => {
+    // The hem takes on the shade of the snow it runs into.
+    const hem = smoothstep(0.35, 1, Math.hypot(x / 1.7, z / 1.3));
+    out[0] = 1 - 0.2 * hem;
+    out[1] = 1 - 0.13 * hem;
+    out[2] = 1 - 0.05 * hem;
+  });
 }
 
 function surface(cols: number, rows: number, point: (i: number, j: number) => P3, tint: number): MeshBuilder {
@@ -194,7 +200,7 @@ export function crevasse(seed: number): { ice: MeshBuilder; snow: MeshBuilder } 
       const nn: P3[] = [[0, 0.3, -side], [0, 1, -0.1 * side], [0, 0.95, 0.3 * side], [0, 1, 0]];
       for (let k = 0; k < 3; k++) {
         // The outer slope runs into the trodden, bluer snow around it.
-        snow.paint(k < 2 ? 0xffffff : 0xdbe6f2);
+        snow.paint(k < 2 ? 0xffffff : 0xf4f8fc);
         const p = [ring(a, k), ring(b, k), ring(b, k + 1), ring(a, k + 1)];
         if (side > 0) snow.tri(p[0], p[2], p[1], nn[k], nn[k + 1], nn[k]).tri(p[0], p[3], p[2], nn[k], nn[k + 1], nn[k + 1]);
         else snow.tri(p[0], p[1], p[2], nn[k], nn[k], nn[k + 1]).tri(p[0], p[2], p[3], nn[k], nn[k + 1], nn[k + 1]);

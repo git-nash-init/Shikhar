@@ -799,7 +799,18 @@ export class LayoutBuilder {
     const tiltX = -Math.atan2(field.groundAt(x, z + 1.5) - field.groundAt(x, z - 1.5), 3);
     // Uneven ground would swallow one end.
     if (Math.abs(field.groundAt(x + c, z + n) + field.groundAt(x - c, z - n) - 2 * y) > 0.5) return;
-    this.prop('crevasse', x, y + 0.05, z, yaw, s, 6.5 * s, [1, 1, 1], tiltX, tiltZ);
+    // Nor may a hump of snow show through the dark in the middle: it lies as high as the highest of them.
+    let hump = 0;
+    for (let k = -4; k <= 4; k++) {
+      for (const off of [-0.9 * s, 0, 0.9 * s]) {
+        const px = x + (c * k) / 5 + Math.sin(yaw) * off;
+        const pz = z + (n * k) / 5 + Math.cos(yaw) * off;
+        const flat = y + ((field.groundAt(x + c, z + n) - field.groundAt(x - c, z - n)) * k) / 10 - Math.tan(tiltX) * off;
+        hump = Math.max(hump, field.groundAt(px, pz) - flat);
+      }
+    }
+    if (hump > 0.3) return;
+    this.prop('crevasse', x, y + 0.05 + hump, z, yaw, s, 6.5 * s, [1, 1, 1], tiltX, tiltZ);
     const w = 0.8;
     layout.colliders.wall(x - c * w, z - n * w, x + c * w, z + n * w, 0.9 * s, y - 3, y + 0.7);
   }

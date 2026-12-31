@@ -12,6 +12,7 @@ import { commit } from './cover';
 import { thinning } from './forest';
 import type { PropKind, PropList } from './layout';
 import type { Model } from './library';
+import { span } from './terrain';
 
 /** Ends of the near and mid tree levels, of the far trees and of the props; how much further the biggest props reach; share of outer trees kept; width of a cross-fade; how far things cast shadows. */
 export interface Reach { near: number; mid: number; far: number; prop: number; big: number; keep: number; melt: number; shadow: number }
@@ -166,7 +167,7 @@ export class Crowd {
     for (let k = 0; k < this.drawnCount; k++) {
       const i = drawn[k] % LEVEL;
       const reach = shadow + radii[i];
-      if ((Math.hypot(matrices[i * 16 + 12] - at.x, matrices[i * 16 + 14] - at.z) < reach) !== close) continue;
+      if ((span(matrices[i * 16 + 12] - at.x, matrices[i * 16 + 14] - at.z) < reach) !== close) continue;
       let level = (drawn[k] / LEVEL) | 0;
       // A full level hands over to the next coarser one.
       while (level < levels.length && counts[level] >= levels[level][0].instanceMatrix.count) level++;
