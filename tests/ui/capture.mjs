@@ -68,6 +68,11 @@ const AUDIT = (inset) => {
       if (!inScroller(el) && (r.left < inset - 1 || r.right > innerWidth - inset + 1 || r.top < 0 || r.bottom > innerHeight + 1)) bad.push(`button outside ${who(el)}`);
     }
   }
+  for (const line of layer.querySelectorAll('.sk-tile-text > *')) {
+    const edge = line.closest('.sk-tile').querySelector('.sk-tile-buy').getBoundingClientRect().left;
+    const last = Math.max(...[line, ...line.children].map((el) => el.getBoundingClientRect().right));
+    if (last > edge + 0.5 || line.scrollWidth > line.clientWidth + 1) bad.push(`tile text under its button "${line.textContent}"`);
+  }
   for (const el of layer.querySelectorAll('.sk-glass')) {
     if (seen(el) && el.scrollHeight > el.clientHeight + 2) bad.push(`overflows ${who(el)} by ${el.scrollHeight - el.clientHeight}`);
   }

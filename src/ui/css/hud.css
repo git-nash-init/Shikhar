@@ -180,3 +180,4 @@
   .sk-hud .sk-meter .sk-bar { width: 104px; }
   .sk-boss { width: 210px; }
 }
+.sk[data-state='run'].has-coach:has(.sk-coach ul) .sk-toasts { top: calc(var(--stack) + var(--below, 0px) + 112px); }
