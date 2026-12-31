@@ -1,57 +1,67 @@
-/** Pooled ground decals that show where an area attack will land and how soon. */
+/** Pooled marks on the ground that show where an area attack will land and how soon. */
 import * as THREE from 'three';
+import { GROUND_MARK_GLSL } from '../gameplay/groundMark';
 
-const RINGS = 5;
-const SLICES = 40;
+const RINGS = 3;
+const SLICES = 20;
+/** The ground under a mark is measured on this many points a side, and again after it has moved this far. */
+const GRID = 5;
+const REMEASURE = 0.3;
 
 interface Marker {
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   owner: number;
   used: boolean;
   fade: number;
+  /** Where the ground was last measured. */
   x: number;
   z: number;
+  y: number;
   heading: number;
   reach: number;
   arc: number;
+  ground: Float32Array;
 }
 
 const VERTEX = /* glsl */ `
 attribute vec2 aPolar;
-varying vec2 vPolar;
+uniform float uArc;
+uniform float uReach;
+varying vec2 vAt;
+varying float vSide;
 void main() {
-  vPolar = aPolar;
+  float a = aPolar.x * uArc;
+  vAt = vec2( sin( a ), cos( a ) ) * aPolar.y * uReach;
+  vSide = aPolar.x;
   gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
 }
 `;
 const FRAGMENT = /* glsl */ `
-varying vec2 vPolar;
+varying vec2 vAt;
+varying float vSide;
 uniform float uProgress;
 uniform float uFade;
 uniform float uCone;
 uniform float uReach;
 uniform float uWave;
 uniform float uStrength;
+${GROUND_MARK_GLSL}
 void main() {
-  float r = vPolar.y;
-  float side = abs( vPolar.x );
-  // Outline of constant width in metres.
-  float edge = smoothstep( 1.0 - 0.11 / uReach, 1.0 - 0.05 / uReach, r ) * ( 1.0 - smoothstep( 1.0 - 0.02 / uReach, 1.0, r ) );
-  float flank = uCone * smoothstep( 0.93, 0.98, side ) * smoothstep( 0.05, 0.15, r );
-  float line = max( edge, flank );
-  float fill = 1.0 - smoothstep( uProgress - 0.02, uProgress + 0.01, r );
-  float front = fill * smoothstep( uProgress - 0.14, uProgress, r );
-  // Clear in the middle so the ground stays visible; the closing front carries the timing.
-  float alpha = 0.05 + 0.1 * r * r + 0.13 * fill + 0.42 * front + 0.8 * line;
-  vec3 color = mix( vec3( 1.0, 0.1, 0.015 ), vec3( 1.0, 0.45, 0.1 ), max( front, line * 0.6 ) );
+  vec4 mark;
   if ( uWave >= 0.0 ) {
-    // Shockwave rolling outwards after a slam.
-    float w = r - uWave;
-    float wave = exp( - w * w * 90.0 );
-    color = mix( color, vec3( 1.0, 0.95, 0.88 ), wave );
-    alpha = wave * 0.95 + 0.3 * ( 1.0 - uWave ) * step( r, uWave );
+    // The blow has landed: a roll of thrown snow runs outwards.
+    float r = length( vAt ) / uReach;
+    float ragged = ( gmNoise( vAt * 2.3 ) - 0.5 ) * 0.16;
+    float w = r + ragged - uWave;
+    float wave = exp( - w * w * 60.0 ) * ( 1.0 - uWave * 0.6 );
+    float torn = 0.34 * ( 1.0 - uWave ) * step( r, uWave );
+    mark = vec4( mix( vec3( 0.045, 0.04, 0.06 ), vec3( 0.93, 0.95, 1.0 ), wave / max( wave + torn, 0.001 ) ), max( wave * 0.85, torn ) );
+  } else {
+    mark = groundMark( vAt, uReach, uProgress );
+    // The sides of a cone fade out softly.
+    mark.a *= 1.0 - uCone * smoothstep( 0.84, 1.0, abs( vSide ) );
   }
-  gl_FragColor = vec4( color * 1.25, clamp( alpha, 0.0, 0.92 ) * uFade * uStrength );
+  gl_FragColor = vec4( mark.rgb, clamp( mark.a, 0.0, 0.9 ) * uFade * uStrength );
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -71,7 +81,8 @@ export class MarkerPool {
       polygonOffsetFactor: -4,
       polygonOffsetUnits: -4,
       side: THREE.DoubleSide,
-      uniforms: { uProgress: { value: 0 }, uFade: { value: 1 }, uCone: { value: 0 }, uReach: { value: 1 }, uWave: { value: -1 }, uStrength: { value: 1 } },
+      forceSinglePass: true,
+      uniforms: { uProgress: { value: 0 }, uFade: { value: 1 }, uCone: { value: 0 }, uArc: { value: 1 }, uReach: { value: 1 }, uWave: { value: -1 }, uStrength: { value: 1 } },
     });
     const count = (RINGS + 1) * (SLICES + 1);
     const polar = new Float32Array(count * 2);
@@ -81,7 +92,10 @@ export class MarkerPool {
         const i = r * (SLICES + 1) + s;
         polar[i * 2] = (s / SLICES) * 2 - 1;
         polar[i * 2 + 1] = r / RINGS;
-        if (r < RINGS && s < SLICES) index.push(i, i + SLICES + 1, i + 1, i + 1, i + SLICES + 1, i + SLICES + 2);
+        if (r < RINGS && s < SLICES) {
+          if (r > 0) index.push(i, i + SLICES + 1, i + 1);
+          index.push(i + 1, i + SLICES + 1, i + SLICES + 2);
+        }
       }
     }
     for (let i = 0; i < size; i++) {
@@ -95,7 +109,7 @@ export class MarkerPool {
       mesh.renderOrder = 3;
       mesh.name = 'creature:marker';
       parent.add(mesh);
-      this.markers.push({ mesh, owner: -1, used: false, fade: 0, x: NaN, z: NaN, heading: 0, reach: 0, arc: 0 });
+      this.markers.push({ mesh, owner: -1, used: false, fade: 0, x: NaN, z: NaN, y: 0, heading: 0, reach: 0, arc: 0, ground: new Float32Array(GRID * GRID) });
     }
   }
 
@@ -116,35 +130,56 @@ export class MarkerPool {
     u.uProgress.value = progress;
     u.uFade.value = Math.min(1, progress * 8 + (wave >= 0 ? 1 : 0.2));
     u.uCone.value = arc >= Math.PI ? 0 : 1;
+    u.uArc.value = arc;
     u.uReach.value = reach;
     u.uWave.value = wave;
     u.uStrength.value = strength;
     marker.mesh.visible = true;
-    const moved = Math.abs(marker.x - x) + Math.abs(marker.z - z) > 0.02 || Math.abs(marker.heading - heading) > 0.01;
-    if (moved || marker.reach !== reach || marker.arc !== arc) this.drape(marker, x, z, heading, reach, arc);
+    const measure = !(Math.abs(marker.x - x) + Math.abs(marker.z - z) < REMEASURE) || marker.reach !== reach;
+    if (measure) this.measure(marker, x, z, reach);
+    if (measure || Math.abs(marker.heading - heading) > 0.02 || marker.arc !== arc) this.drape(marker, heading, reach, arc);
+    marker.mesh.position.set(x, marker.y, z);
   }
 
-  /** Lays the decal over the ground. */
-  private drape(marker: Marker, x: number, z: number, heading: number, reach: number, arc: number): void {
+  private measure(marker: Marker, x: number, z: number, reach: number): void {
     marker.x = x;
     marker.z = z;
+    marker.y = this.heightAt(x, z);
+    for (let i = 0; i < GRID; i++) {
+      for (let j = 0; j < GRID; j++) {
+        marker.ground[i * GRID + j] = this.heightAt(x + ((j / (GRID - 1)) * 2 - 1) * reach, z + ((i / (GRID - 1)) * 2 - 1) * reach) - marker.y;
+      }
+    }
+  }
+
+  /** Lays the mark over the measured ground. */
+  private drape(marker: Marker, heading: number, reach: number, arc: number): void {
     marker.heading = heading;
     marker.reach = reach;
     marker.arc = arc;
     const attribute = marker.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
     const out = attribute.array as Float32Array;
-    const y0 = this.heightAt(x, z);
-    marker.mesh.position.set(x, y0, z);
+    const { ground } = marker;
+    const half = (GRID - 1) / 2;
     let i = 0;
     for (let r = 0; r <= RINGS; r++) {
-      const d = (r / RINGS) * reach;
+      const d = r / RINGS;
       for (let s = 0; s <= SLICES; s++) {
         const angle = heading + ((s / SLICES) * 2 - 1) * arc;
         const px = Math.sin(angle) * d;
         const pz = Math.cos(angle) * d;
-        out[i++] = px;
-        out[i++] = (r === 0 ? 0 : this.heightAt(x + px, z + pz) - y0) + 0.07;
-        out[i++] = pz;
+        const gx = (px + 1) * half;
+        const gz = (pz + 1) * half;
+        const cx = Math.min(GRID - 2, Math.max(0, Math.floor(gx)));
+        const cz = Math.min(GRID - 2, Math.max(0, Math.floor(gz)));
+        const fx = gx - cx;
+        const fz = gz - cz;
+        const at = cz * GRID + cx;
+        const near = ground[at] + (ground[at + 1] - ground[at]) * fx;
+        const far = ground[at + GRID] + (ground[at + GRID + 1] - ground[at + GRID]) * fx;
+        out[i++] = px * reach;
+        out[i++] = near + (far - near) * fz + 0.1;
+        out[i++] = pz * reach;
       }
     }
     attribute.needsUpdate = true;
@@ -162,20 +197,21 @@ export class MarkerPool {
     }
   }
 
+  /** Takes every mark away; the pool itself stays for the next run. */
   clear(): void {
     for (const marker of this.markers) {
       marker.owner = -1;
       marker.x = NaN;
       marker.mesh.visible = false;
-      // Frees the GPU side; three uploads again if the pool is used in a later run.
-      marker.mesh.geometry.dispose();
-      marker.mesh.material.dispose();
     }
   }
 
   dispose(): void {
-    this.clear();
-    for (const marker of this.markers) this.parent.remove(marker.mesh);
+    for (const marker of this.markers) {
+      this.parent.remove(marker.mesh);
+      marker.mesh.geometry.dispose();
+      marker.mesh.material.dispose();
+    }
     this.markers.length = 0;
     this.material.dispose();
   }

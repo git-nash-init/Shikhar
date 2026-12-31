@@ -71,7 +71,7 @@ float cIce = step( 1.5, vSurf.z );
 float cGrain = 0.5;
 {
   // A body that brushes past the lens thins out instead of filling the screen with its hair.
-  float near = 1.0 - smoothstep( 0.9 + 1.1 * step( 0.05, vSurf.y ), 2.2 + 1.4 * step( 0.05, vSurf.y ), vViewPosition.z );
+  float near = 1.0 - smoothstep( 0.8, 1.9, vViewPosition.z );
   if ( near > 0.01 && fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) < near * 1.02 ) discard;
   float dissolve = vFx.y;
   if ( dissolve > 0.002 && cNoise( vRest * 13.0 ) < dissolve * 1.08 ) discard;
@@ -131,6 +131,48 @@ float cGrain = 0.5;
     // Snow settles on whatever faces the sky.
     float up = dot( normalize( vNormal ), ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz );
     float snow = smoothstep( 0.42, 0.72, up * ( 0.6 + 0.4 * vMore.y ) + ( cNoise( vRest * 9.0 ) - 0.5 ) * 0.55 ) * vMore.y * ( 1.0 - vSurf.x );
+    diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.88, 0.92, 0.97 ), snow * ( 0.5 + 0.5 * cFur ) );
+  }
+}
+`;
+/**
+ * The same coats on a phone: no layers, one or two look-ups of noise per pixel instead of up to eight, and
+ * the leopard's rosettes from one cell instead of eight.
+ */
+const FRAGMENT_COLOR_PLAIN = /* glsl */ `
+#include <color_fragment>
+float cFur = smoothstep( 0.015, 0.09, vSurf.y );
+float cIce = step( 1.5, vSurf.z );
+{
+  float near = 1.0 - smoothstep( 0.7, 1.5, vViewPosition.z );
+  if ( near > 0.01 && fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) < near * 1.02 ) discard;
+  // Locks of hair hang down and back; stone and ice are speckled evenly.
+  vec3 grainAt = vSurf.w > 0.05 ? vRest * 11.0 : cIce > 0.5 ? vRest * 15.0 : vRest * vec3( 44.0, 13.0, 21.0 ) + vRest.zxy * 7.0;
+  float grain = cNoise( grainAt );
+  if ( vFx.y > 0.002 && grain * 0.6 + cHash( floor( vRest * 24.0 ) ) * 0.4 < vFx.y * 1.08 ) discard;
+  diffuseColor.rgb *= 1.0 - 0.5 * vSurf.x;
+  // Single strands, only where they can be made out: further away they would only shimmer.
+  float stone = step( 0.05, vSurf.w ) * step( vSurf.y, 0.05 );
+  float close = max( cFur, stone ) * ( 1.0 - smoothstep( 5.0, 13.0, vViewPosition.z ) );
+  float strand = close > 0.01 ? cNoise( stone > 0.5 ? vRest * vec3( 37.0, 52.0, 37.0 ) : vRest * vec3( 120.0, 26.0, 78.0 ) + vec3( 0.0, grain * 2.5, vRest.x * 30.0 ) ) : 0.5;
+  diffuseColor.rgb *= mix( 1.0, 0.7 + 0.6 * grain, cFur ) * mix( 1.0, 0.52 + 0.96 * strand, close * ( 1.0 - stone ) );
+  // Weathered stone: pits, pale worn grain and lichen in broad patches.
+  diffuseColor.rgb *= mix( 1.0, 0.8 + 0.4 * strand - 0.18 * ( 1.0 - smoothstep( 0.2, 0.36, strand ) ), close * stone );
+  diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 0.86, 0.9, 0.74 ), stone * smoothstep( 0.58, 0.74, grain ) );
+  if ( vSurf.z > 0.05 && cIce < 0.5 ) {
+    vec3 p = vRest * vec3( 8.8, 9.6, 8.8 );
+    p.xz += 0.5 * mod( floor( p.y ), 2.0 );
+    vec3 g = floor( p );
+    float h = cHash( g + 0.5 );
+    float d = distance( p, g + 0.5 + 0.12 * ( vec3( h, fract( h * 7.0 ), fract( h * 13.0 ) ) - 0.5 ) ) + ( grain - 0.5 ) * 0.16;
+    float ring = smoothstep( 0.14, 0.22, d ) * ( 1.0 - smoothstep( 0.33, 0.41, d ) ) * smoothstep( 0.18, 0.4, grain + 0.25 * h );
+    diffuseColor.rgb *= 1.0 - 0.9 * ring * vSurf.z;
+  }
+  if ( cIce > 0.5 ) diffuseColor.rgb = mix( diffuseColor.rgb * ( 0.75 + 0.5 * grain ), vec3( 0.86, 0.95, 1.0 ), ( 1.0 - smoothstep( 0.0, 0.05, abs( grain - 0.5 ) ) ) * 0.6 );
+  diffuseColor.rgb *= mix( 1.0, 0.62 + 0.7 * grain, vSurf.w );
+  if ( vMore.y > 0.01 ) {
+    float up = dot( normalize( vNormal ), ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz );
+    float snow = smoothstep( 0.42, 0.72, up * ( 0.6 + 0.4 * vMore.y ) + ( grain - 0.5 ) * 0.5 ) * vMore.y * ( 1.0 - vSurf.x );
     diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.88, 0.92, 0.97 ), snow * ( 0.5 + 0.5 * cFur ) );
   }
 }
@@ -244,17 +286,17 @@ export interface CreatureMaterials {
   dispose(): void;
 }
 
-export function createCreatureMaterials(library: MaterialLibrary, shells: number): CreatureMaterials {
+export function createCreatureMaterials(library: MaterialLibrary, shells: number, plain = false): CreatureMaterials {
   // Slightly unusual colours: if the library caches by options, these instances stay ours to adjust.
   const rim = new THREE.Color(0, 0, 0);
   const uniforms = { uShell: { value: shells > 0 ? 1 / shells : 0 }, uRim: { value: rim } };
   const solid = library.standard({ color: 0xfffefd, roughness: 0.86 });
   solid.vertexColors = true;
-  patch(solid, 'creature-solid', uniforms, VERTEX_BODY, (shader) => {
+  patch(solid, plain ? 'creature-plain' : 'creature-solid', uniforms, VERTEX_BODY, (shader) => {
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <color_fragment>', FRAGMENT_COLOR)
+      .replace('#include <color_fragment>', plain ? FRAGMENT_COLOR_PLAIN : FRAGMENT_COLOR)
       .replace('#include <roughnessmap_fragment>', FRAGMENT_ROUGH)
-      .replace('#include <normal_fragment_maps>', FRAGMENT_NORMAL)
+      .replace('#include <normal_fragment_maps>', plain ? '#include <normal_fragment_maps>' : FRAGMENT_NORMAL)
       .replace('#include <opaque_fragment>', FRAGMENT_RIM)
       .replace('#include <emissivemap_fragment>', FRAGMENT_GLOW);
   });

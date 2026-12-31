@@ -233,6 +233,9 @@ class Buffers {
 }
 
 /** `detail` multiplies the mesh cell size; `hair` scales the number of tufts. */
+/** From this cell size on, eyes and balls are simplified as well. */
+const COARSE = 2.2;
+
 export function buildFigure(shape: FigureShape, detail: number, seed: number, hair = 1): FigureData {
   const jointIndex = new Map(shape.joints.map((joint, i) => [joint.name, i]));
   // Slot 0 of the skeleton carries effect values, so real joints start at 1.
@@ -245,6 +248,7 @@ export function buildFigure(shape: FigureShape, detail: number, seed: number, ha
   const rng = new Rng(seed);
   for (const group of shape.groups) buildGroup(out, group, shape, joint, detail, hair, rng.fork('group'));
   const plain = detail >= 1.5;
+  const coarse = detail >= COARSE;
   for (const spike of shape.spikes ?? []) {
     if (plain && spike.fine) continue;
     addSpike(out, spike, joint(spike.j), spike.path);
@@ -252,12 +256,12 @@ export function buildFigure(shape: FigureShape, detail: number, seed: number, ha
   }
   for (const ball of shape.balls ?? []) {
     if (plain && ball.fine) continue;
-    addBall(out, ball, joint(ball.j), ball.at);
-    if (ball.m) addBall(out, ball, joint(flipName(ball.j)), flip(ball.at));
+    addBall(out, ball, joint(ball.j), ball.at, coarse);
+    if (ball.m) addBall(out, ball, joint(flipName(ball.j)), flip(ball.at), coarse);
   }
   for (const eye of shape.eyes ?? []) {
-    addEye(out, eye, joint(eye.j), eye.at, eye.dir);
-    if (eye.m) addEye(out, eye, joint(flipName(eye.j)), flip(eye.at), flip(eye.dir));
+    addEye(out, eye, joint(eye.j), eye.at, eye.dir, coarse);
+    if (eye.m) addEye(out, eye, joint(flipName(eye.j)), flip(eye.at), flip(eye.dir), coarse);
   }
   for (const ribbon of shape.ribbons ?? []) addRibbon(out, ribbon, ribbon.path.map((p) => joint(p.j)));
 
@@ -669,7 +673,9 @@ function addSpike(out: Buffers, spike: Spike, joint: number, path: readonly V3[]
 
 const EYE_RINGS: readonly (readonly [number, 'pupil' | 'iris' | 'rim'])[] = [[0, 'pupil'], [1, 'pupil'], [1.12, 'iris'], [1.85, 'iris'], [2.1, 'rim'], [4.4, 'rim']];
 
-function addEye(out: Buffers, eye: Eye, joint: number, at: V3, dir: V3): void {
+const EYE_RINGS_PLAIN: typeof EYE_RINGS = [[0, 'pupil'], [1, 'pupil'], [1.2, 'iris'], [1.95, 'iris'], [4.2, 'rim']];
+
+function addEye(out: Buffers, eye: Eye, joint: number, at: V3, dir: V3, coarse: boolean): void {
   const forward = new THREE.Vector3(...dir).normalize();
   const u = new THREE.Vector3(0, 1, 0).addScaledVector(forward, -forward.y).normalize();
   const v = new THREE.Vector3().crossVectors(forward, u);
@@ -677,9 +683,10 @@ function addEye(out: Buffers, eye: Eye, joint: number, at: V3, dir: V3): void {
   const iris = new THREE.Color(eye.iris);
   const colors = { pupil: new THREE.Color(0x030303), iris, rim: new THREE.Color(0x0b0908) };
   const start = out.count;
-  const cols = 8;
+  const cols = coarse ? 5 : 8;
+  const rings = coarse ? EYE_RINGS_PLAIN : EYE_RINGS;
   const unit = 0.42 * (0.6 + 0.8 * (eye.pupil ?? 0.5));
-  EYE_RINGS.forEach(([step, part], ring) => {
+  rings.forEach(([step, part], ring) => {
     const a = ring < 3 ? step * unit : 0.42 * step * 0.98;
     for (let i = 0; i < cols; i++) {
       const b = (i / cols) * Math.PI * 2;
@@ -687,7 +694,7 @@ function addEye(out: Buffers, eye: Eye, joint: number, at: V3, dir: V3): void {
       out.push(at[0] + n.x * eye.r, at[1] + n.y * eye.r, at[2] + n.z * eye.r, n.x, n.y, n.z, colors[part], [part === 'iris' ? (eye.burns ? 1 : 0.65) : 0.03, 0, 0, 0], joint);
     }
   });
-  for (let r = 0; r < EYE_RINGS.length - 1; r++) {
+  for (let r = 0; r < rings.length - 1; r++) {
     for (let i = 0; i < cols; i++) {
       const a = start + r * cols + i;
       const b = start + r * cols + ((i + 1) % cols);
@@ -701,7 +708,7 @@ function addEye(out: Buffers, eye: Eye, joint: number, at: V3, dir: V3): void {
   const p2 = new THREE.Vector3().crossVectors(pole, p1);
   const lid = new THREE.Color(eye.lid);
   const first = out.count;
-  const angles = [0, 0.55, 1.0];
+  const angles = coarse ? [0, 0.95] : [0, 0.55, 1.0];
   for (const a of angles) {
     for (let i = 0; i < cols; i++) {
       const b = (i / cols) * Math.PI * 2;
@@ -762,13 +769,13 @@ function addRibbon(out: Buffers, r: Ribbon, joints: readonly number[]): void {
   }
 }
 
-function addBall(out: Buffers, ball: Ball, joint: number, at: V3): void {
+function addBall(out: Buffers, ball: Ball, joint: number, at: V3, coarse: boolean): void {
   const s = ball.s ?? [1, 1, 1];
   const c = new THREE.Color(ball.c);
   const surf = ball.surf ?? [0, 0, 0, 0];
   const start = out.count;
-  const rows = 4;
-  const cols = 6;
+  const rows = coarse ? 3 : 4;
+  const cols = coarse ? 5 : 6;
   for (let i = 0; i <= rows; i++) {
     const a = (i / rows) * Math.PI;
     for (let j = 0; j < cols; j++) {
