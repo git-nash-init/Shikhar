@@ -68,7 +68,7 @@ const FIXED: Record<AmbienceLoopId | BodyLoopId, LoopDef> = {
       { noise: 'white', filter: ['bandpass', 2400, 7], level: 0.16 },
     ],
   },
-  cold: { seconds: 2, rate: 12000, layers: [{ noise: 'white', filter: ['bandpass', 2500, 9], level: 0.22, swell: [1, 0.25] }] },
+  cold: { seconds: 2, rate: 12000, layers: [{ noise: 'white', filter: ['bandpass', 2500, 9], level: 0.16, swell: [1, 0.25] }] },
 };
 
 /** Overall level of the set-piece layers, set from offline measurements. */
