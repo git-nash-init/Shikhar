@@ -3,6 +3,7 @@
  *   ?rigtest=walk&who=tara,dorje&view=front|side|back|quarter&dist=4&t=1.2&look=1.0
  *   ?rigtest=faces&who=tara        all ten expressions side by side
  *   &expr=joy  one expression, &gaze=1 look at the camera, &fov=20 lens, &talk=1 speaking
+ *   ?rigtest=gait:7,die:1&who=tara,tara  one pose for each figure
  * Lines figures up on flat ground in one pose. Never part of the normal game.
  */
 import * as THREE from 'three';
@@ -16,6 +17,7 @@ export function startRigTest(ctx: GameContext, player: PlayerApi, materials: Fig
   const params = new URLSearchParams(location.search);
   const pose = params.get('rigtest') || 'idle';
   const faces = pose === 'faces';
+  const poses = pose.split(',');
   let who = (params.get('who') || 'tara,dorje,kabir,meher,pema,tenzin,sheru').split(',');
   const some = EXPRESSIONS.filter((_, i) => !params.has('half') || (i < 5) === (params.get('half') === '0'));
   if (faces) who = some.map(() => who[0]);
@@ -39,9 +41,9 @@ export function startRigTest(ctx: GameContext, player: PlayerApi, materials: Fig
     rig.object.rotation.y = view === 'side' ? Math.PI / 2 : view === 'back' ? Math.PI : view === 'quarter' ? 0.55 : 0;
     report[id] = rig.triangles;
     stage.add(rig.object);
-    const [main, k] = pose.split(':');
+    const [main, k] = (poses[i % poses.length]).split(':');
     if (rig instanceof HumanRig) {
-      const clips = ['air', 'slide', 'roll', 'scramble', 'gait', 'die'];
+      const clips = ['air', 'slide', 'roll', 'scramble', 'gait', 'die', 'rise', 'cheer'];
       if (clips.includes(main)) {
         rig.setClip(main as HumanClip, 0.01);
         if (main === 'gait' || main === 'scramble') rig.speed = Number(k ?? 4.8);

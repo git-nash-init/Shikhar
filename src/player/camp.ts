@@ -1,13 +1,22 @@
 /** The people around the camp fire while the menu or the camp is open. */
 import * as THREE from 'three';
+import { damp } from '../core/noise';
 import type { CharacterId, GameContext } from '../core/types';
+import type { CameraSitter } from './cameraRig';
 import { DogRig } from './dogRig';
 import { FigureMaterials, detailFor } from './figure';
 import { HumanRig } from './humanRig';
 import { angleDelta } from './movement';
+import { getHumanSpec } from './skeleton';
 
-/** Places around the fire: angle from the far side, distance. The camera sweeps the near side (-Z). */
-const SPOTS = { climber: { a: 0.32, r: 1.75 }, tenzin: { a: -0.52, r: 1.95 }, pema: { a: 1.18, r: 1.8 }, sheru: { a: -1.2, r: 2.05 } } as const;
+/**
+ * Places around the fire: angle from the far side, distance. The camera sweeps the
+ * near side (-Z) and sees +X on its left, so the climber stands right of the fire,
+ * clear of everyone, where the close framing has fire and friends behind.
+ */
+const SPOTS = { climber: { a: -0.88, r: 1.95 }, tenzin: { a: 0.02, r: 1.95 }, pema: { a: 0.98, r: 1.85 }, sheru: { a: 0.5, r: 2.5 } } as const;
+/** Way the climber faces: mostly towards the camera, a little towards the fire. */
+const CLIMBER_FACING = 3.02;
 
 export class Camp {
   active = false;
@@ -19,6 +28,12 @@ export class Camp {
   private tenzin: HumanRig | null = null;
   private sheru: DogRig | null = null;
   private time = 0;
+  /** Seconds since the climber on show changed. */
+  private fresh = 0;
+  private flames = new THREE.Vector3();
+  private distance = new THREE.Vector3();
+  private heads = { climber: new THREE.Vector3(), pema: new THREE.Vector3(), tenzin: new THREE.Vector3() };
+  private seat: CameraSitter = { position: new THREE.Vector3(), facing: 0, eyes: 1.6 };
 
   constructor(private ctx: GameContext, private materials: () => FigureMaterials) {}
 
@@ -46,20 +61,41 @@ export class Camp {
     this.tenzin.play('sit');
     this.sheru.play('sit');
     this.pema.play('idle');
+    this.flames.set(this.fire.x, this.fire.y + 0.45, this.fire.z);
+    this.head(this.pema, this.heads.pema, 1.55);
+    this.head(this.tenzin, this.heads.tenzin, 0.95);
     this.refreshClimber();
   }
 
-  refreshClimber(): void {
-    if (!this.active) return;
+  private head(rig: HumanRig, out: THREE.Vector3, up: number): void {
+    out.copy(rig.object.position);
+    out.y += up;
+  }
+
+  /** Where the close camera finds the climber. */
+  get sitter(): CameraSitter | null {
+    return this.climber ? this.seat : null;
+  }
+
+  /** Returns true when another climber took the place. */
+  refreshClimber(): boolean {
+    if (!this.active) return false;
     const id = this.ctx.save.data.selectedCharacter;
-    if (this.climber && this.climberId === id) return;
+    if (this.climber && this.climberId === id) return false;
     const change = this.climber !== null;
     this.climber?.dispose();
     this.climberId = id;
-    this.climber = new HumanRig(id, this.materials(), detailFor(this.ctx, false), 'none');
+    this.climber = new HumanRig(id, this.materials(), detailFor(this.ctx, true), 'none');
     this.place(this.climber, SPOTS.climber);
+    this.climber.object.rotation.y = CLIMBER_FACING;
+    this.climber.headShare = 0.62;
+    this.seat.position.copy(this.climber.object.position);
+    this.seat.facing = CLIMBER_FACING;
+    this.seat.eyes = 1.6 * getHumanSpec(id).scale;
+    this.head(this.climber, this.heads.climber, this.seat.eyes);
     this.climber.play(change ? 'wave' : 'idle');
-    this.time = change ? 100 : 0;
+    this.fresh = change ? 0 : 10;
+    return true;
   }
 
   private place(rig: HumanRig | DogRig, spot: { a: number; r: number }): void {
@@ -98,13 +134,44 @@ export class Camp {
     this.time += dt;
     const { climber, pema, tenzin, sheru } = this;
     if (!climber || !pema || !tenzin || !sheru) return;
+    this.fresh += dt;
+    const camera = this.ctx.render.camera.position;
     // A small round of talk: Pema, then Tenzin, then a pause.
     const turn = this.time % 26;
-    this.cue(pema, turn > 5 && turn < 11 ? 'talk' : 'idle');
-    this.cue(tenzin, turn > 12.5 && turn < 19 ? 'talk' : 'sit');
-    // The wave after a new climber is picked ends on its own.
-    if (this.time > 102.4 && this.time < 103) this.cue(climber, 'idle');
-    sheru.wag = turn > 5 && turn < 12 ? 0.9 : 0.25;
+    const pemaTalks = turn > 5 && turn < 11, tenzinTalks = turn > 12.5 && turn < 19;
+    this.cue(pema, pemaTalks ? 'talk' : 'idle');
+    this.cue(tenzin, tenzinTalks ? 'talk' : 'sit');
+
+    pema.setGaze(tenzinTalks ? this.heads.tenzin : turn < 3 ? camera : turn > 21 ? this.flames : this.heads.climber);
+    pema.setExpression(pemaTalks || turn < 3 ? 'joy' : 'calm', pemaTalks ? 0.55 : turn < 3 ? 0.4 : 0.9);
+    pema.warm = damp(pema.warm, turn > 20 ? 1 : 0, 3, dt);
+    tenzin.setGaze(pemaTalks ? this.heads.pema : tenzinTalks ? this.heads.climber : turn > 22 ? camera : this.flames);
+    tenzin.setExpression('calm', 1);
+
+    // The climber: a greeting when picked, then mostly easy company, with a look at the player now and then.
+    if (this.fresh > 2.4 && this.fresh - dt <= 2.4) climber.play('idle');
+    const beat = this.time % 19;
+    if (this.fresh < 3.6) {
+      climber.setGaze(camera);
+      climber.setExpression('joy', 0.8);
+    } else if (beat < 6.5) {
+      climber.setGaze(camera);
+      climber.setExpression(beat > 2 && beat < 5 ? 'joy' : 'calm', beat > 2 && beat < 5 ? 0.45 : 0.9);
+    } else if (beat < 10) {
+      climber.setGaze(pemaTalks ? this.heads.pema : tenzinTalks ? this.heads.tenzin : this.flames);
+      climber.setExpression('calm', 0.8);
+    } else if (beat < 13.5) {
+      // Up to the peak: the reason for coming here.
+      this.distance.set(this.fire.x + 4, this.fire.y + 5.5, this.fire.z - 14);
+      climber.setGaze(this.distance);
+      climber.setExpression('focused', 0.55);
+    } else {
+      climber.setGaze(camera);
+      climber.setExpression('calm', 1);
+    }
+    sheru.setGaze(beat < 7 ? camera : this.heads.climber);
+    sheru.setExpression(pemaTalks || this.fresh < 4 ? 'joy' : 'calm', 0.8);
+    sheru.wag = pemaTalks || this.fresh < 4 ? 0.9 : 0.25;
     climber.update(dt);
     pema.update(dt);
     tenzin.update(dt);

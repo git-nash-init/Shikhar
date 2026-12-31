@@ -175,6 +175,11 @@ export class HumanRig implements CharacterRig {
     this.gaze = point;
   }
 
+  /** World position just in front of the lips, for breath. */
+  mouth(out: THREE.Vector3): THREE.Vector3 {
+    return this.bones[B.head].localToWorld(out.set(0, 0.055, 0.15));
+  }
+
   /** The mouth keeps talking while this is true, whatever the body does. */
   get speaking(): boolean {
     return this.wantTalk;

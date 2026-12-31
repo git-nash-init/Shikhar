@@ -7,7 +7,7 @@ import type { Vec } from './meshBuilder';
 /** How finely a figure is modelled, per tier: the hero is closest to the camera. */
 export function detailFor(ctx: GameContext, hero: boolean): number {
   const tier = ctx.render.tier;
-  if (hero) return tier === 'high' ? 1.15 : tier === 'medium' ? 0.92 : 0.62;
+  if (hero) return tier === 'high' ? 1.0 : tier === 'medium' ? 0.8 : 0.55;
   return tier === 'high' ? 0.85 : tier === 'medium' ? 0.62 : 0.36;
 }
 

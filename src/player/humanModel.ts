@@ -110,8 +110,7 @@ function buildClimber(m: MeshBuilder, spec: HumanSpec): void {
 
   addFace(m, spec, faceLook);
   if (id === 'dorje') {
-    addMoustache(m, spec, pal.hair, 0.0052, 0.031, 0.0105);
-    addBeard(m, spec, { hex: pal.hair, thick: 0.0042, cheekLine: -0.08, long: 0.005, chinOnly: true });
+    addMoustache(m, spec, pal.hair, 0.0062, 0.034, 0.012);
   } else if (id === 'kabir') {
     addBeard(m, spec, { hex: shadeHex(pal.hair, 0.95), thick: 0.0062, cheekLine: -0.012, long: 0.006 });
     addMoustache(m, spec, shadeHex(pal.hair, 0.95), 0.0044, 0.0255, 0.006);
