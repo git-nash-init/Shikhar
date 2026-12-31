@@ -14,7 +14,7 @@
 .sk-lockup-sub { display: flex; align-items: center; gap: 12px; margin-top: 8px; text-shadow: 0 1px 6px rgba(2, 5, 9, 0.9); }
 .sk-logo-hi { font: 700 30px/1.2 var(--display); }
 .sk-lockup-bar { width: 1px; height: 26px; background: linear-gradient(transparent, var(--gold), transparent); }
-.sk-tagline { font-size: 15px; line-height: 1.3; }
+.sk-tagline { text-shadow: 0 1px 2px #05090e, 0 0 4px rgba(5, 9, 14, 0.9); font-size: 15px; line-height: 1.3; }
 .sk-corner { position: absolute; top: var(--t); right: var(--r); }
 .sk-corner.is-second { right: calc(var(--r) + 54px); }
 .sk-btn.sk-begin { position: absolute; right: max(28px, var(--r)); bottom: max(26px, var(--b)); min-height: 62px; padding: 0 34px 0 28px; animation: sk-rise 0.4s 0.15s var(--ease) both; }

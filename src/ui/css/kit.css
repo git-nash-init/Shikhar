@@ -149,7 +149,7 @@
 .is-still-row > .sk-pager { display: none; }
 
 /* ---- performance readout: plain text on a plain plate */
-.sk-perf { display: none; position: absolute; left: var(--l); top: calc(var(--t) + 64px); padding: 5px 9px 6px; border-radius: 8px; background: rgba(4, 7, 11, 0.84); color: #e6edf2; font: 500 11px/1.36 ui-monospace, 'Roboto Mono', 'Droid Sans Mono', monospace; white-space: pre; pointer-events: none; contain: layout paint style; }
+.sk-perf { display: none; position: absolute; left: var(--l); top: calc(var(--t) + 64px); padding: 5px 9px 6px; border-radius: 8px; background: rgba(4, 7, 11, 0.84); color: #e6edf2; font: 500 12px/1.36 ui-monospace, 'Roboto Mono', 'Droid Sans Mono', monospace; white-space: pre; pointer-events: none; contain: layout paint style; }
 .sk-perf.is-on { display: grid; }
 .sk-perf b { font-size: 16px; line-height: 1.2; }
 .sk-perf .is-good { color: #9be0ae; }

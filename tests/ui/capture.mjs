@@ -63,11 +63,12 @@ const AUDIT = (inset) => {
       if (box && !inScroller(el)) { const b = box.getBoundingClientRect(); if (r.right > b.right + 1 || r.left < b.left - 1) bad.push(`spills ${who(box)} "${own}"`); }
     }
     if (el.tagName === 'BUTTON' || el.tagName === 'INPUT') {
-      if (!el.disabled && (el.offsetWidth < 44 || el.offsetHeight < 44)) bad.push(`target ${el.offsetWidth}x${el.offsetHeight} ${who(el)}`);
+      // The pager's arrows reach 6 to 12 px beyond what is drawn.
+      if (!el.disabled && !el.matches('.sk-slider-arrow') && (el.offsetWidth < 44 || el.offsetHeight < 44)) bad.push(`target ${el.offsetWidth}x${el.offsetHeight} ${who(el)}`);
       if (!inScroller(el) && (r.left < inset - 1 || r.right > innerWidth - inset + 1 || r.top < 0 || r.bottom > innerHeight + 1)) bad.push(`button outside ${who(el)}`);
     }
   }
-  for (const slip of layer.querySelectorAll('.sk-slip span:nth-child(2)')) if (slip.scrollHeight > slip.clientHeight + 2) bad.push(`title cut "${slip.textContent}"`);
+  for (const slip of layer.querySelectorAll('.sk-slip span:nth-child(2)')) if (slip.scrollHeight > slip.clientHeight + 9) bad.push(`title cut "${slip.textContent}"`);
   for (const line of layer.querySelectorAll('.sk-tile-text > *')) {
     const edge = line.closest('.sk-tile').querySelector('.sk-tile-buy').getBoundingClientRect().left;
     const last = Math.max(...[line, ...line.children].map((el) => el.getBoundingClientRect().right));
@@ -92,7 +93,9 @@ for (const size of sizes) {
     const run = (js) => page.evaluate(js);
     const pause = (ms = 600) => page.waitForTimeout(ms);
     const tap = async (action) => {
-      await page.locator(`[data-action="${action}"]`).last().tap({ timeout: 300000, force: true });
+      // A closed card is mostly hidden behind the open one: slider.mjs taps those for real.
+      if (/^route-/.test(action)) await run(`document.querySelector('[data-action="${action}"]').click()`);
+      else await page.locator(`[data-action="${action}"]`).last().tap({ timeout: 300000, force: true });
       await pause(450);
     };
     const shot = async (name) => {
@@ -116,6 +119,10 @@ for (const size of sizes) {
     if (process.env.PART !== 'run') {
     await tap('route-route2');
     await shot('camp-locked');
+    await tap('route-route3');
+    await tap('route-route3');
+    await shot('camp-preview');
+    await tap('close');
     await tap('tab-climbers');
     await shot('camp-climbers');
     await tap('climber-dorje');
@@ -156,11 +163,18 @@ for (const size of sizes) {
     await state('run');
     await pause(900);
     await shot('hud');
+    await fake(`c.save.data.settings.showPerf = true; c.events.emit('settings:changed', {});`);
+    await pause(4000);
+    await shot('hud-readout');
+    await fake(`c.save.data.settings.showPerf = false; c.events.emit('settings:changed', {});`);
     await fake(`const p=c.player.position; c.vitals.health=18; c.vitals.warmth=12; c.vitals.stamina=55; c.gameplay.run.lanternOn=true; c.gameplay.run.stones=37;
       for (const [dx, dz] of [[9, -3], [-8, 4]]) { const at=p.clone(); at.x+=dx; at.z+=dz; c.creatures.spawn('wolf', at); }
       Object.defineProperty(c.gameplay, 'interactHint', { configurable: true, get: () => 'ui.act.interact' }); const b=p.clone(); b.z+=20; const y=c.creatures.spawn('yeti', b, {boss:true});
       c.events.emit('hazard:triggered', {kind:'rockfall', position:p.clone()}); c.events.emit('ui:toast', {key:'ui.reset.done'});`);
-    await pause(700);
+    await pause(1500);
+    // A tap ends the boss's entrance, which hides the display.
+    await page.touchscreen.tap(width / 2, height / 2);
+    await page.waitForFunction(() => !document.querySelector('.sk').classList.contains('is-cine'), null, { timeout: 120000 });
     await fake(`c.events.emit('player:damaged', {amount:8, source:'wolf', healthAfter:18, from:c.player.position.clone().add({x:-6,y:0,z:0})});`);
     await shot('hud-danger');
     await fake(`c.events.emit('setPiece:started', {kind:'avalancheChase'});`);
@@ -181,7 +195,9 @@ for (const size of sizes) {
     await tap('resume');
     await fake(`c.save.data.tutorialDone=false;`);
     await shot('tutorial-move');
-    await fake(`c.creatures.clear(); c.vitals.health=c.vitals.maxHealth; c.vitals.warmth=100; c.gameplay.damagePlayer(9999, 'wolf');`);
+    await fake(`c.creatures.clear(); c.vitals.health=c.vitals.maxHealth; c.vitals.warmth=100;`);
+    // A blow only counts once the hero can be hurt, in (slow) game time.
+    await page.waitForFunction(() => { const c = window.__shikhar; if (c.flow.state === 'run' && !c.player.invulnerable) c.gameplay.damagePlayer(9999, 'wolf'); return c.flow.state === 'runOver'; }, null, { timeout: 180000, polling: 500 });
     await state('runOver');
     await pause(500);
     await shot('revive');

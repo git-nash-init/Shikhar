@@ -16,7 +16,7 @@
 .sk-meters { display: grid; gap: 4px; }
 .sk-meter { display: flex; align-items: center; gap: 6px; }
 .sk-meter .sk-icon { width: 15px; height: 15px; }
-.sk-bar { position: relative; width: min(22vw, 190px); height: 9px; border-radius: 5px; background: rgba(2, 5, 9, 0.62); overflow: hidden; contain: strict; }
+.sk-bar { position: relative; width: min(20vw, 158px); height: 9px; border-radius: 5px; background: rgba(2, 5, 9, 0.62); overflow: hidden; contain: strict; }
 .sk-meter.is-health .sk-bar { height: 14px; border-radius: 7px; }
 .sk-bar i { position: absolute; inset: 0; transform-origin: 0 0; border-radius: inherit; background: var(--c); transition: transform 0.12s linear; }
 .sk-meter .sk-bar i { will-change: transform; }
@@ -125,7 +125,7 @@
 .sk-actpad, .sk-tools { position: absolute; bottom: 0; right: 0; }
 .sk-pad { position: absolute; pointer-events: auto; display: grid; align-content: center; justify-items: center; width: 64px; height: 64px; padding: 0; border: 0; border-radius: 50%; color: var(--parch); background: var(--capsule); box-shadow: var(--capsule-edge); font: inherit; touch-action: none; contain: layout style; }
 .sk-pad .sk-icon { width: 27px; height: 27px; }
-.sk-pad small { font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap; }
+.sk-pad small { font-size: 12px; font-weight: 600; line-height: 1; white-space: nowrap; }
 .sk-pad.is-down { transform: scale(0.9); background: linear-gradient(170deg, rgba(120, 140, 158, 0.9), rgba(40, 54, 68, 0.9)); }
 .sk-actpad { --x: calc(var(--r) + 60px); --y: calc(var(--b) + 58px); }
 .sk-actpad .sk-pad { right: calc(var(--x) + var(--dx, 0px) - 32px); bottom: calc(var(--y) + var(--dy, 0px) - 32px); }
@@ -159,7 +159,7 @@
 .is-lefty .sk-actpad .sk-attack { left: calc(var(--x) - 52px); }
 .is-lefty .sk-actpad .sk-interact { left: var(--l); }
 .is-lefty .sk-tools { right: auto; left: calc(var(--l) + 204px); }
-@media (max-width: 720px) { .sk-tools { right: calc(var(--r) + 200px); gap: 6px; } .is-lefty .sk-tools { left: calc(var(--l) + 200px); } }
+@media (max-width: 720px) { .sk-tools { right: calc(var(--r) + 200px); gap: 5px; } .sk-tools .sk-pad { width: 47px; height: 50px; } .is-lefty .sk-tools { left: calc(var(--l) + 200px); } }
 
 /* ---- first-run coach */
 .sk-tutorial { position: absolute; inset: 0; pointer-events: none; display: none; }
