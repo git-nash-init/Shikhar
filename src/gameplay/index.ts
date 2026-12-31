@@ -20,7 +20,8 @@ import type {
   RunStatus,
   SetPieceKind,
 } from '../core/types';
-import { BOSS_STONES, CREATURE_STONES, TOOLS, VITALS, isNatural } from './balance';
+import { PHASE_AT } from '../creatures/boss';
+import { BOSS_STONES, CREATURE_STONES, TOOLS, VITALS, YETI_FIRST_PHASE, isNatural } from './balance';
 import { HazardField } from './hazards';
 import { downstream, pushAlong } from './hazards/traps';
 import { ItemField } from './items';
@@ -31,13 +32,15 @@ import { bankRun } from './scoring';
 import { SetPieces } from './setPieces';
 import type { PieceWorld } from './setPieces/piece';
 import { BIOMES, placeSetPiece } from './setPieces/plan';
-import { Spawner } from './spawner';
+import { Spawner, creatureNeed } from './spawner';
 import { registerStrings } from './strings';
 import { Thrill } from './thrill';
 import { ToolEffects } from './toolEffects';
 import { upgradeEffects, type UpgradeEffects } from './upgrades';
 import { fallDamage, mercyAfter, resolveDamage, spendStamina, stepStamina, warmthLoss, type StaminaState } from './vitals';
 import { Visuals, WarningMarks } from './visuals';
+import { WarmUp } from './warmup';
+import type { PreparedCreatures } from '../creatures';
 
 function emptyResult(outcome: RunOutcome, characterId: CharacterId): RunResult {
   return {
@@ -73,6 +76,9 @@ export function createGameplay(ctx: GameContext): GameplayApi {
   let pieceTest: SetPieceKind | null = null;
   /** The shrine stays shut for a moment after its keeper falls, so the fall can be seen. */
   let shrineShutUntil = 0;
+  /** Runs in a row that the yeti ended, until it falls: the third time, the game says how it is beaten. */
+  let yetiDeaths = 0;
+  let upgraded = false;
   const stamina: StaminaState = { delay: 0 };
   const usedFires = new Set<number>();
   const shrine = { x: 0, z: 0, radius: 8, known: false };
@@ -91,6 +97,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
   let pieces: SetPieces | null = null;
   let thrill: Thrill | null = null;
   const spawner = new Spawner(ctx);
+  const warmUp = new WarmUp();
   const root = new THREE.Group();
   root.name = 'gameplay';
 
@@ -100,20 +107,31 @@ export function createGameplay(ctx: GameContext): GameplayApi {
     toastQuiet = now() + quiet;
     ctx.events.emit('ui:toast', { key });
   };
+  /** Fires and shrines of this run: the only features asked about on every frame. */
+  const fires: { index: number; x: number; z: number; radius: number }[] = [];
   const nearFire = (extra: number): number => {
     const p = ctx.player.position;
-    for (let i = 0; i < ctx.world.features.length; i++) {
-      const f = ctx.world.features[i];
-      if (f.kind !== 'campfire' && f.kind !== 'shrine') continue;
-      if (Math.hypot(p.x - f.position.x, p.z - f.position.z) < f.radius + extra) return i;
+    for (let i = 0; i < fires.length; i++) {
+      const f = fires[i];
+      const reach = f.radius + extra;
+      const dz = p.z - f.z;
+      if (dz > reach || dz < -reach) continue;
+      if (Math.hypot(p.x - f.x, dz) < reach) return f.index;
     }
     return -1;
   };
 
   // ------------------------------------------------------------- damage
 
+  /** Someone who has bought nothing yet gets a gentler first third of the last fight. */
+  const firstMeeting = (): number => {
+    if (upgraded) return 1;
+    for (const c of ctx.creatures.list()) if (c.boss && c.health > c.maxHealth * PHASE_AT[0]) return YETI_FIRST_PHASE;
+    return 1;
+  };
+
   const applyDamage = (amount: number, source: DamageSource, from?: THREE.Vector3): number => {
-    const dealt = resolveDamage(amount, source, {
+    const dealt = resolveDamage(source === 'yeti' ? amount * firstMeeting() : amount, source, {
       hasRun: run !== null,
       down: run?.down ?? true,
       god: ctx.debug.god,
@@ -133,6 +151,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
     if (v.health <= 0) {
       run.down = true;
       cause = source;
+      if (source === 'yeti') yetiDeaths++;
       setLantern(false);
       ctx.events.emit('player:died', { cause: source });
     }
@@ -334,6 +353,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
   };
 
   const removeObjects = () => {
+    warmUp.clear();
     hazards?.clear();
     items?.clear();
     pieces?.clear();
@@ -347,6 +367,8 @@ export function createGameplay(ctx: GameContext): GameplayApi {
 
   // ------------------------------------------------------------- per frame
 
+  /** What the cold depends on, filled in anew each frame. */
+  const chill: Parameters<typeof warmthLoss>[0] = { weather: ctx.world?.weather, waterDepth: 0, lantern: false, state: 'idle', coldLoss: 1 };
   const updateVitals = (dt: number) => {
     const v = ctx.vitals;
     const { player, world } = ctx;
@@ -380,9 +402,12 @@ export function createGameplay(ctx: GameContext): GameplayApi {
 
     if (nearFire(3) >= 0) v.warmth = Math.min(v.maxWarmth, v.warmth + VITALS.campfireWarmth * dt);
     else if (!ctx.debug.god) {
-      const loss = warmthLoss({
-        weather: world.weather, waterDepth: wet ? depth : 0, lantern: run!.lanternOn, state: player.state, coldLoss: perk.coldLoss * effects.coldLoss,
-      });
+      chill.weather = world.weather;
+      chill.waterDepth = wet ? depth : 0;
+      chill.lantern = run!.lanternOn;
+      chill.state = player.state;
+      chill.coldLoss = perk.coldLoss * effects.coldLoss;
+      const loss = warmthLoss(chill);
       v.warmth = Math.max(0, v.warmth - loss * dt);
     }
     if (v.warmth < v.maxWarmth * 0.25) {
@@ -506,6 +531,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
     startRun(plan, characterId) {
       removeObjects();
       effects = upgradeEffects(ctx.save.data.upgrades);
+      upgraded = Object.values(ctx.save.data.upgrades).some((level) => (level ?? 0) > 0);
       perk = getCharacterDef(characterId).perk;
       const v = ctx.vitals;
       v.maxHealth = perk.maxHealth + effects.bonusHealth;
@@ -567,11 +593,19 @@ export function createGameplay(ctx: GameContext): GameplayApi {
           break;
         }
       }
+      fires.length = 0;
+      ctx.world.features.forEach((f, index) => {
+        if (f.kind === 'campfire' || f.kind === 'shrine') fires.push({ index, x: f.position.x, z: f.position.z, radius: f.radius });
+      });
+      // Everything this run will show is built here, behind the loading screen, and drawn once by the first frame.
+      warmUp.clear();
       hazards?.build(layout.hazards);
       pieces?.begin(layout.setPieces);
       items?.build(layout.items);
       tools?.begin();
       spawner.begin(layout.encounters);
+      (ctx.creatures as Partial<PreparedCreatures>).prepare?.(creatureNeed(layout.encounters, layout.setPieces));
+      warmUp.arm();
 
       ctx.events.emit('run:started', { plan, characterId });
       ctx.events.emit('run:stageEntered', { index: 0, biome: plan.stages[0].biome });
@@ -694,7 +728,12 @@ export function createGameplay(ctx: GameContext): GameplayApi {
         if (!items?.drop(position, value)) run.stones += Math.floor(value * effects.stoneBonus);
       });
       events.on('thrill:cinematic', ({ kind, seconds }) => {
+        if (run && kind === 'bossIntro' && yetiDeaths >= 2) {
+          toastQuiet = 0;
+          toast('toast.yetiHint', 6);
+        }
         if (!run || kind !== 'bossDown') return;
+        yetiDeaths = 0;
         shrineShutUntil = now() + seconds;
         toast('toast.shrineOpen', 4);
       });
@@ -720,6 +759,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
         thrill.danger = Math.max(pieces?.danger ?? 0, playing ? bossNear() : 0);
         thrill.show(playing);
       }
+      warmUp.restore();
       if (!layout) return;
       updatePull(dt);
       if (playing) {
@@ -735,6 +775,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       items?.update(dt);
       marks?.update(dt);
       tools?.update(dt, run?.lanternOn ?? false);
+      warmUp.show(root);
     },
     dispose() {
       api.clearRun();

@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import { clamp } from '../../core/noise';
 import { settle } from '../layout';
-import { hideInstance } from '../visuals';
+import { hunterCount } from '../spawner';
+import { hideInstance, snowyRock } from '../visuals';
 import { BLIZZARD } from './plan';
 import { SetPiece } from './piece';
 
@@ -21,7 +22,7 @@ export class BlizzardFront extends SetPiece {
     const { plan } = this;
     const { visuals } = this.world;
     // Leaning rocks along the way to crouch behind.
-    const mesh = this.instanced(visuals.crag, this.ctx.render.materials.rock(), 6);
+    const mesh = this.instanced(this.low ? visuals.cragPlain : visuals.crag, snowyRock(this.ctx.render.materials.rock()), 6);
     for (let i = 0; i < 3; i++) {
       const z = plan.z + 22 + i * 28;
       const x = this.centre(z) + (i % 2 ? 1 : -1) * 4.2;
@@ -35,10 +36,10 @@ export class BlizzardFront extends SetPiece {
         mesh.setMatrixAt(i * 2 + k, this.m);
       }
     }
-    this.wall = this.instanced(visuals.quad, visuals.powder, this.ctx.render.tier === 'low' ? 20 : 36, false);
+    this.wall = this.instanced(visuals.quad, visuals.powder, this.low ? 9 : 22, false);
     this.wall.renderOrder = 7;
     this.wall.visible = false;
-    this.drift = this.instanced(visuals.quad, visuals.whiteout, this.ctx.render.tier === 'low' ? 14 : 34, false);
+    this.drift = this.instanced(visuals.quad, visuals.whiteout, this.low ? 5 : 16, false);
     this.drift.renderOrder = 8;
     this.drift.visible = false;
   }
@@ -48,7 +49,8 @@ export class BlizzardFront extends SetPiece {
     const hero = this.ctx.player.position;
     const w = this.ctx.world.weather.wind;
     const force = Math.hypot(w.x, w.z) || 1;
-    const wind = { x: w.x / force, z: w.z / force };
+    const windX = w.x / force;
+    const windZ = w.z / force;
     this.swirl += dt;
     this.thick += ((this.inside ? (safe ? 0.75 : 1) : 0) - this.thick) * Math.min(1, dt * 1.5);
     this.drift.visible = this.thick > 0.02;
@@ -57,8 +59,8 @@ export class BlizzardFront extends SetPiece {
       // Each sheet crosses a box around the hero on the wind and starts again on the other side.
       const u = ((i * 0.618 + this.swirl * (0.42 + (i % 5) * 0.05)) % 1) * 2 - 1;
       const v = (((i * 0.377) % 1) * 2 - 1) * 17;
-      const x = hero.x + wind.x * u * 24 - wind.z * v;
-      const z = hero.z + 9 + wind.z * u * 24 + wind.x * v;
+      const x = hero.x + windX * u * 24 - windZ * v;
+      const z = hero.z + 9 + windZ * u * 24 + windX * v;
       const near = Math.hypot(x - hero.x, z - hero.z);
       const size = (9 + (i % 4) * 2.4) * this.thick * clamp((near - 3) / 5, 0, 1) * (1 - Math.abs(u) ** 4);
       this.m.compose(this.p.set(x, this.ground(x, z) + 1.5 + (i % 5) * 1.3, z), this.ctx.render.camera.quaternion, this.s.set(Math.max(0.001, size * 1.9), Math.max(0.001, size), 1));
@@ -94,7 +96,8 @@ export class BlizzardFront extends SetPiece {
       if (f.kind !== 'cave' && f.kind !== 'ruin' && f.kind !== 'campfire' && f.kind !== 'tent') continue;
       if (Math.hypot(x - f.position.x, z - f.position.z) < f.radius + 2.5) return true;
     }
-    return this.rocks.some((r) => Math.hypot(x - r.x, z - r.z) < r.r + 2);
+    for (const r of this.rocks) if (Math.hypot(x - r.x, z - r.z) < r.r + 2) return true;
+    return false;
   }
 
   step(dt: number): boolean {
@@ -119,7 +122,7 @@ export class BlizzardFront extends SetPiece {
     if (!this.inside && this.frontZ < hero.z) {
       this.inside = true;
       this.ctx.render.addCameraShake(0.5);
-      const hunters = 1 + Math.round(this.plan.difficulty);
+      const hunters = hunterCount(this.plan.difficulty);
       for (let i = 0; i < hunters; i++) {
         const z = hero.z + 17 + i * 5;
         const spot = settle(this.ctx.world, this.centre(z) + (i % 2 ? 9 : -9), z, 0.7);

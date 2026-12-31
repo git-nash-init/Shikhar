@@ -53,8 +53,11 @@ export interface Boulder {
   toZ: number;
 }
 
-const FAR = 70;
-const FAR_STEP = 0.25;
+/** Beyond this distance creatures think and steer ten times a second instead of every frame... */
+export const THINK_FAR = 25;
+export const THINK_STEP = 0.1;
+/** ...and beyond this one they stand still in time, unless something is already under way. */
+export const ASLEEP = 60;
 const REMOVE_BEHIND = 120;
 const MAX_WADE = 0.8;
 /** Longest walk along an obstacle before trying the other way, in seconds. */
@@ -90,6 +93,8 @@ export class CreatureSystem {
   private introduced = false;
   private truceUntil = -99;
   private heroOnBridge = false;
+  /** Filled in anew for every choice, so that choosing allocates nothing. */
+  private readonly choice = { phase: 0 as 0 | 1 | 2, distance: 0, facing: 0, specialReady: false, closing: 0, previous: '', roll: 0 };
 
   constructor(private host: CreatureHost) {
     for (let i = 0; i < 3; i++) {
@@ -347,10 +352,15 @@ export class CreatureSystem {
         continue;
       }
       let step = dt;
-      if (d > FAR) {
-        c.lodTime += dt;
-        if (c.lodTime < FAR_STEP) continue;
-        step = Math.min(0.3, c.lodTime);
+      if (d > THINK_FAR && !c.hold) {
+        if (d > ASLEEP && !this.underWay(c)) continue;
+        // Blows are timed to the frame, wherever they are struck.
+        if (!c.attack) {
+          c.lodTime += dt;
+          // A hair early rather than a frame late when the steps add up to it exactly.
+          if (c.lodTime < THINK_STEP - 1e-6) continue;
+          step = c.lodTime;
+        }
       }
       c.lodTime = 0;
       c.flash = Math.max(0, c.flash - step * 5);
@@ -372,6 +382,11 @@ export class CreatureSystem {
       }
     }
     this.updateBoulders(dt);
+  }
+
+  /** Things that go on out of sight: a herd on the run, a fright, a creature that is after the hero. */
+  private underWay(c: Creature): boolean {
+    return c.alerted || c.attack !== null || c.delay > 0 || c.state === 'stampede' || c.state === 'flee' || c.state === 'waking' || c.state === 'stagger';
   }
 
   private step(c: Creature, dt: number): void {
@@ -653,7 +668,8 @@ export class CreatureSystem {
 
   private throwBoulder(c: Creature): void {
     c.thrown++;
-    const b = this.boulders.find((candidate) => !candidate.active);
+    let b: Boulder | null = null;
+    for (const candidate of this.boulders) if (!candidate.active && !b) b = candidate;
     if (!b) return;
     b.active = true;
     b.owner = c;
@@ -1188,9 +1204,15 @@ export class CreatureSystem {
     if (this.mayAttack(c)) {
       if (this.open(c)) return;
       if (c.boss) {
-        const id = chooseBossAttack({
-          phase: c.phase, distance: c.distance, facing, specialReady: c.special <= 0, closing: c.stateTime, previous: c.lastAttack, roll: c.rng.next(),
-        });
+        const choice = this.choice;
+        choice.phase = c.phase;
+        choice.distance = c.distance;
+        choice.facing = facing;
+        choice.specialReady = c.special <= 0;
+        choice.closing = c.stateTime;
+        choice.previous = c.lastAttack;
+        choice.roll = c.rng.next();
+        const id = chooseBossAttack(choice);
         if (id) {
           if (id === 'slam' || id === 'leapSlam' || id === 'roar') c.special = (c.enraged ? 4.5 : 6.5) * c.cadence;
           this.beginAttack(c, c.def.attacks[id]);
@@ -1332,8 +1354,10 @@ export class CreatureSystem {
         p.z = nz;
       }
     }
-    if (c.state !== 'travel') this.settle(c);
-    else p.y = this.groundAt(c, p.x, p.z);
+    // Where it already stands, the ground and the scenery are known.
+    if (c.state !== 'travel') {
+      if (p.x !== c.settledX || p.z !== c.settledZ) this.settle(c);
+    } else p.y = this.groundAt(c, p.x, p.z);
 
     if (c.kind === 'wraith' && this.lanternOn && !c.busy) this.holdAtLight(c, startX, startZ);
 
@@ -1364,6 +1388,8 @@ export class CreatureSystem {
     p.x = Math.max(centre - host.halfWidth, Math.min(centre + host.halfWidth, p.x));
     p.z = Math.max(host.minZ, Math.min(host.maxZ, p.z));
     p.y = this.groundAt(c, p.x, p.z);
+    c.settledX = p.x;
+    c.settledZ = p.z;
   }
 
   /** A wraith that was outside the light may not step into it. */
@@ -1384,11 +1410,11 @@ export class CreatureSystem {
     const list = this.live;
     for (let i = 0; i < list.length; i++) {
       const a = list[i];
-      if (a.distance > FAR || a.hold) continue;
+      if (a.distance > THINK_FAR + 5 || a.hold) continue;
       const aFixed = a.state === 'dormant' || a.state === 'waking' || a.state === 'travel';
       for (let j = i + 1; j < list.length; j++) {
         const b = list[j];
-        if (b.distance > FAR || b.hold) continue;
+        if (b.distance > THINK_FAR + 5 || b.hold) continue;
         const dx = b.position.x - a.position.x;
         const dz = b.position.z - a.position.z;
         const spread = a.kind === 'wolf' && b.kind === 'wolf' && !a.busy && !b.busy ? 1.6 : 0.15;

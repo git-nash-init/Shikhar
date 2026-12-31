@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import type { ExpressionId, GameContext, PlayerApi } from '../core/types';
 import { DogRig } from './dogRig';
 import { EXPRESSIONS } from './expression';
-import { FigureMaterials, detailFor } from './figure';
+import { FigureMaterials, gradeFor, type Grade, type Role } from './figure';
 import { HumanRig, type HumanClip } from './humanRig';
 
 export function startRigTest(ctx: GameContext, player: PlayerApi, materials: FigureMaterials): void {
@@ -26,7 +26,10 @@ export function startRigTest(ctx: GameContext, player: PlayerApi, materials: Fig
   const look = Number(params.get('look') || 0.95);
   const eye = new THREE.Vector3(0, look, dist);
   const freeze = params.has('t') ? Number(params.get('t')) : null;
-  const detail = params.has('detail') ? Number(params.get('detail')) : detailFor(ctx, faces || who.length < 5);
+  // &role=hero|close|company|dog picks the build used in the game; &detail= an unlimited one.
+  const gradeOf = (id: string): Grade => params.has('detail')
+    ? { detail: Number(params.get('detail')), fit: { triangles: 1e6, shadow: 5000, influences: 4 } }
+    : gradeFor(ctx, (params.get('role') as Role | null) ?? (faces ? 'close' : id === 'sheru' ? 'dog' : id === 'pema' || id === 'tenzin' ? 'company' : 'hero'));
   const stage = new THREE.Group();
   const floor = new THREE.Mesh(new THREE.CircleGeometry(12, 32).rotateX(-Math.PI / 2), ctx.render.materials.standard({ color: 0x8d9a86, roughness: 0.96 }));
   floor.receiveShadow = true;
@@ -35,7 +38,7 @@ export function startRigTest(ctx: GameContext, player: PlayerApi, materials: Fig
   stage.rotation.y = Math.PI;
   const report: Record<string, number> = {};
   const rigs = who.map((id, i) => {
-    const rig = id === 'sheru' ? new DogRig(materials, detail) : new HumanRig(id as 'tara', materials, detail, params.has('gear') ? 'axe' : 'none');
+    const rig = id === 'sheru' ? new DogRig(materials, gradeOf(id)) : new HumanRig(id as 'tara', materials, gradeOf(id), params.has('gear') ? 'axe' : 'none');
     const gap = Number(params.get('gap') || (faces ? 0.42 : 0.95));
     rig.object.position.x = -(i - (who.length - 1) / 2) * gap;
     rig.object.rotation.y = view === 'side' ? Math.PI / 2 : view === 'back' ? Math.PI : view === 'quarter' ? 0.55 : 0;

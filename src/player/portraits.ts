@@ -1,9 +1,14 @@
-/** Pictures of the real figures for menus: rendered once, off screen, kept as image addresses. */
+/**
+ * Pictures of the real figures for menus: rendered once, off screen, kept as image
+ * addresses. The ones the camp is about to show are made ahead of time in small steps,
+ * one per frame, so asking for them later costs nothing.
+ */
 import * as THREE from 'three';
 import type { CharacterId, ExpressionId, GameContext, NpcId } from '../core/types';
 import { DogRig } from './dogRig';
-import { detailFor, type FigureMaterials } from './figure';
+import { gradeFor, type FigureMaterials } from './figure';
 import { HumanRig } from './humanRig';
+import { sculptSteps } from './modelCache';
 import { getHumanSpec } from './skeleton';
 
 export type PortraitId = CharacterId | NpcId;
@@ -12,6 +17,17 @@ export const PORTRAIT_SIZE = 192;
 /** Sizes are rounded up to steps, so near misses share a picture. */
 export const portraitSize = (size: number | undefined): number => Math.min(512, Math.max(64, Math.ceil((size && size > 0 ? size : PORTRAIT_SIZE) / 32) * 32));
 export const portraitKey = (id: PortraitId, expression: ExpressionId | undefined, size: number | undefined): string => `${id}|${expression ?? 'calm'}|${portraitSize(size)}`;
+
+/** Seconds of quiet at camp before pictures are made ahead, and the size the roster uses. */
+const SETTLE = 1.5;
+const ROSTER_SIZE = 160;
+const RUN_SIZE = 128;
+
+interface Job {
+  id: PortraitId;
+  expression?: ExpressionId;
+  size: number;
+}
 
 const TONE = /* glsl */ `
 	uniform sampler2D uImage;
@@ -33,7 +49,78 @@ export class Portraits {
     flat: THREE.Camera;
   } | null = null;
 
+  private work: Generator<void, void> | null = null;
+  private quiet = 0;
+  private busy = false;
+  private gone = false;
+
   constructor(private ctx: GameContext, private materials: () => FigureMaterials) {}
+
+  /** What the camp screens will ask for: the roster, then the chosen climber for the trail. */
+  private next(): Job | null {
+    const chosen = this.ctx.save.data.selectedCharacter;
+    const roster: Job[] = (['tara', 'dorje', 'kabir', 'meher'] as const).map((id) => ({ id, size: ROSTER_SIZE }));
+    roster.push({ id: chosen, size: RUN_SIZE, expression: 'neutral' }, { id: chosen, size: RUN_SIZE });
+    return roster.find((job) => !this.pictures.has(portraitKey(job.id, job.expression, job.size))) ?? null;
+  }
+
+  /** Called every frame at camp: does one small piece of the next picture. */
+  prepare(dt: number): void {
+    const state = this.ctx.flow.state;
+    if (this.busy || typeof document === 'undefined' || !this.ctx.render.renderer) return;
+    if (state !== 'camp' && state !== 'menu') {
+      this.quiet = 0;
+      this.work = null;
+      return;
+    }
+    this.quiet += dt;
+    if (this.quiet < SETTLE) return;
+    if (!this.work) {
+      const job = this.next();
+      if (!job) {
+        // Everything is there; look again in a while, in case another climber is chosen.
+        this.quiet = SETTLE - 1;
+        return;
+      }
+      this.work = this.make(job);
+    }
+    try {
+      if (this.work.next().done) this.work = null;
+    } catch (error) {
+      console.warn('[player] portrait failed', error);
+      this.work = null;
+      this.quiet = -60;
+    }
+  }
+
+  private *make(job: Job): Generator<void, void> {
+    if (job.id !== 'sheru') yield* sculptSteps(job.id, gradeFor(this.ctx, 'close'));
+    yield;
+    const key = portraitKey(job.id, job.expression, job.size);
+    if (this.pictures.has(key)) return;
+    // The picture's light needs its own shader: let the driver build it on the side.
+    const { scene, camera } = this.setStage();
+    if (!this.compiled) {
+      this.compiled = true;
+      const rig = new HumanRig('tara', this.materials(), gradeFor(this.ctx, 'close'), 'none');
+      rig.object.traverse((o) => { o.receiveShadow = false; });
+      scene.add(rig.object);
+      this.busy = true;
+      const over = (): void => {
+        this.busy = false;
+        rig.dispose();
+      };
+      void this.ctx.render.renderer.compileAsync(scene, camera).then(over, over);
+      yield;
+    }
+    const made = this.render(job.id, job.expression ?? 'calm', portraitSize(job.size), true);
+    if (typeof made === 'string' || !made) return;
+    this.busy = true;
+    void made.then((url) => {
+      if (url && !this.gone) this.pictures.set(key, url);
+    }, () => { this.quiet = -60; }).finally(() => { this.busy = false; });
+  }
+  private compiled = false;
 
   get(id: PortraitId, opts: { size?: number; expression?: ExpressionId } = {}): string | null {
     const key = portraitKey(id, opts.expression, opts.size);
@@ -77,17 +164,18 @@ export class Portraits {
     return this.stage;
   }
 
-  private render(id: PortraitId, expression: ExpressionId, size: number): string | null {
+  private render(id: PortraitId, expression: ExpressionId, size: number): string | null;
+  private render(id: PortraitId, expression: ExpressionId, size: number, later: true): Promise<string | null>;
+  private render(id: PortraitId, expression: ExpressionId, size: number, later = false): string | null | Promise<string | null> {
     const { scene, camera, quad, flat } = this.setStage();
     const { renderer } = this.ctx.render;
-    // The detail the camp uses for the climber on show, so both share one sculpted figure.
-    const detail = Math.max(0.72, detailFor(this.ctx, true));
-    const rig = id === 'sheru' ? new DogRig(this.materials(), detail) : new HumanRig(id, this.materials(), detail, 'none');
+    const rig = id === 'sheru' ? new DogRig(this.materials(), gradeFor(this.ctx, 'close')) : new HumanRig(id, this.materials(), gradeFor(this.ctx, 'close'), 'none');
     const wide = size * 2;
     const large = new THREE.WebGLRenderTarget(wide, wide, { type: renderer.extensions.has('EXT_color_buffer_float') ? THREE.HalfFloatType : THREE.UnsignedByteType });
     const small = new THREE.WebGLRenderTarget(size, size, { depthBuffer: false });
     const before = { target: renderer.getRenderTarget(), color: renderer.getClearColor(new THREE.Color()), alpha: renderer.getClearAlpha(), autoClear: renderer.autoClear, tone: renderer.toneMapping };
     const shadows = renderer.shadowMap.autoUpdate;
+    let waiting: Promise<string | null> | null = null;
     try {
       // Turned away a little; the dog less, so that its tail stays behind its head.
       rig.object.rotation.y = id === 'sheru' ? -0.13 : -0.42;
@@ -125,21 +213,19 @@ export class Portraits {
       renderer.setRenderTarget(small);
       renderer.render(quad, flat);
       const pixels = new Uint8Array(size * size * 4);
+      if (later) {
+        // Waits for the graphics chip without holding up the frame.
+        waiting = renderer.readRenderTargetPixelsAsync(small, 0, 0, size, size, pixels).then(() => encode(pixels, size));
+        return waiting;
+      }
       renderer.readRenderTargetPixels(small, 0, 0, size, size, pixels);
-      const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = size;
-      const g = canvas.getContext('2d');
-      if (!g) return null;
-      const image = g.createImageData(size, size);
-      // WebGL rows run bottom to top.
-      for (let y = 0; y < size; y++) image.data.set(pixels.subarray((size - 1 - y) * size * 4, (size - y) * size * 4), y * size * 4);
-      g.putImageData(image, 0, 0);
-      return canvas.toDataURL('image/png');
+      return encode(pixels, size);
     } finally {
       rig.dispose();
       quad.material.uniforms.uImage.value = null;
       large.dispose();
-      small.dispose();
+      if (waiting) void waiting.finally(() => small.dispose()).catch(() => {});
+      else small.dispose();
       renderer.shadowMap.autoUpdate = shadows;
       renderer.toneMapping = before.tone;
       renderer.autoClear = before.autoClear;
@@ -149,9 +235,23 @@ export class Portraits {
   }
 
   dispose(): void {
+    this.gone = true;
+    this.work = null;
     this.pictures.clear();
     this.stage?.quad.geometry.dispose();
     this.stage?.quad.material.dispose();
     this.stage = null;
   }
+}
+
+/** WebGL rows run bottom to top. */
+function encode(pixels: Uint8Array, size: number): string | null {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const g = canvas.getContext('2d');
+  if (!g) return null;
+  const image = g.createImageData(size, size);
+  for (let y = 0; y < size; y++) image.data.set(pixels.subarray((size - 1 - y) * size * 4, (size - y) * size * 4), y * size * 4);
+  g.putImageData(image, 0, 0);
+  return canvas.toDataURL('image/png');
 }

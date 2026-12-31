@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from '../core/noise';
 import { Rng } from '../core/rng';
 import { mixHex, shadeHex } from './headModel';
-import { MeshBuilder, type Influence, type Skin, type Vec } from './meshBuilder';
+import { MeshBuilder, finish, type Fit, type Influence, type Skin, type Vec } from './meshBuilder';
 
 export const D = {
   pelvis: 0, spine: 1, chest: 2, neck: 3, head: 4, earL: 5, earR: 6, tail1: 7, tail2: 8, tail3: 9,
@@ -67,11 +67,21 @@ const TRUNK: readonly (readonly [number, number, number, number])[] = [
   [0.05, 0.588, 0.172, 0.198], [0.18, 0.585, 0.182, 0.215], [0.28, 0.605, 0.17, 0.205], [0.36, 0.64, 0.138, 0.165], [0.42, 0.67, 0.08, 0.1],
 ];
 
+/** Height, half width and half height of the trunk at `z`. */
+function trunkAt(z: number): [number, number, number] {
+  let k = 0;
+  while (k < TRUNK.length - 2 && TRUNK[k + 1][0] < z) k++;
+  const f = clamp((z - TRUNK[k][0]) / (TRUNK[k + 1][0] - TRUNK[k][0]), 0, 1);
+  const at = (q: number): number => lerp(TRUNK[k][q], TRUNK[k + 1][q], f);
+  // The rump rounds off instead of coming to a point under the coat.
+  return [at(1), Math.max(0.08, at(2)), Math.max(0.085, at(3))];
+}
+
 function headFur(o: Influence): void {
   mix(D.neck, D.head, 0.75, o);
 }
 
-export function buildDogGeometry(detail: number): THREE.BufferGeometry {
+export function buildDogGeometry(detail: number, fit?: Fit): THREE.BufferGeometry {
   const m = new MeshBuilder(detail);
   const rng = new Rng(4021);
   const some = (n: number) => Math.round(n * clamp(detail, 0.4, 1.15));
@@ -104,16 +114,19 @@ export function buildDogGeometry(detail: number): THREE.BufferGeometry {
       { y: 0.33, rx: 0.053, rz: 0.06 * k, color: BLACK }, { y: 0.28, rx: 0.048, rz: 0.053 * k, color: TAN }, { y: 0.2, rx: 0.042, rz: 0.045, color: TAN }, { y: 0.12, rx: 0.04, rz: 0.044, color: TAN }, { y: 0.075, rx: 0.044, rz: 0.05, color: CREAM }, { y: 0.045, rx: 0.045, rz: 0.054, color: CREAM },
     ].map((r) => ({ ...r, cx: x, cz: z })), { skin, segs: m.segs(11, 7), capStart: true, capEnd: true });
     m.ellipsoid([x, 0.035, z + 0.026], [0.052, 0.037, 0.07], CREAM, base + 2, { segs: m.segs(12, 7), rows: m.segs(7, 5), warp: (p) => { p.y = Math.max(p.y, -0.035); } });
-    for (const [t, ahead] of [[-0.031, 0.066], [-0.011, 0.08], [0.011, 0.08], [0.031, 0.066]]) {
+    if (detail >= 0.5) for (const [t, ahead] of [[-0.031, 0.066], [-0.011, 0.08], [0.011, 0.08], [0.031, 0.066]]) {
       m.ellipsoid([x + t, 0.025, z + ahead], [0.0132, 0.023, 0.022], CREAM, base + 2, { segs: m.segs(7, 5), rows: 4, shade: 0.95 });
       if (detail >= 0.5) m.ellipsoid([x + t, 0.013, z + ahead + 0.02], [0.0035, 0.004, 0.008], NOSE, base + 2, { segs: 5, rows: 3 });
     }
-    const n = some(20);
-    for (let i = 0; i < n; i++) {
-      const t = i / (n - 1), y = lerp(0.56, 0.25, t), a = rng.range(-1.25, 1.25);
-      const out: Vec = [Math.sin(a), 0.05, -Math.cos(a)];
-      const r = lerp(0.085, 0.045, t) * k;
-      m.clump([x + out[0] * r * 0.72, y, z + out[2] * r], [out[0] * 0.25, -1, out[2] * 0.35], out, rng.range(0.08, 0.12), 0.02 * broad, mixHex(TAN, BLACK, smoothstep(0.29, 0.36, y)), skin, { droop: 0 });
+    // Feathering behind each leg, trousers on the hind ones.
+    for (const [top, long] of hind ? [[0.36, 0.13], [0.46, 0.17], [0.56, 0.19]] : [[0.37, 0.12], [0.5, 0.17]]) {
+      const lengths = Array.from({ length: 6 }, () => rng.range(0.8, 1.2)), tones = Array.from({ length: 6 }, () => rng.range(0.85, 1.25));
+      m.shag(detail < 0.5 ? 4 : 6, skin, (u, v, ridge, lock) => {
+        const a = lerp(-1.7, 1.7, u), out: Vec = [Math.sin(a), 0.1, -Math.cos(a)];
+        const y = top - long * v * (ridge ? lengths[lock] : 0.6);
+        const r = lerp(0.05, 0.078, smoothstep(0.25, 0.5, y)) * k + (v === 0 ? 0 : ridge ? 0.028 : 0.006) * (hind ? 1.25 : 1);
+        return { p: [x + out[0] * r * 0.8, y, z + out[2] * r * 1.1], n: out, hex: mixHex(TAN, BLACK, smoothstep(0.27, 0.36, y)), shade: ridge ? tones[lock] * lerp(0.92, 1.12, v) : lerp(0.88, 0.75, v) };
+      });
     }
   }
 
@@ -126,51 +139,64 @@ export function buildDogGeometry(detail: number): THREE.BufferGeometry {
   };
   m.surface(0.95);
   m.tube(path, [0.045, 0.058, 0.066, 0.064, 0.05, 0.012], BLACK, tailSkin, { segs: m.segs(9, 6), up: [1, 0, 0] });
-  const plume = some(105);
-  for (let i = 0; i < plume; i++) {
-    const t = (i / plume) * 4.75, k = Math.min(4, Math.floor(t)), f = t - k;
-    const a = path[k], b = path[k + 1];
-    const ang = i * 2.4 + rng.range(-0.3, 0.3);
-    const ty = b[1] - a[1], tz = b[2] - a[2], tl = Math.hypot(ty, tz);
-    const n: Vec = [Math.cos(ang), (Math.sin(ang) * tz) / tl, (-Math.sin(ang) * ty) / tl];
-    const inside = n[1] * (k < 3 ? 0 : -1) + n[2] * (k < 3 ? 1 : 0) > 0.4;
-    m.clump([n[0] * 0.052, lerp(a[1], b[1], f) + n[1] * 0.052, lerp(a[2], b[2], f) + n[2] * 0.052], [n[0] * 0.2, n[1] * 0.2 + ty / tl, n[2] * 0.2 + tz / tl], n, rng.range(0.085, 0.125), 0.028 * broad, shadeHex(inside ? mixHex(BLACK, CREAM, 0.7) : BLACK, rng.range(0.75, 1.15)), tailSkin, { droop: 0.1, tip: 1.25 });
+  // The plume: layers of long hair all round the tail, pale inside the curl.
+  const rings = detail < 0.5 ? 5 : 8, strands = detail < 0.5 ? 5 : 8;
+  for (let r = rings - 1; r >= 0; r--) {
+    const lengths = Array.from({ length: strands }, () => rng.range(0.85, 1.2)), tones = Array.from({ length: strands }, () => rng.range(0.8, 1.25));
+    m.shag(strands, tailSkin, (u, v, ridge, lock) => {
+      const t = clamp((r / rings) * 4.6 + v * 1.25 * (ridge ? lengths[lock] : 0.65), 0, 4.98), k = Math.floor(t), f = t - k;
+      const a = path[k], b = path[k + 1], ty = b[1] - a[1], tz = b[2] - a[2], tl = Math.hypot(ty, tz);
+      const ang = u * Math.PI * 2 + r * 0.6;
+      const n: Vec = [Math.cos(ang), (Math.sin(ang) * tz) / tl, (-Math.sin(ang) * ty) / tl];
+      const out = lerp(0.05, 0.03, t / 5) + (v === 0 ? 0 : ridge ? 0.045 : 0.028);
+      const inside = n[1] * (k < 3 ? 0 : -1) + n[2] * (k < 3 ? 1 : 0) > 0.3;
+      return { p: [n[0] * out, lerp(a[1], b[1], f) + n[1] * out, lerp(a[2], b[2], f) + n[2] * out], n, hex: inside ? mixHex(BLACK, CREAM, 0.6) : BLACK, shade: ridge ? tones[lock] * lerp(0.92, 1.15, v) : lerp(0.88, 0.75, v) };
+    });
   }
 
-  // Coat: rows of overlapping clumps lying back and down, laid from the tail forward.
-  const rows = detail < 0.5 ? 6 : 11, around = some(28);
+  // Coat: thick layers from rump to shoulder, each lying over the one behind it; long fringes low on the flanks.
+  const rows = detail < 0.5 ? 5 : 8, around = detail < 0.5 ? 10 : 18;
   for (let r = 0; r < rows; r++) {
-    const z = lerp(-0.42, 0.3, r / (rows - 1));
-    let k = 0;
-    while (k < TRUNK.length - 2 && TRUNK[k + 1][0] < z) k++;
-    const f = clamp((z - TRUNK[k][0]) / (TRUNK[k + 1][0] - TRUNK[k][0]), 0, 1);
-    const [cy, rx, ry] = [1, 2, 3].map((q) => lerp(TRUNK[k][q], TRUNK[k + 1][q], f));
-    for (let i = 0; i < around; i++) {
-      const a = lerp(-0.75, Math.PI + 0.75, (i + (r % 2) * 0.5 + rng.range(-0.2, 0.2)) / around);
-      const n: Vec = [Math.cos(a), Math.sin(a), 0];
-      const low = smoothstep(0.3, -0.5, n[1]);
-      m.clump([n[0] * rx * 0.97, cy + n[1] * ry * 0.97, z + rng.range(-0.03, 0.03)], [n[0] * 0.12 + rng.range(-0.14, 0.14), n[1] * 0.1 - lerp(0.35, 1.1, low) * (1 - Math.max(0, n[1]) * 0.6), -0.95 + low * 0.5 + rng.range(-0.15, 0.15)], n, rng.range(0.14, 0.22), 0.023 * broad, shadeHex(mixHex(BLACK, TAN, low * 0.35), rng.range(0.88, 1.1)), trunk, { droop: 0.05, tip: 1.25 });
-    }
+    const root = lerp(-0.36, 0.33, r / (rows - 1));
+    const lengths = Array.from({ length: around }, () => rng.range(0.7, 1.35)), tones = Array.from({ length: around }, () => rng.range(0.9, 1.12)), waves = Array.from({ length: around }, () => rng.range(-0.16, 0.16));
+    m.shag(around, trunk, (u, v, ridge, lock) => {
+      const a = lerp(-0.95, Math.PI + 0.95, u + ((r % 2) * 0.5) / around - 0.25 / around) + (ridge ? waves[lock] * v : 0);
+      const n: Vec = [Math.cos(a), Math.sin(a), -0.12];
+      // Back hair lies along the spine, flank hair hangs.
+      const low = smoothstep(0.45, -0.45, n[1]);
+      const go = v * (ridge ? lengths[lock] : 0.72);
+      const z = root - go * lerp(0.23, 0.1, low);
+      const [cy, rx, ry] = trunkAt(z);
+      const out = v === 0 ? 0.004 : ridge ? 0.034 : 0.02;
+      return {
+        p: [n[0] * (rx + out), cy + n[1] * (ry + out) - go * low * 0.15, z], n,
+        hex: mixHex(BLACK, TAN, low * 0.3 + (ridge && v === 1 ? 0.1 : 0)), shade: ridge ? tones[lock] * lerp(0.94, 1.12, v) : lerp(0.9, 0.78, v),
+      };
+    });
   }
   // Ruff: the lion's collar of a mountain mastiff, longest at the throat.
   const ruffSkin: Skin = (_x, _y, _z, o) => mix(D.chest, D.neck, 0.55, o);
-  for (let row = 0; row < 5; row++) {
-    const [y, z, r] = [[0.66, 0.28, 0.17], [0.72, 0.345, 0.168], [0.775, 0.395, 0.152], [0.825, 0.43, 0.135], [0.875, 0.455, 0.118]][row];
-    const count = some([30, 32, 32, 30, 24][row]);
-    for (let i = 0; i < count; i++) {
-      const a = ((i + (row % 2) * 0.5 + rng.range(-0.2, 0.2)) / count) * Math.PI * 2;
+  const collar: readonly (readonly [number, number, number])[] = [[0.68, 0.3, 0.165], [0.745, 0.37, 0.158], [0.81, 0.425, 0.135], [0.872, 0.45, 0.114]];
+  const manes = detail < 0.5 ? 11 : 18;
+  collar.forEach(([y, z, r], row) => {
+    const lengths = Array.from({ length: manes }, () => rng.range(0.85, 1.25)), tones = Array.from({ length: manes }, () => rng.range(0.88, 1.18));
+    m.shag(manes, row < 2 ? ruffSkin : row < 3 ? D.neck : (_x, _y, _z, o) => headFur(o), (u, v, ridge, lock) => {
+      const a = (u + (row % 2) * 0.5 / manes) * Math.PI * 2;
       const n: Vec = [Math.cos(a), Math.sin(a) * 0.62, -Math.sin(a) * 0.75];
       const front = smoothstep(0.1, -0.35, n[1]);
-      const tone = mixHex(BLACK, mixHex(TAN, mixHex(CREAM, WHITE, row < 2 ? 0.12 : 0), row < 2 ? 0.7 : row < 4 ? 0.5 : 0.1), front * (row === 4 ? 0.8 : 1));
-      m.clump([n[0] * r, y + n[1] * r, z + n[2] * r], [n[0] * 0.5, n[1] * 0.3 - 0.85 - front * 0.2, n[2] * 0.35 - (1 - front) * 0.75 + front * 0.12], n, rng.range(0.12, 0.19) * (1 + front * 0.1), 0.025 * broad, shadeHex(tone, rng.range(0.9, 1.1)), row < 2 ? ruffSkin : row < 4 ? D.neck : (_x, _y, _z, o) => headFur(o), { droop: 0.12, tip: 1.08 });
-    }
-  }
+      const go = v * (ridge ? lengths[lock] : 0.74) * (0.16 + 0.03 * front);
+      const out = r + (v === 0 ? 0.004 : ridge ? 0.042 : 0.027);
+      const tone = mixHex(BLACK, mixHex(TAN, mixHex(CREAM, WHITE, row < 2 ? 0.12 : 0), row < 2 ? 0.7 : 0.45), front * (row === 3 ? 0.7 : 1));
+      return { p: [n[0] * out, y + n[1] * out - go * (0.8 + front * 0.25), z + n[2] * out - go * (1 - front) * 0.8 + go * front * 0.1], n, hex: tone, shade: ridge ? tones[lock] * lerp(0.94, 1.1, v) : lerp(0.9, 0.78, v) };
+    });
+  });
   // A red wool cord lost in the ruff, and the brass bell on it.
   m.surface(0.95);
   m.tube([[-0.05, 0.725, 0.545], [-0.02, 0.695, 0.572], [0, 0.685, 0.578], [0.02, 0.695, 0.572], [0.05, 0.725, 0.545]], 0.0095, 0xa8261f, D.neck, { segs: 6 });
   m.surface(0.28);
   m.ellipsoid([0, 0.655, 0.582], [0.027, 0.029, 0.027], 0xd9a441, D.neck, { segs: m.segs(10, 7), rows: 6 });
-  m.occlude([{ a: [0, 0.6, -0.35], b: [0, 0.6, 0.25], r: 0.15 }, { a: [0, 0.86, 0.45], b: [0, 0.87, 0.6], r: 0.09 }, ...[1, -1].flatMap((s) => [DOG.frontZ, DOG.hindZ].map((z) => ({ a: [s * DOG.legX, 0.5, z] as Vec, b: [s * DOG.legX, 0.1, z] as Vec, r: 0.05 })))], 0.75);
+  finish(m.occlude([{ a: [0, 0.6, -0.35], b: [0, 0.6, 0.25], r: 0.15 }, { a: [0, 0.86, 0.45], b: [0, 0.87, 0.6], r: 0.09 }, ...[1, -1].flatMap((s) => [DOG.frontZ, DOG.hindZ].map((z) => ({ a: [s * DOG.legX, 0.5, z] as Vec, b: [s * DOG.legX, 0.1, z] as Vec, r: 0.05 })))], 0.75));
+  if (fit) finish(m.fit(fit, (_x, y, z) => (z > 0.5 && y > 0.78 ? 0.5 : 1)));
   return m.build();
 }
 
@@ -272,7 +298,7 @@ function dogHead(m: MeshBuilder, rng: Rng, some: (n: number) => number, broad: n
     }
   }
   // Crown and nape.
-  const crown = 14;
+  const crown = m.detail < 0.5 ? 7 : 14;
   for (let i = 0; i < crown; i++) {
     const a = lerp(0.35, Math.PI - 0.35, (i % 7) / 6), z = i < 7 ? 0.43 : 0.385;
     m.clump([Math.cos(a) * 0.1, 0.9 + Math.sin(a) * 0.092, z], [Math.cos(a) * 0.35, -0.1, -1], [Math.cos(a), Math.sin(a), -0.1], 0.1, 0.024 * broad, BLACK, (_x, _y, _z, o) => headFur(o), { tip: 1.35 });
