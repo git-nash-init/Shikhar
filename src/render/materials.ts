@@ -287,7 +287,7 @@ const TRANSMISSION = (strength: string) => /* glsl */ `
 		// Light wraps around thin blades and leaks through from behind.
 		float wrap = max( ( ndl + 0.5 ) / 2.25, 0.0 ) - max( ndl, 0.0 ) * 0.4444;
 		float behind = max( dot( geometryViewDir, - normalize( L + geometryNormal * 0.35 ) ), 0.0 );
-		float through = pow( behind, 5.0 ) * 2.4 + pow( behind, 2.0 ) * 0.5 + max( - ndl, 0.0 ) * 0.5;
+		float through = pow( behind, 5.0 ) * 1.8 + pow( behind, 2.0 ) * 0.5 + max( - ndl, 0.0 ) * 0.5;
 		vec3 leafLight = diffuseColor.rgb / max( max( diffuseColor.r, max( diffuseColor.g, diffuseColor.b ) ), 0.05 );
 		vec3 through3 = mix( diffuseColor.rgb, leafLight * leafLight * 0.24, 0.55 );
 		reflectedLight.directDiffuse += skSssAmt * shade * skKeyColor() * RECIPROCAL_PI
@@ -429,7 +429,7 @@ export const TERRAIN: SurfaceProgram = {
 	vec2 ripple = skSlope( textureGrad( tDetail, vec3( p.xz * 0.13, ${detailIndex('snow')}.0 ), dx * 0.13, dy * 0.13 ) );
 	skGrad = mix( soilGrad * 0.85, face.grad * 1.05, rockMask );
 	skGrad = mix( skGrad, drift.grad * 0.6 - vec3( ripple.x, 0.0, ripple.y ) * 0.55 + skGrad * 0.1, snowMask );
-	float dry = mix( mix( soilRough, face.rough, rockMask ), 0.35 + drift.rough * 0.45, snowMask );
+	float dry = mix( mix( mix( soilRough, 1.0, 0.4 ), face.rough, rockMask ), 0.35 + drift.rough * 0.45, snowMask );
 	skAo *= mix( 1.0, mix( mix( soilAo, face.ao, rockMask ), mix( 1.0, drift.ao, 0.5 ), snowMask ), skAoAmt * 0.9 );
 
 	// Wet banks: water fills the hollows first, darkens the ground and shines.
@@ -505,9 +505,9 @@ const ICE: SurfaceProgram = {
 	float cracks = smoothstep( 0.42, 0.16, s.height );
 	float white = smoothstep( 0.6, 0.95, swell.a );
 	// Thick clear ice drinks the red; air bubbles and cracks scatter it back white.
-	vec3 body = mix( vec3( 0.13, 0.36, 0.47 ), vec3( 0.34, 0.58, 0.66 ), swell.a );
-	body = mix( body, vec3( 0.55, 0.75, 0.82 ), veins * 0.5 );
-	body = mix( body, vec3( 0.78, 0.87, 0.92 ), clamp( cracks * 0.75 + white * 0.6, 0.0, 1.0 ) );
+	vec3 body = mix( vec3( 0.09, 0.24, 0.31 ), vec3( 0.26, 0.42, 0.48 ), swell.a );
+	body = mix( body, vec3( 0.45, 0.6, 0.66 ), veins * 0.5 );
+	body = mix( body, vec3( 0.68, 0.76, 0.81 ), clamp( cracks * 0.75 + white * 0.6, 0.0, 1.0 ) );
 	diffuseColor.rgb = mix( diffuseColor.rgb, body, mix( 0.35, 1.0, skNoiseAmt ) ) * skTint;
 	skRough = mix( 0.09, 0.55, clamp( cracks * 0.8 + white * 0.8 + ( s.rough - 0.85 ), 0.0, 1.0 ) );
 	skGrad = s.grad * 0.35 - g2 * 0.35;

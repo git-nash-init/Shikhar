@@ -3,13 +3,13 @@
  * that let plain materials from other modules take part (fog with height and
  * sun glow, selectable shadow filter).
  *
- * `globals` is one Float32Array behind the uniform `uSk[8]`. Built-in materials
+ * `globals` is one Float32Array behind the uniform `uSk[9]`. Built-in materials
  * clone their uniform objects but keep plain typed arrays by reference, so
  * writing the array once per frame updates every material in the scene.
  */
 import * as THREE from 'three';
 
-export const globals = new Float32Array(8 * 4);
+export const globals = new Float32Array(9 * 4);
 
 /** Offsets into `globals`. */
 export const G = {
@@ -29,12 +29,14 @@ export const G = {
   sky: 24,
   /** key light colour times intensity, night 0..1 */
   key: 28,
+  /** campfire position, brightness; only where the world has no light for it (low tier) */
+  fire: 32,
 } as const;
 
 export const GLOBALS_GLSL = /* glsl */ `
 #ifndef SK_GLOBALS
 #define SK_GLOBALS
-uniform vec4 uSk[8];
+uniform vec4 uSk[9];
 #define skNormalAmt uSk[0].x
 #define skRoughAmt uSk[0].y
 #define skAoAmt uSk[0].z
@@ -161,6 +163,22 @@ export function patchShadowChunk(source: string): string {
   return source.slice(0, start) + SHADOW_FILTER + source.slice(end + PCF_END.length);
 }
 
+/** Firelight for the low tier, which has no point lights: one distance and one dot product. */
+const FIRE_LIGHT = /* glsl */ `
+#if defined( STANDARD ) && defined( USE_FOG )
+	if ( uSk[8].w > 0.0 ) {
+		vec3 skTo = uSk[8].xyz - cameraPosition - vFogRay;
+		float skFar = dot( skTo, skTo );
+		if ( skFar < 220.0 ) {
+			float skFacing = dot( normalize( ( viewMatrix * vec4( skTo, 0.0 ) ).xyz ), geometryNormal );
+			float skFall = 1.0 - skFar / 220.0;
+			reflectedLight.directDiffuse += material.diffuseColor * vec3( 1.0, 0.42, 0.12 )
+				* ( uSk[8].w * uSk[6].w * clamp( skFacing * 0.8 + 0.2, 0.0, 1.0 ) * skFall * skFall / ( skFar + 0.8 ) );
+		}
+	}
+#endif
+`;
+
 /**
  * Figures at night: a thin cold rim from the moon and sky, so a dark animal reads as a
  * shape and not as a hole. Only for plain materials (characters, creatures, props).
@@ -173,7 +191,7 @@ const NIGHT_RIM = /* glsl */ `
 			float skEdge = 1.0 - clamp( dot( geometryNormal, geometryViewDir ), 0.0, 1.0 );
 			float skUp = clamp( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).y * geometryNormal.y * 0.5 + 0.6, 0.0, 1.0 );
 			reflectedLight.indirectSpecular += skNight * uSk[6].w * skUp
-				* ( pow( skEdge, 3.0 ) * vec3( 0.10, 0.15, 0.24 ) + vec3( 0.004, 0.006, 0.010 ) );
+				* ( pow( skEdge, 3.5 ) * vec3( 0.12, 0.185, 0.3 ) + vec3( 0.008, 0.013, 0.021 ) );
 		}
 	}
 #endif
@@ -192,7 +210,7 @@ export function installShaderPatches(): void {
   const shadow = patchShadowChunk(chunks.shadowmap_pars_fragment);
   if (shadow === chunks.shadowmap_pars_fragment) console.warn('[render] shadow filter patch did not apply; using the default filter');
   chunks.shadowmap_pars_fragment = shadow;
-  chunks.lights_fragment_end += NIGHT_RIM;
+  chunks.lights_fragment_end += FIRE_LIGHT + NIGHT_RIM;
   const uniform = { value: globals };
   (THREE.UniformsLib.fog as Record<string, unknown>).uSk = uniform;
   for (const shader of Object.values(THREE.ShaderLib)) {

@@ -78,7 +78,7 @@ float skSprite( float shape, vec2 q, float seed ) {
 	float r = length( q );
 	if ( shape < 0.5 ) {
 		float n = texture( tDetail, vec3( q * 0.16 + seed * vec2( 7.3, 3.1 ), ${detailIndex('cloud')}.0 ) ).a;
-		return ( 1.0 - smoothstep( 0.0, 1.0, r + ( n - 0.5 ) * 0.9 ) ) * ( 1.0 - smoothstep( 0.75, 1.0, r ) );
+		return ( 1.0 - smoothstep( 0.0, 1.0, r + ( n - 0.5 ) * 1.25 ) ) * ( 1.0 - smoothstep( 0.75, 1.0, r ) );
 	}
 	if ( shape < 1.5 ) return ( 1.0 - smoothstep( 0.2, 1.0, abs( q.x ) ) ) * ( 1.0 - smoothstep( 0.3, 1.0, abs( q.y ) ) );
 	if ( shape < 2.5 ) {
@@ -186,7 +186,7 @@ void main() {
 	float glow = vLook.y;
 	float shade = vLook.x > 1.5 && vLook.x < 2.5 ? 0.6 + 0.5 * step( 0.0, vQ.x + vQ.y * 0.4 ) : 0.85 + 0.15 * vQ.y;
 	vec3 light = uLight * shade;
-	if ( vLook.x < 0.5 ) light = uLight * ( 0.72 + 0.28 * vLit.y ) + uKey * 0.11 * clamp( vLit.x + ( a / max( vColor.a, 1e-3 ) - 0.5 ) * 0.6, -0.6, 1.0 );
+	if ( vLook.x < 0.5 ) light = uLight * ( 0.72 + 0.28 * vLit.y ) + uKey * 0.17 * clamp( vLit.x + ( a / max( vColor.a, 1e-3 ) - 0.5 ) * 0.6, -0.6, 1.0 );
 	// Drops and thin puffs pass light on: bright against the sun, dull with it behind the viewer.
 	float toSun = pow( max( dot( normalize( vRay ), uSk[2].xyz ), 0.0 ), 6.0 );
 	light += uKey * toSun * ( vLook.x > 0.5 && vLook.x < 1.5 ? 0.6 : 0.3 );

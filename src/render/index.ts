@@ -354,6 +354,12 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       sky.update(env, moonDirection, dt);
       particles.update(env, dt, running('particles'), camera.position);
       fire.update(dt, camera, smoke);
+      // The world gives the low tier no point light at its fires.
+      const firelight = tier === 'low' ? fire.heat.strength : 0;
+      globals[G.fire] = fire.heat.at.x;
+      globals[G.fire + 1] = fire.heat.at.y + 0.9;
+      globals[G.fire + 2] = fire.heat.at.z;
+      globals[G.fire + 3] = firelight * 8 * (0.88 + 0.08 * Math.sin(time * 11) + 0.06 * Math.sin(time * 17.3));
       // Play time may stand still during a hit stop; moods go on.
       updateMood(Math.max(dt, 1 / 120));
       if (running('hdriSky')) {

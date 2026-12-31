@@ -52,6 +52,8 @@ void main() {
 	float body = 1.0 - smoothstep( 0.0, 1.0, abs( x ) / max( width * 1.5, 0.02 ) );
 	float flame = body - ( 0.62 - n ) * ( 0.7 + h * 2.0 ) - h * 0.22;
 	float a = smoothstep( 0.0, 0.32, flame );
+	// No loose scraps beside the fire.
+	a *= smoothstep( 0.02, 0.35, body );
 	if ( a < 0.004 ) discard;
 	// Hot and pale in the heart, orange, then sooty red at the tips.
 	float heat = clamp( flame * 1.35 + ( 1.0 - h ) * 0.22, 0.0, 1.0 );
