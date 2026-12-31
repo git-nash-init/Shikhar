@@ -8,7 +8,7 @@ interface Layer {
 }
 
 /** Overall level of the bed, set from offline measurements. */
-const BED_LEVEL = 1.6;
+const BED_LEVEL = 0.8;
 
 export class Ambience {
   private readonly bed: GainNode;
@@ -19,10 +19,12 @@ export class Ambience {
   private readonly river: Layer;
   private readonly fire: Layer;
   private readonly hiss: Layer;
+  private readonly stream: Layer;
   private readonly drone: GainNode;
   private gustValue = 0;
   private gustTarget = 0;
   private gustTimer = 0;
+  private rate = 1;
 
   constructor(
     private mixer: Mixer,
@@ -38,6 +40,7 @@ export class Ambience {
     this.river = this.loop(bank.pink, 'bandpass', 1100, 0.6);
     this.fire = this.loop(bank.crackle, 'highpass', 700, 0.7);
     this.hiss = this.loop(bank.brown, 'bandpass', 420, 0.7);
+    this.stream = this.loop(bank.white, 'bandpass', 2100, 2.2);
 
     // Hollow drone for the ruins: air resonating in two narrow bands.
     this.drone = mixer.ac.createGain();
@@ -79,7 +82,11 @@ export class Ambience {
   }
 
   /** Called a few times a second with the time since the last call. */
-  apply(t: AmbienceTargets, dt: number, when = this.mixer.ac.currentTime): void {
+  apply(t: AmbienceTargets, dt: number, when = this.mixer.ac.currentTime, rate = 1): void {
+    if (rate !== this.rate) {
+      this.rate = rate;
+      for (const source of this.sources) (source as AudioBufferSourceNode).playbackRate.setTargetAtTime(rate, when, 0.08);
+    }
     this.gustTimer -= dt;
     if (this.gustTimer <= 0) {
       this.gustTimer = 0.8 + this.rand() * 2.2;
@@ -98,6 +105,9 @@ export class Ambience {
     this.fire.gain.gain.setTargetAtTime(t.fire * 0.3, when, tc);
     this.hiss.gain.gain.setTargetAtTime(t.fire * 0.12 * (0.8 + this.rand() * 0.4), when, 0.15);
     this.drone.gain.setTargetAtTime(t.drone * 0.55 * (1 + this.gustValue * 0.35), when, tc);
+    // A stream chatters: its band and level jump about far faster than the river's.
+    this.stream.gain.gain.setTargetAtTime(t.stream * 0.09 * (0.6 + this.rand() * 0.8), when, 0.1);
+    this.stream.filter.frequency.setTargetAtTime(1500 + this.rand() * 1600, when, 0.08);
   }
 
   dispose(): void {

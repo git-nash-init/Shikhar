@@ -24,7 +24,10 @@ export function inScale(midi: number): boolean {
   return (SCALE as readonly number[]).includes((((midi - TONIC) % 12) + 12) % 12);
 }
 
-export type Instrument = 'drone' | 'pad' | 'flute' | 'pluck' | 'bell' | 'drum' | 'rim' | 'heart' | 'horn';
+export type Instrument = 'drone' | 'pad' | 'flute' | 'pluck' | 'bell' | 'drum' | 'rim' | 'heart' | 'horn' | 'bowed' | 'bowl';
+
+/** What the score can play: the contract's states plus one the module keeps for set pieces. */
+export type ScoreState = MusicState | 'setpiece';
 
 export interface Note {
   inst: Instrument;
@@ -85,13 +88,14 @@ export interface StateStyle {
   beatsPerBar: number;
 }
 
-export const STYLES: Record<MusicState, StateStyle> = {
+export const STYLES: Record<ScoreState, StateStyle> = {
   silent: { bpm: 60, beatsPerBar: 4 },
   menu: { bpm: 70, beatsPerBar: 4 },
   camp: { bpm: 58, beatsPerBar: 4 },
   explore: { bpm: 64, beatsPerBar: 4 },
   danger: { bpm: 84, beatsPerBar: 4 },
   boss: { bpm: 104, beatsPerBar: 4 },
+  setpiece: { bpm: 112, beatsPerBar: 4 },
   victory: { bpm: 92, beatsPerBar: 4 },
   defeat: { bpm: 58, beatsPerBar: 4 },
 };
@@ -106,8 +110,25 @@ function add(notes: Note[], inst: Instrument, beat: number, length: number, degr
   notes.push({ inst, beat, length, midi: degreeToMidi(degree), velocity });
 }
 
-/** The score for bar `bar` of a state. Same seed, state and bar give the same notes. */
-export function composeBar(state: MusicState, bar: number, seed: number): Note[] {
+/** How far into the boss fight: 0 above two thirds of its health, 2 in the last third. */
+export function bossPhase(health: number, maxHealth: number): number {
+  const left = maxHealth > 0 ? health / maxHealth : 1;
+  return left > 0.66 ? 0 : left > 0.33 ? 1 : 2;
+}
+
+/** How soon a change of state may happen: at once on the beat when urgent, else on the bar. */
+export function changeTime(now: number, barStart: number, beat: number, beatsPerBar: number, urgent: boolean): number {
+  const earliest = now + 0.05;
+  const step = urgent ? beat : beat * beatsPerBar;
+  const next = barStart + Math.max(0, Math.ceil((earliest - barStart) / step)) * step;
+  return Math.min(now + (urgent ? 1 : 4.5), Math.max(earliest, next));
+}
+
+/**
+ * The score for bar `bar` of a state. Same seed, state and bar give the same notes.
+ * `intensity` (0..2) is the phase of a boss fight.
+ */
+export function composeBar(state: ScoreState, bar: number, seed: number, intensity = 0): Note[] {
   const notes: Note[] = [];
   const rng = new Rng(hash32(seed, hashString(state), bar));
   switch (state) {
@@ -119,6 +140,7 @@ export function composeBar(state: MusicState, bar: number, seed: number): Note[]
         add(notes, 'pad', 0, 8, -5, 0.45);
         add(notes, 'pad', 0, 8, (bar % 8 < 4 ? 3 : 4) - 5, 0.3);
       }
+      if (bar % 8 === 0) add(notes, 'bowl', 0, 4, -5, 0.4);
       const phrase = bar % 12;
       if (phrase >= 2 && phrase < 6) {
         for (const [degree, beat, length] of THEME[phrase - 2]) add(notes, 'flute', beat, length, degree, 0.8);
@@ -137,12 +159,15 @@ export function composeBar(state: MusicState, bar: number, seed: number): Note[]
       if (bar % 2 === 0) add(notes, 'pad', 0, 8, -3, 0.3);
       if (bar % 2 === 1) notes.push(...makePhrase(rng, 4, 'pluck', 0.55));
       if (bar % 6 === 4) notes.push(...makePhrase(rng, 4, 'flute', 0.45));
+      if (bar % 8 === 2) add(notes, 'bowl', 0, 4, 0, 0.3);
       break;
     }
     case 'explore': {
       tanpura(notes, 0.32);
       if (bar % 4 === 0) add(notes, 'pad', 0, 8, -5, 0.3);
       if (bar % 4 === 2) notes.push(...makePhrase(rng, 4, rng.chance(0.65) ? 'flute' : 'pluck', 0.55));
+      if (bar % 8 === 4) add(notes, 'bowed', 0, 4, rng.pick([-2, -3, 0]), 0.35);
+      if (bar % 12 === 0) add(notes, 'bowl', 0, 4, -5, 0.22);
       if (bar % 8 === 7 && rng.chance(0.6)) add(notes, 'bell', 2, 2, 10, 0.16);
       break;
     }
@@ -160,16 +185,35 @@ export function composeBar(state: MusicState, bar: number, seed: number): Note[]
       break;
     }
     case 'boss': {
-      const hits: readonly (readonly [number, number])[] = [[0, 1], [0.75, 0.55], [1.5, 0.75], [2, 0.95], [3, 0.7], [3.5, 0.6]];
-      for (const [beat, velocity] of hits) notes.push({ inst: 'drum', beat, length: 0.5, midi: TONIC - 24, velocity });
-      for (const beat of [1, 2.5, 3.75]) notes.push({ inst: 'rim', beat, length: 0.25, midi: TONIC, velocity: 0.5 });
+      // Phase 0 stalks, phase 1 drives, phase 2 is everything.
+      const hits: [number, number][] = [[0, 1], [1.5, 0.75], [2, 0.95], [3.5, 0.6]];
+      if (intensity >= 1) hits.push([0.75, 0.55], [3, 0.7]);
+      if (intensity >= 2) hits.push([1, 0.45], [2.5, 0.5], [3.75, 0.5]);
+      for (const [beat, velocity] of hits) notes.push({ inst: 'drum', beat, length: 0.25, midi: TONIC - 24, velocity });
+      for (const beat of intensity >= 1 ? [1, 2.5, 3.75] : [1, 3]) notes.push({ inst: 'rim', beat, length: 0.25, midi: TONIC, velocity: 0.5 });
       notes.push({ inst: 'drone', beat: 0, length: 4, midi: TONIC - 12, velocity: 0.45 });
+      const root = bar % 8 === 6 ? -2 : bar % 8 === 4 ? -1 : -5;
       if (bar % 2 === 0) {
-        const root = bar % 8 === 6 ? -2 : bar % 8 === 4 ? -1 : -5;
         add(notes, 'horn', 0, 6, root, 0.75);
         add(notes, 'horn', 0, 6, root + 3, 0.45);
       }
-      for (let i = 0; i < 8; i++) add(notes, 'pluck', i * 0.5, 0.5, i % 4 === 3 ? 1 : 0, i % 2 ? 0.2 : 0.3);
+      const eighths = intensity >= 1 ? 8 : 4;
+      for (let i = 0; i < eighths; i++) add(notes, 'pluck', (i * 4) / eighths, 4 / eighths, i % 4 === 3 ? 1 : 0, i % 2 ? 0.2 : 0.3);
+      if (intensity >= 1 && bar % 2 === 1) add(notes, 'bowed', 0, 4, root + 5, 0.5);
+      if (intensity >= 2) {
+        add(notes, 'bowed', 2, 2, bar % 2 ? 6 : 7, 0.55);
+        if (bar % 4 === 0) add(notes, 'bowl', 0, 4, 5, 0.45);
+      }
+      break;
+    }
+    case 'setpiece': {
+      // Running: a driving frame drum under a low bowed ostinato.
+      const hits: readonly (readonly [number, number])[] = [[0, 1], [0.5, 0.4], [1, 0.6], [1.75, 0.5], [2, 0.9], [2.5, 0.4], [3, 0.65], [3.5, 0.55]];
+      for (const [beat, velocity] of hits) notes.push({ inst: 'drum', beat, length: 0.25, midi: TONIC - 24, velocity });
+      for (let i = 0; i < 4; i++) add(notes, 'bowed', i, 0.8, [-5, -5, -4, -3][(i + bar) % 4], 0.45);
+      notes.push({ inst: 'drone', beat: 0, length: 4, midi: TONIC - 12, velocity: 0.4 });
+      if (bar % 4 >= 2) for (let i = 0; i < 8; i++) add(notes, 'pluck', i * 0.5, 0.5, i % 2 ? 1 : 3, 0.22);
+      if (bar % 4 === 0) add(notes, 'horn', 0, 6, -5, 0.45);
       break;
     }
     case 'victory': {

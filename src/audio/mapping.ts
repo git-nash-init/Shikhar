@@ -84,6 +84,33 @@ export const EVENT_COOLDOWN: Partial<Record<AnySfxId, number>> = {
   skitter: 0.3,
   rockfall: 0.9,
   avalanche: 4,
+  uiToast: 0.6,
+  nearMiss: 0.35,
+  hitStop: 0.1,
+  slowIn: 0.6,
+  slowOut: 0.6,
+  uiReveal: 2,
+  uiBest: 3,
+  summitScore: 6,
+  bossFinal: 3,
   // Only the river hazard cues this id (footsteps bypass cooldowns); it may repeat every tick.
   stepWater: 0.6,
+};
+
+/** How far the music steps back for a cue, and for how long, so nothing important is masked. */
+export const DIPS: Partial<Record<AnySfxId, readonly [depth: number, seconds: number]>> = {
+  roar: [0.4, 1.4],
+  howl: [0.2, 1],
+  growl: [0.2, 0.6],
+  wraith: [0.2, 0.8],
+  hurt: [0.25, 0.3],
+  death: [0.5, 1.5],
+  avalanche: [0.4, 2.5],
+  rockfall: [0.25, 1],
+  iceCrack: [0.25, 0.5],
+  trap: [0.3, 0.4],
+  checkpoint: [0.25, 1],
+  relic: [0.35, 1.5],
+  summit: [0.2, 2],
+  summitScore: [0.3, 3],
 };
