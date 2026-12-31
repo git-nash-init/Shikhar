@@ -1,8 +1,13 @@
 /**
  * Terrain meshes. Every chunk holds the full-resolution vertices once and
- * switches between four shared index lists for its level of detail. Skirts
- * hide the seams between levels. A single coarse strip carries the valley on
+ * switches between four shared index lists for its level of detail. The first
+ * and last row of a chunk keep every column at every level, so neighbours always
+ * meet edge to edge; skirts only hide the step down to the coarse strip. A single coarse strip carries the valley on
  * to the horizon.
+ *
+ * Attributes besides position and normal: `color` (linear albedo), `surface`
+ * (snow, rock, wetness, baked occlusion) and `cover` (trodden earth, forest
+ * litter, loose stones, living grass), the last two as normalised bytes.
  */
 import * as THREE from 'three';
 import type { QualityTier } from '../core/types';
@@ -22,24 +27,37 @@ const RANGES: Record<QualityTier, readonly [number, number, number, number]> = {
   high: [100, 230, 380, 640],
 };
 
-function buildIndices(): THREE.BufferAttribute[] {
+export function buildIndices(): THREE.BufferAttribute[] {
   const out: THREE.BufferAttribute[] = [];
   for (let level = 0; level < LEVELS; level++) {
     const s = 1 << level;
+    // Columns widen up the walls, so the coarsest level keeps more of them or crests turn into slabs.
+    const w = level === 3 ? 2 : s;
     const index: number[] = [];
     for (let r = 0; r < ROWS_PER_CHUNK; r += s) {
-      for (let c = 0; c + s < COLS; c += s) {
+      const first = r === 0;
+      const final = r + s === ROWS_PER_CHUNK;
+      for (let c = 0; c + w < COLS; c += w) {
         const a = r * COLS + c;
         const b = a + s * COLS;
-        index.push(a, b, a + s, a + s, b, b + s);
+        if (w > 1 && (first || final)) {
+          // A fan from the coarse row to every column of the chunk's edge.
+          const near = first ? 1 : w;
+          const far = final ? 1 : w;
+          const mid = w / 2;
+          for (let j = 0; j < w; j += near) index.push(a + j, b + (near === w ? mid : j < mid ? 0 : w), a + j + near);
+          for (let j = 0; j < w; j += far) index.push(a + (near === w ? (j < mid ? 0 : w) : mid), b + j, b + j + far);
+          continue;
+        }
+        index.push(a, b, a + w, a + w, b, b + w);
       }
     }
-    for (let c = 0; c + s < COLS; c += s) {
+    for (let c = 0; c + 1 < COLS; c++) {
       const f = SKIRT_FRONT + c;
-      index.push(f, c, f + s, f + s, c, c + s);
+      index.push(f, c, f + 1, f + 1, c, c + 1);
       const top = ROWS_PER_CHUNK * COLS + c;
       const k = SKIRT_BACK + c;
-      index.push(top, k, top + s, top + s, k, k + s);
+      index.push(top, k, top + 1, top + 1, k, k + 1);
     }
     out.push(new THREE.BufferAttribute(new Uint16Array(index), 1));
   }
@@ -83,6 +101,7 @@ export class Ground {
       geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(VERTICES * 3), 3));
       geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(VERTICES * 3), 3));
       geometry.setAttribute('surface', new THREE.BufferAttribute(new Uint8Array(VERTICES * 4), 4, true));
+      geometry.setAttribute('cover', new THREE.BufferAttribute(new Uint8Array(VERTICES * 4), 4, true));
       geometry.setIndex(INDICES[3]);
       const mesh = new THREE.Mesh(geometry, material);
       mesh.receiveShadow = true;
@@ -133,6 +152,7 @@ export class Ground {
     const normal = attributes.normal.array as Float32Array;
     const color = attributes.color.array as Float32Array;
     const surface = attributes.surface.array as Uint8Array;
+    const cover = attributes.cover.array as Uint8Array;
     const r = chunk.row0 + gridRow;
     const z = field.z0 + r * ROW;
     const skirt = gridRow === 0 ? SKIRT_FRONT : gridRow === ROWS_PER_CHUNK ? SKIRT_BACK : -1;
@@ -156,6 +176,10 @@ export class Ground {
         surface[k + 1] = shaded.rock * 255;
         surface[k + 2] = shaded.wet * 255;
         surface[k + 3] = shaded.ao * 255;
+        cover[k] = shaded.dirt * 255;
+        cover[k + 1] = shaded.litter * 255;
+        cover[k + 2] = shaded.scree * 255;
+        cover[k + 3] = shaded.grass * 255;
       }
       chunk.box.expandByPoint(TMP.set(position[(gridRow * COLS + c) * 3], h, z));
     }
@@ -166,7 +190,7 @@ export class Ground {
     const { geometry } = chunk.mesh;
     geometry.boundingBox = chunk.box;
     geometry.boundingSphere = chunk.box.getBoundingSphere(new THREE.Sphere());
-    for (const name of ['position', 'normal', 'color', 'surface']) geometry.attributes[name].needsUpdate = true;
+    for (const name of ['position', 'normal', 'color', 'surface', 'cover']) geometry.attributes[name].needsUpdate = true;
   }
 
   private buildStrips(): void {
@@ -175,21 +199,23 @@ export class Ground {
     const rows: number[] = [];
     for (let r = 0; r < field.rows; r += step) rows.push(r);
     const cols: number[] = [];
-    for (let c = 0; c < COLS; c += step) cols.push(c);
+    for (let c = 0; c < COLS; c += 2) cols.push(c);
     const n = rows.length * cols.length;
     const position = new Float32Array(n * 3);
     const normal = new Float32Array(n * 3);
     const color = new Float32Array(n * 3);
     const surface = new Uint8Array(n * 4);
+    const cover = new Uint8Array(n * 4);
     let i = 0;
     for (const r of rows) {
       for (const c of cols) {
-        shadeVertex(field, null, r, c, 4);
+        shadeVertex(field, null, r, c, 3);
         // Slightly low, so it never pokes through a detailed chunk.
         position.set([field.pathX[r] + COLUMN_U[c], field.heights[r * COLS + c] - 1.2, field.z0 + r * ROW], i * 3);
         normal.set([shaded.nx, shaded.ny, shaded.nz], i * 3);
         color.set([shaded.r, shaded.g, shaded.b], i * 3);
         surface.set([shaded.snow * 255, shaded.rock * 255, shaded.wet * 255, shaded.ao * 255], i * 4);
+        cover.set([shaded.dirt * 255, shaded.litter * 255, shaded.scree * 255, shaded.grass * 255], i * 4);
         i++;
       }
     }
@@ -209,6 +235,7 @@ export class Ground {
       geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
       geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
       geometry.setAttribute('surface', new THREE.BufferAttribute(surface, 4, true));
+      geometry.setAttribute('cover', new THREE.BufferAttribute(cover, 4, true));
       geometry.setIndex(index);
       geometry.setDrawRange(0, 0);
       geometry.userData.perRow = perRow;

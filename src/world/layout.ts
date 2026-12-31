@@ -9,17 +9,21 @@ import { clamp, smoothstep } from '../core/noise';
 import { Rng, hash32 } from '../core/rng';
 import type { SpawnKind, WorldFeature } from '../core/types';
 import { Colliders } from './collision';
+import { linear } from './shading';
 import { COLS, COLUMN_U, HALF_COLS, ROW, type TerrainField } from './terrain';
-import { BENCH, TERRACE, stageIndexAt } from './sites';
-import { Kit, campfire, caveMouth, chorten, crates, domeTent, gate, portal, ridgeTent, ropeBridge, ruin, shrine, stairs, type LocalColliders, type Tread } from './models/structures';
+import { BENCH, TERRACE, stageIndexAt, type Cliff, type Shelter } from './sites';
+import { Kit, campfire, caveMouth, chorten, domeTent, gate, maniWall, portal, ridgeTent, ropeBridge, ruin, shrine, stairs, supplies, woodpile, backpack, iceAxe, lantern, type LocalColliders, type TentLook, type Tread } from './models/structures';
 
 export const PROP_KINDS = [
-  'deodar', 'pine', 'rhododendron', 'boulderA', 'boulderB', 'scree', 'log', 'cairn', 'chorten', 'pole', 'rope',
-  'flagBlue', 'flagWhite', 'flagRed', 'flagGreen', 'flagYellow', 'serac', 'iceBlock', 'drift',
+  'deodar', 'spruce', 'birch', 'juniper', 'rhododendron', 'snag', 'stump', 'log',
+  'boulderA', 'boulderB', 'slab', 'outcrop', 'snowBoulderA', 'snowBoulderB', 'snowSlab', 'snowOutcrop', 'scree',
+  'cairn', 'chorten', 'pole', 'rope', 'flag',
+  'serac', 'iceBlock', 'icicles', 'crevasse', 'drift', 'sastrugi',
 ] as const;
 export type PropKind = (typeof PROP_KINDS)[number];
 
-const FLAG_ORDER: PropKind[] = ['flagBlue', 'flagWhite', 'flagRed', 'flagGreen', 'flagYellow'];
+/** Sky, cloud, fire, water and earth, always in this order. */
+const FLAG_ORDER = [0x2b5aa6, 0xe6e1d3, 0xb5332a, 0x2f7f4a, 0xd9a531].map(linear);
 
 /** Instances of one prop, sorted along Z once `seal` has run. */
 export class PropList {
@@ -213,7 +217,9 @@ export class LayoutBuilder {
       // Slope of the line tilts each flag with it.
       point(Math.min(1, t + 0.01), to);
       const tilt = Math.atan2(to.y - from.y, Math.hypot(to.x - from.x, to.z - from.z) || 1);
-      this.prop(FLAG_ORDER[(start + i) % 5], from.x, from.y, from.z, yaw, this.rng.range(0.9, 1.1), 0.5, [1, 1, 1], this.rng.range(-0.18, 0.18), tilt);
+      // Sun and wind fade some more than others.
+      const fade = this.rng.range(0.75, 1.1);
+      this.prop('flag', from.x, from.y, from.z, yaw, this.rng.range(0.9, 1.1), 0.5, FLAG_ORDER[(start + i) % 5].map((v) => v * fade), this.rng.range(-0.18, 0.18), tilt);
     }
   }
 
@@ -264,19 +270,24 @@ export class LayoutBuilder {
     // A river stretch that never crosses the trail still counts as a crossing-free feature per stage.
     sites.lakes.forEach((lake) => this.feature('lake', field.pathCenterX(lake.z) + lake.u, lake.z, Math.min(lake.ru, lake.rz) * 0.92, lake.stage));
 
+    // Wind leaves tongues of snow across the ice.
+    for (const lake of sites.lakes) {
+      for (let i = 0; i < 26; i++) {
+        const t = rng.range(0, 6.283);
+        const r = Math.sqrt(rng.next()) * 0.95;
+        const z = lake.z + Math.cos(t) * r * lake.rz;
+        const x = field.pathCenterX(z) + lake.u + Math.sin(t) * r * lake.ru;
+        const k = rng.range(0.7, 1.6);
+        this.prop('sastrugi', x, field.groundAt(x, z) + 0.05, z, rng.range(-0.2, 0.2) + 0.4, [k * 1.5, 0.7, k * 0.8], 2.8 * k);
+      }
+    }
+
     for (const cliff of sites.cliffs) {
       const u = cliff.side * (cliff.u0 - 1.5);
       this.feature('cliff', field.pathCenterX(cliff.z) + u, cliff.z, cliff.halfLen, cliff.stage, (-cliff.side * Math.PI) / 2);
-      const n = Math.round(cliff.halfLen / 2.2);
-      for (let i = 0; i < n; i++) {
-        const z = cliff.z + rng.range(-cliff.halfLen, cliff.halfLen);
-        const a = cliff.u0 - rng.range(-1.5, 5);
-        const x = field.pathCenterX(z) + cliff.side * a;
-        if (sites.caves.some((c) => Math.abs(z - c.z) < 7)) continue;
-        this.prop('scree', x, field.groundAt(x, z), z, rng.range(0, 6), rng.range(0.9, 1.7), 2);
-        if (i % 3 === 0) this.boulder(x, z + 2, rng.range(0.9, 1.9));
-      }
+      this.talus(cliff);
     }
+    for (const shelter of sites.shelters) this.shelter(shelter);
 
     for (const cave of sites.caves) {
       const x = field.pathCenterX(cave.z) + cave.u;
@@ -288,6 +299,7 @@ export class LayoutBuilder {
       local.wall(6.5, -1.2, 4.1, -0.2, 1.4, 6);
       local.wall(-3.5, -4, 3.5, -4, 0.8, 6);
       this.feature('cave', x - cave.side * 2.5, cave.z, 4, cave.stage, yaw);
+      if (cave.ice) for (const dz of [-1, 1]) this.prop('icicles', x - cave.side * 0.9, y + 3.5, cave.z + dz * 1.7, yaw, 1.1, 1.6);
     }
     yield;
 
@@ -388,11 +400,86 @@ export class LayoutBuilder {
     this.darken(x, z, 1.5 * scale, 0.45);
   }
 
-  private boulder(x: number, z: number, size: number, tint: readonly number[] = [1, 1, 1]): void {
+  /** A fan of broken rock under a cliff: big blocks roll furthest, small stuff stays high. */
+  private talus(cliff: Cliff): void {
+    const { field, rng } = this;
+    const n = Math.round(cliff.halfLen * 2.1);
+    for (let i = 0; i < n; i++) {
+      const z = cliff.z + rng.range(-cliff.halfLen, cliff.halfLen) * 1.05;
+      if (field.sites.caves.some((c) => Math.abs(z - c.z) < 7)) continue;
+      const roll = rng.next();
+      const a = cliff.u0 + 3 - roll * 11;
+      const x = field.pathCenterX(z) + cliff.side * a;
+      if (!this.open(x, z, 1)) continue;
+      const tilt = -cliff.side * clamp((field.groundAt(x + 1, z) - field.groundAt(x - 1, z)) * cliff.side * 0.5, -0.2, 0.8);
+      if (i % 4 === 0) this.boulder(x, z, 0.5 + 1.5 * roll * rng.next());
+      else this.prop('scree', x, field.groundAt(x, z) - 0.05, z, 0, [1 + roll * 0.7, 0.9 + roll * 0.6, 1 + rng.next() * 0.7], 2.2, this.stoneTint(), 0, -tilt);
+    }
+    // Outcrops break through the slope above and at either end.
+    for (let i = 0; i < 5; i++) {
+      const z = cliff.z + (i / 4 - 0.5) * cliff.halfLen * 2.1 + rng.range(-3, 3);
+      if (field.sites.caves.some((c) => Math.abs(z - c.z) < 11)) continue;
+      const a = cliff.u0 + rng.range(5, 13);
+      const x = field.pathCenterX(z) + cliff.side * a;
+      this.outcrop(x, z, rng.range(2.2, 4.4), a < CORRIDOR_HALF_WIDTH + 4);
+    }
+  }
+
+  /** A rock big enough to stand behind, close to the trail: cover from avalanche and wind. */
+  private shelter(at: Shelter): void {
+    const { field, layout } = this;
+    const x = field.pathCenterX(at.z) + at.u;
+    const side = at.u < 0 ? -1 : 1;
+    this.outcrop(x + side * 0.4, at.z, at.size, true);
+    this.boulder(x + side * 0.2, at.z - at.size * 1.15, at.size * 0.5);
+    this.boulder(x + side * at.size * 0.7, at.z + at.size * 1.2, at.size * 0.36);
+    if (this.snowy(x, at.z)) this.prop('drift', x - side * 0.4, field.groundAt(x, at.z) - 0.02, at.z + at.size * 1.05, 0.3 * side, [1.1, 1.5, 1.2], 3.6);
+    layout.cover.push(x, at.z, at.size);
+    this.feature('cliff', x - side * at.size, at.z, 4, at.stage, (-side * Math.PI) / 2);
+  }
+
+  private snowy(x: number, z: number): boolean {
+    const { field } = this;
+    return field.weightAt('glacier', z) > 0.55 || field.groundAt(x, z) - field.trailAt(z) > 62;
+  }
+
+  private stoneTint(): readonly number[] {
+    const k = this.rng.range(0.82, 1.18);
+    const warm = this.rng.range(-0.05, 0.07);
+    return [k * (1 + warm), k, k * (1 - warm)];
+  }
+
+  /** Bedrock standing out of the ground. */
+  private outcrop(x: number, z: number, size: number, solid: boolean): void {
     const { rng, field, layout } = this;
+    if (!solid && field.slopeAt(x, z) > 1.05) return;
     const y = field.groundAt(x, z);
+    const s: [number, number, number] = [size * rng.range(0.9, 1.25), size * rng.range(0.85, 1.15), size * rng.range(0.9, 1.3)];
+    this.prop(this.snowy(x, z) ? 'snowOutcrop' : 'outcrop', x, y - size * (0.06 + 0.4 * Math.min(1, field.slopeAt(x, z))), z, rng.range(0, 6.28), s, size * 1.35, this.stoneTint(), rng.range(-0.1, 0.1), rng.range(-0.1, 0.1));
+    if (solid) {
+      layout.colliders.circle(x, z, size * 0.9, y - 1, y + s[1] * 0.85);
+      layout.cover.push(x, z, size);
+    }
+    this.darken(x, z, size * 1.7, 0.5);
+    // Shed blocks and rubble at its foot.
+    for (let i = 0; i < 2; i++) {
+      const a = rng.range(0, 6.28);
+      const bx = x + Math.sin(a) * size * 1.15;
+      const bz = z + Math.cos(a) * size * 1.15;
+      this.prop('scree', bx, field.groundAt(bx, bz) - 0.04, bz, rng.range(0, 6), 0.6 + size * 0.18, 2, this.stoneTint());
+    }
+  }
+
+  private boulder(x: number, z: number, size: number, tint: readonly number[] = this.stoneTint()): void {
+    const { rng, field, layout } = this;
+    const steep = field.slopeAt(x, z);
+    // Nothing rests on a wall; on a slope stones lie bedded in.
+    if (steep > 1.05) return;
+    const y = field.groundAt(x, z) - size * 0.32 * steep;
     const s: [number, number, number] = [size * rng.range(0.85, 1.25), size * rng.range(0.75, 1.1), size * rng.range(0.85, 1.2)];
-    this.prop(rng.chance(0.5) ? 'boulderA' : 'boulderB', x, y + s[1] * 0.18, z, rng.range(0, 6), s, size * 1.3, tint, rng.range(-0.25, 0.25), rng.range(-0.2, 0.2));
+    const pick = rng.int(0, 2);
+    const kind = (this.snowy(x, z) ? (['snowBoulderA', 'snowBoulderB', 'snowSlab'] as const) : (['boulderA', 'boulderB', 'slab'] as const))[pick];
+    this.prop(kind, x, y + s[1] * (pick === 2 ? 0.08 : 0.2), z, rng.range(0, 6), s, size * 1.3, tint, rng.range(-0.2, 0.2), rng.range(-0.18, 0.18));
     layout.colliders.circle(x, z, size * 0.88, y - 1, y + s[1] * 0.85);
     this.darken(x, z, size * 1.9, 0.55);
     if (size > 0.9) layout.cover.push(x, z, size);
@@ -409,7 +496,8 @@ export class LayoutBuilder {
     // A bivouac tent for company.
     const side = x < this.field.pathCenterX(z) ? -1 : 1;
     const kit = new Kit();
-    ridgeTent(kit.use('painted').at(0, 0, 0), 0xc9762c, 0x7a3b22);
+    ridgeTent(kit, { canvas: 0xc98a4a, trim: 0x7a3b22, door: 0xb57a40 }, 1, z | 0);
+    backpack(kit, 1.15, 0, 2.05, 0.5, 0x3a5a44, 0x2a3f31);
     const tx = x + side * 4.6;
     const tz = z + 1.6;
     const ty = this.field.groundAt(tx, tz);
@@ -425,30 +513,49 @@ export class LayoutBuilder {
   private camp(): void {
     const { field, layout } = this;
     this.fire(0, 0, 0, true);
-    const tents: [number, number, 'ridge' | 'dome', number, number][] = [
-      [-6.4, 6.6, 'ridge', 0xd2792b, 0x8a3a1e],
-      [6.9, 6.0, 'dome', 0xe0a92f, 0x2f5f78],
-      [-8.6, -3.4, 'ridge', 0x2f6f86, 0xd9c48a],
-      [8.8, -3.8, 'ridge', 0xb8432b, 0xe2cf9a],
+    const tents: [number, number, 'ridge' | 'dome', TentLook][] = [
+      [-6.4, 6.6, 'ridge', { canvas: 0xd8c39a, trim: 0x8a3a26, door: 0xcbb488 }],
+      [6.9, 6.0, 'dome', { canvas: 0xd98a2b, trim: 0x2f5268, door: 0xb9701f }],
+      [-8.6, -3.4, 'ridge', { canvas: 0x6f8a7c, trim: 0xd9c48a, door: 0x628072 }],
+      [8.8, -3.8, 'ridge', { canvas: 0xc7a874, trim: 0x33566b, door: 0xb79764 }],
     ];
-    for (const [x, z, shape, color, trim] of tents) {
+    tents.forEach(([x, z, shape, look], i) => {
       const kit = new Kit();
       const y = field.groundAt(x, z);
       const yaw = Math.atan2(-x, -z);
-      const mb = kit.use('painted').at(0, 0, 0, 0, shape === 'dome' ? 1 : 1.12);
-      if (shape === 'dome') domeTent(mb, color, trim);
-      else ridgeTent(mb, color, trim);
+      if (shape === 'dome') domeTent(kit, look, 1);
+      else ridgeTent(kit, look, 1.12, i + 3);
+      // What people leave by their door.
+      if (i !== 1) lantern(kit, -1.35, 0, 2.3);
+      backpack(kit, 1.42, 0, shape === 'dome' ? 1.9 : 2.2, 0.35, [0x7d4a2c, 0x3b5a6d, 0x4c5a35, 0x8a3a2c][i], [0x4e3120, 0x283d4a, 0x323d24, 0x5a271f][i]);
+      if (i % 2 === 0) iceAxe(kit, 1.02, 2.28, -0.3, -0.14);
       this.structure(kit, x, y, z, yaw, 3, 200);
       const local = this.turned(x, y, z, yaw);
       if (shape === 'dome') local.circle(0, 0, 1.75, 1.8);
       else local.wall(0, -1.3, 0, 1.3, 1.1, 1.9);
       this.feature('tent', x, z, 2.4, 0, yaw, y);
+    });
+    const place = (kit: Kit, x: number, z: number, yaw: number, r: number, top: number) => {
+      const y = field.groundAt(x, z);
+      this.structure(kit, x, y, z, yaw, r, 160);
+      layout.colliders.circle(x, z, r, y, y + top);
+      this.darken(x, z, r + 1.2, 0.5);
+    };
+    const stores = new Kit();
+    supplies(stores, 4);
+    place(stores, 1.4, 8.7, Math.PI + 0.12, 1.5, 1.2);
+    const pile = new Kit();
+    woodpile(pile, 9);
+    place(pile, -3.1, 8.9, 2.75, 0.9, 1);
+    const mani = new Kit();
+    maniWall(mani, 12, 7);
+    {
+      const x = -4.5;
+      const z = 19.5;
+      const y = field.groundAt(x, z);
+      this.structure(mani, x, y, z, 0.16, 4, 160);
+      this.turned(x, y, z, 0.16).wall(-3.3, 0, 3.3, 0, 0.6, 1.1);
     }
-    const kit = new Kit();
-    crates(kit, 4);
-    this.structure(kit, 1.6, field.groundAt(1.6, 8.4), 8.4, 2.6, 2, 160);
-    layout.colliders.circle(1.6, 8.4, 1.3, field.groundAt(1.6, 8.4), field.groundAt(1.6, 8.4) + 1);
-    this.darken(1.6, 8.4, 2.4, 0.5);
 
     const mast = this.pole(-1.5, -8.2, 6.2);
     for (const [x, z] of [[-9.6, -7.4], [8.2, -8.2], [-10.6, 1.4]]) this.flags(mast, this.pole(x, z, 3.2), 1.0);
@@ -482,6 +589,7 @@ export class LayoutBuilder {
     for (const lake of sites.lakes) if (Math.hypot((u - lake.u) / (lake.ru + radius), (z - lake.z) / (lake.rz + radius)) < 1.12) return false;
     for (const fire of sites.fires) if (Math.hypot(u - fire.u, z - fire.z) < 7.5 + radius) return false;
     for (const cave of sites.caves) if (Math.hypot(u - (cave.u - cave.side * 3), z - cave.z) < 8 + radius) return false;
+    for (const r of sites.shelters) if (Math.hypot(u - r.u, z - r.z) < r.size * 1.9 + radius) return false;
     for (const p of sites.portals) if (Math.abs(z - p.z) < 3 + radius && Math.abs(u) < 13) return false;
     for (const b of field.bridges) if (Math.abs(z - (b.z0 + b.z1) / 2) < 20 && Math.abs(u) < 7 + radius) return false;
     const local = z / STAGE_LENGTH;
@@ -492,114 +600,190 @@ export class LayoutBuilder {
   }
 
   private *scatter(): Generator<void> {
-    const { field, layout, rng } = this;
+    const { field, rng } = this;
     const { noise, weights } = field;
-    const cell = 4.6;
+    const cell = 4.4;
     const rows = Math.floor((field.z1 - field.z0) / cell);
-    const half = Math.ceil(150 / cell);
-    const { colliders } = layout;
+    const half = Math.ceil(196 / cell);
     const W = { v: 0, f: 0, r: 0, g: 0, c: 0 };
     for (let j = 0; j < rows; j++) {
       const zc = field.z0 + (j + 0.5) * cell;
       const row = field.rowOf(zc);
       W.v = weights.valley[row]; W.f = weights.forest[row]; W.r = weights.ruins[row]; W.g = weights.glacier[row]; W.c = weights.camp[row];
-      if (j % 24 === 0) yield;
+      if (j % 8 === 0) yield;
       for (let i = -half; i <= half; i++) {
-        const z = zc + rng.range(-0.34, 0.34) * cell;
-        const x = field.pathCenterX(z) + (i + rng.range(-0.34, 0.34)) * cell;
+        const z = zc + rng.range(-0.44, 0.44) * cell;
+        const x = field.pathCenterX(z) + (i + rng.range(-0.44, 0.44)) * cell;
         const roll = rng.next();
         const size = rng.next();
         const a = Math.abs(x - field.pathCenterX(z));
         const clump = noise.fbm(x * 0.017 + 9, z * 0.017, 2) * 0.5 + 0.5;
         const near = a < CORRIDOR_HALF_WIDTH + 3;
-        const calm = near ? 0.35 + 0.65 * smoothstep(5, 22, a) : 1;
+        const calm = near ? 0.35 + 0.65 * smoothstep(5, 24, a) : 1;
         const line = field.groundAt(x, z) - field.trail[row];
+        const wander = 15 * noise.get(x * 0.03, z * 0.03) + 9 * noise.get(x * 0.011 + 7, z * 0.011);
+        // 0 in the thick of the forest, 1 at the tree line.
+        const thin = smoothstep(42, 98, line + wander);
 
-        // Trees: dense in the forest, groves elsewhere, none on the ice or above the tree line.
+        // Trees: closed forest on the slopes, groves on the floor, stragglers at the tree line, none on the ice.
+        const slopes = smoothstep(4, 20, line + wander * 0.4) * smoothstep(0.16, 0.5, clump + 0.12);
+        const groves = smoothstep(0.52, 0.76, clump);
         let tree =
-          W.f * (0.34 + 0.34 * clump) + W.v * smoothstep(0.5, 0.78, clump) * (near ? 0.3 : 0.6) +
-          W.r * smoothstep(0.62, 0.85, clump) * 0.22 + W.c * smoothstep(0.42, 0.7, clump) * (near ? 0.42 : 0.7);
-        tree *= calm * (1 - smoothstep(48, 82, line + 14 * noise.get(x * 0.03, z * 0.03)));
+          W.f * (0.3 + 0.4 * clump) + W.v * Math.max(groves * (near ? 0.3 : 0.55), slopes * 0.62) +
+          W.r * Math.max(smoothstep(0.62, 0.85, clump) * 0.22, slopes * 0.26) + W.c * Math.max(groves * (near ? 0.36 : 0.6), slopes * 0.66);
+        tree *= calm * (1 - thin) * (1 - 0.75 * thin);
         if (roll < tree) {
-          if (line < 84 && field.slopeAt(x, z) < 1.25 && a > 5.4 && this.open(x, z, 0.7)) this.tree(x, z, size, W.g);
+          if (a > 5.4 && field.slopeAt(x, z) < 1.75 && this.open(x, z, 0.7)) this.tree(x, z, size, W.g, thin, clump);
           continue;
         }
         const pick = (roll - tree) / (1 - tree);
-        if (a > 105) continue;
+        const steep = field.slopeAt(x, z);
+        if (a > 92) {
+          // High on the walls only bedrock is big enough to be seen.
+          if (pick < 0.012 && steep < 0.95) this.outcrop(x, z, 2 + size * 4.5, false);
+          else if (pick < 0.1 * thin * (1 - W.g) && steep < 1.2 && line < 105) this.shrub('juniper', x, z, 0.9 + size * 0.9);
+          continue;
+        }
 
-        // Shrubs, stones, ice.
-        const shrub = (W.f * 0.09 + W.v * 0.045 + W.c * 0.05 + W.r * 0.02) * (0.4 + 1.2 * clump);
-        const stone = (W.v * 0.035 + W.f * 0.016 + W.r * 0.022 + W.c * 0.022 + W.g * 0.018) * (field.riverDistance(x, z) < 6 ? 3.2 : 1);
-        const loose = W.v * 0.02 + W.r * 0.03 + W.c * 0.012 + W.f * 0.008;
-        const ice = W.g * 0.035 * (a > 9 ? 1 : 0.3);
-        const drift = W.g * 0.05;
-        const log = W.f * 0.009;
+        const byWater = field.riverDistance(x, z) < 6;
+        const low = 1 - thin;
+        const shrub = (W.f * 0.1 + W.v * 0.05 + W.c * 0.055 + W.r * 0.025) * (0.4 + 1.2 * clump) * low;
+        const scrub = (1 - W.g) * (0.022 + 0.12 * smoothstep(0.25, 0.8, thin) * (1 - smoothstep(96, 120, line))) * (near ? 0.6 : 1);
+        // Moraine: the ice drops its load of stone in long lines beside the route.
+        const moraine = W.g * Math.exp(-(((a - 17 - 6 * noise.get(z * 0.012, x < 0 ? 3 : 8)) / 4.5) ** 2));
+        const stone = (W.v * 0.042 + W.f * 0.026 + W.r * 0.03 + W.c * 0.03 + W.g * 0.03 + moraine * 0.14) * (byWater ? 3 : 1);
+        const loose = (W.v * 0.03 + W.r * 0.035 + W.c * 0.02 + W.f * 0.014 + W.g * 0.012 + moraine * 0.3) * (byWater ? 1.8 : 1);
+        const bedrock = near ? (a > 13 ? 0.006 : 0) : steep < 1 ? 0.012 : 0;
+        const ice = W.g * 0.04 * (a > 9 ? 1 : 0.3);
+        const slot = W.g * (a > 11 && a < 74 ? 0.05 : 0);
+        const snow = W.g * 0.075;
+        const wood = W.f * 0.026 * low;
         let t = pick;
         if ((t -= shrub) < 0) {
-          if (near && this.open(x, z, 1.2)) {
-            const s = 0.7 + size * 0.75;
-            this.prop('rhododendron', x, field.groundAt(x, z) - 0.1, z, rng.range(0, 6), [s, s * rng.range(0.8, 1.1), s], 1.8 * s, [rng.range(0.85, 1.15), rng.range(0.9, 1.1), 1]);
-            this.darken(x, z, 1.8 * s, 0.5);
-          }
+          if (this.open(x, z, 1.2)) this.shrub('rhododendron', x, z, 0.75 + size * 0.85);
+        } else if ((t -= scrub) < 0) {
+          if (steep < 1.2 && this.open(x, z, 1)) this.shrub('juniper', x, z, 0.65 + size * 0.75);
         } else if ((t -= stone) < 0) {
-          const s = 0.45 + 1.5 * size * size * (near ? 1 : 1.8);
-          if (this.open(x, z, s)) this.boulder(x, z, s, W.g > 0.5 ? [1.25, 1.3, 1.4] : [1, 1, 1]);
+          // Many small, few large.
+          const s = 0.28 + 1.7 * size * size * size * (near ? 1 : 1.9) + 0.35 * size;
+          if (this.open(x, z, s)) this.boulder(x, z, s);
         } else if ((t -= loose) < 0) {
-          if (this.open(x, z, 1)) this.prop('scree', x, field.groundAt(x, z) - 0.03, z, rng.range(0, 6), 0.6 + size * 0.8, 1.6);
+          if (this.open(x, z, 1)) this.prop('scree', x, field.groundAt(x, z) - 0.04, z, rng.range(0, 6), 0.6 + size * 0.9, 1.8, this.stoneTint());
+        } else if ((t -= bedrock) < 0) {
+          const s = 1.5 + size * (near ? 1.4 : 3.2);
+          if (this.open(x, z, s)) this.outcrop(x, z, s, near);
         } else if ((t -= ice) < 0) {
-          const field2 = noise.get(x * 0.02 + 70, z * 0.02) * 0.5 + 0.5;
-          if (size > 0.42 && a > 11 && a < 64 && field2 > 0.45 && field.slopeAt(x, z) < 0.55) {
-            const s = 0.55 + (size - 0.42) * 1.3;
-            if (this.open(x, z, 2.6 * s)) {
-              const y = field.groundAt(x, z);
-              this.prop('serac', x, y - 0.3, z, rng.range(0, 6), s, 7 * s);
-              colliders.circle(x, z, 2.1 * s, y - 2, y + 5 * s);
-              layout.cover.push(x, z, 2.1 * s);
-              this.darken(x, z, 4 * s, 0.45);
-            }
-          } else {
-            const s = 0.35 + size * 0.9;
-            if (this.open(x, z, s)) {
-              const y = field.groundAt(x, z);
-              this.prop('iceBlock', x, y + s * 0.25, z, rng.range(0, 6), [s, s * rng.range(0.7, 1.3), s], s * 1.5, [1, 1, 1], rng.range(-0.3, 0.3), rng.range(-0.3, 0.3));
-              colliders.circle(x, z, s * 0.85, y - 1, y + s);
-              this.darken(x, z, s * 1.8, 0.35);
-              if (s > 0.8) layout.cover.push(x, z, s);
-            }
-          }
-        } else if ((t -= drift) < 0) {
-          if (field.slopeAt(x, z) < 0.4 && this.open(x, z, 1.5)) this.prop('drift', x, field.groundAt(x, z), z, rng.range(-0.4, 0.4) + 0.4, [0.8 + size, 0.6 + size * 0.8, 0.8 + size * 0.7], 3.6);
-        } else if ((t -= log) < 0) {
-          if (this.open(x, z, 3)) {
-            const yaw = rng.range(0, 6.28);
+          this.ice(x, z, a, size);
+        } else if ((t -= slot) < 0) {
+          if (steep < 0.4 && this.open(x, z, 5.2)) this.crevasse(x, z, size);
+        } else if ((t -= snow) < 0) {
+          if (steep < 0.45 && this.open(x, z, 1.2)) {
+            // The wind blows down the valley, so every drift leans the same way.
+            const yaw = rng.range(-0.3, 0.3) + 0.4;
             const y = field.groundAt(x, z);
-            const c = Math.cos(yaw) * 2.5;
-            const s = -Math.sin(yaw) * 2.5;
-            const tilt = Math.atan2(field.groundAt(x + c, z + s) - field.groundAt(x - c, z - s), 5);
-            this.prop('log', x, y, z, yaw, 1, 3, [1, 1, 1], 0, tilt);
-            colliders.wall(x - c, z - s, x + c, z + s, 0.32, y - 2, y + 0.75);
-            this.darken(x, z, 1.8, 0.4);
+            if (size < 0.62) this.prop('sastrugi', x, y, z, yaw, [1 + size, 1 + size * 0.9, 1 + rng.next() * 0.6], 2.6);
+            else this.prop('drift', x, y, z, yaw, [0.8 + size, 0.5 + size * 0.9, 0.8 + size * 0.7], 3.6);
           }
+        } else if ((t -= wood) < 0) {
+          const kind = size < 0.45 ? 'log' : size < 0.8 ? 'stump' : 'snag';
+          if (kind === 'log' ? this.open(x, z, 3) : this.open(x, z, 1)) this.deadwood(kind, x, z);
         }
       }
     }
   }
 
-  private tree(x: number, z: number, size: number, glacier: number): void {
+  private shrub(kind: 'rhododendron' | 'juniper', x: number, z: number, s: number): void {
+    const { rng, field } = this;
+    const light = rng.range(0.82, 1.15);
+    const warm = rng.range(-0.08, 0.1);
+    this.prop(kind, x, field.groundAt(x, z) - 0.06, z, rng.range(0, 6.28), [s * rng.range(0.9, 1.15), s * rng.range(0.75, 1.1), s], 1.8 * s, [light * (1 + warm), light, light * (1 - warm)]);
+    this.darken(x, z, 1.7 * s, 0.45);
+  }
+
+  private ice(x: number, z: number, a: number, size: number): void {
+    const { rng, field, layout } = this;
+    const { colliders } = layout;
+    const field2 = field.noise.get(x * 0.02 + 70, z * 0.02) * 0.5 + 0.5;
+    const y = field.groundAt(x, z);
+    if (size > 0.42 && a > 13 && field2 > 0.45 && field.slopeAt(x, z) < 0.55) {
+      const s = 0.5 + (size - 0.42) * 1.35;
+      if (!this.open(x, z, 2.6 * s)) return;
+      this.prop('serac', x, y - 0.35, z, rng.range(0, 6), s, 7 * s);
+      colliders.circle(x, z, 2.1 * s, y - 2, y + 5 * s);
+      layout.cover.push(x, z, 2.1 * s);
+      this.darken(x, z, 4 * s, 0.45);
+      this.prop('drift', x + 1.6 * s, y - 0.03, z - 2 * s, 0.4, [1.2 * s, 1.5 * s, 1.2 * s], 3.6);
+      return;
+    }
+    const s = 0.22 + size * size * 1.1;
+    if (!this.open(x, z, s)) return;
+    this.prop('iceBlock', x, y + s * 0.2, z, rng.range(0, 6), [s, s * rng.range(0.7, 1.2), s], s * 1.5, [1, 1, 1], rng.range(-0.3, 0.3), rng.range(-0.3, 0.3));
+    colliders.circle(x, z, s * 0.85, y - 1, y + s);
+    this.darken(x, z, s * 1.8, 0.35);
+    if (s > 0.8) layout.cover.push(x, z, s);
+  }
+
+  /** An open slot beside the route, roped off from walking by its own rim. */
+  private crevasse(x: number, z: number, size: number): void {
+    const { rng, field, layout } = this;
+    const s = 0.75 + size * 0.7;
+    // They open across the flow of the ice.
+    const yaw = rng.range(-0.35, 0.35);
+    const c = Math.cos(yaw) * 5.5 * s;
+    const n = -Math.sin(yaw) * 5.5 * s;
+    const y = field.groundAt(x, z);
+    const tiltZ = Math.atan2(field.groundAt(x + c, z + n) - field.groundAt(x - c, z - n), 11 * s);
+    const tiltX = -Math.atan2(field.groundAt(x, z + 1.5) - field.groundAt(x, z - 1.5), 3);
+    // Uneven ground would swallow one end.
+    if (Math.abs(field.groundAt(x + c, z + n) + field.groundAt(x - c, z - n) - 2 * y) > 0.5) return;
+    this.prop('crevasse', x, y + 0.05, z, yaw, s, 6.5 * s, [1, 1, 1], tiltX, tiltZ);
+    const w = 0.8;
+    layout.colliders.wall(x - c * w, z - n * w, x + c * w, z + n * w, 0.9 * s, y - 3, y + 0.7);
+  }
+
+  private deadwood(kind: 'log' | 'stump' | 'snag', x: number, z: number): void {
+    const { rng, field, layout } = this;
+    const { colliders } = layout;
+    const y = field.groundAt(x, z);
+    const yaw = rng.range(0, 6.28);
+    if (kind === 'log') {
+      const k = rng.range(0.75, 1.15);
+      const c = Math.cos(yaw) * 2.5 * k;
+      const s = -Math.sin(yaw) * 2.5 * k;
+      const tilt = Math.atan2(field.groundAt(x + c, z + s) - field.groundAt(x - c, z - s), 5 * k);
+      this.prop('log', x, y, z, yaw, k, 3, [1, 1, 1], 0, tilt);
+      colliders.wall(x - c, z - s, x + c, z + s, 0.32, y - 2, y + 0.75);
+      this.darken(x, z, 1.8, 0.4);
+    } else {
+      const k = rng.range(0.8, 1.25);
+      this.prop(kind, x, y, z, yaw, k, kind === 'snag' ? 5 * k : 1.2, [1, 1, 1], rng.range(-0.05, 0.05), rng.range(-0.05, 0.05));
+      colliders.circle(x, z, 0.38 * k, y - 1, y + (kind === 'snag' ? 6 : 0.7) * k);
+      this.darken(x, z, 1.2, 0.35);
+    }
+  }
+
+  /** `thin`: 0 in the forest, 1 at the tree line, where trees are stunted. */
+  private tree(x: number, z: number, size: number, glacier: number, thin: number, clump: number): void {
     const { rng, field, layout } = this;
     const y = field.groundAt(x, z);
-    const s = 0.55 + size * 0.65;
-    const pine = field.noise.get(x * 0.012, z * 0.012 + 88) > 0.1;
-    // Frosted near the snow line, otherwise small shifts of hue.
-    const frost = Math.max(glacier, smoothstep(40, 80, y - field.trailAt(z)) * 0.5) * 2.2;
-    const warm = rng.range(-0.16, 0.16);
-    const light = rng.range(0.82, 1.18);
-    this.prop(pine ? 'pine' : 'deodar', x, y, z, rng.range(0, 6.28), [s * rng.range(0.92, 1.12), s, s * rng.range(0.92, 1.12)], 7 * s, [light * (1 + warm) + frost, light + frost, light * (1 - warm * 0.6) + frost * 1.1], rng.range(-0.035, 0.035), rng.range(-0.035, 0.035));
+    const species = field.noise.get(x * 0.012, z * 0.012 + 88) + rng.range(-0.22, 0.22);
+    const river = field.riverDistance(x, z);
+    const pale = field.noise.get(x * 0.02 + 40, z * 0.02 + 12) + (river < 12 ? 0.25 : 0) + (thin > 0.35 ? 0.2 : 0) - clump * 0.2;
+    const kind: 'birch' | 'spruce' | 'deodar' = pale > 0.42 && glacier < 0.3 ? 'birch' : species > 0.05 ? 'spruce' : 'deodar';
+    // A forest is mostly middling trees with some giants, and saplings in the gaps.
+    let s = rng.chance(0.2) ? 0.24 + size * 0.34 : 0.62 + 0.62 * Math.pow(size, 1.5);
+    s *= 1 - 0.5 * thin;
+    const frost = Math.max(glacier, smoothstep(46, 86, y - field.trailAt(z)) * 0.5) * 1.4;
+    const warm = rng.range(-0.12, 0.12);
+    const light = rng.range(0.8, 1.16);
+    const wide = rng.range(0.86, 1.16);
+    const lean = 0.03 + 0.05 * thin;
+    this.prop(kind, x, y - 0.05, z, rng.range(0, 6.28), [s * wide, s * rng.range(0.92, 1.08), s * wide], (kind === 'birch' ? 4.6 : 7.5) * s, [light * (1.06 + warm) + frost, light + frost, light * (0.74 - warm * 0.6) + frost * 1.2], rng.range(-lean, lean), rng.range(-lean, lean));
     if (Math.abs(x - field.pathCenterX(z)) < CORRIDOR_HALF_WIDTH + 6) {
       layout.colliders.circle(x, z, 0.36 * s + 0.08, y - 2, y + 9 * s);
       layout.cover.push(x, z, 0.5);
     }
-    this.darken(x, z, 3.1 * s, 0.42);
+    this.darken(x, z, (kind === 'birch' ? 2.4 : 3.1) * s, 0.4);
   }
 }
 

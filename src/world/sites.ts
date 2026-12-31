@@ -32,6 +32,8 @@ export interface Pad { z: number; u: number; hu: number; hz: number; kind: RuinK
 export interface Lake { z: number; u: number; ru: number; rz: number; stage: number }
 export interface Fire { z: number; u: number; stage: number }
 export interface Cave { z: number; side: number; u: number; ice: boolean; stage: number }
+/** A rock beside the trail to stand behind; `size` is its half width. */
+export interface Shelter { z: number; u: number; size: number; stage: number }
 /** A stretch of river. It flows from zB (upstream) down to zA. */
 export interface Reach { zA: number; zB: number; taperA: boolean; taperB: boolean; side0: number; crossings: Crossing[]; stages: number[] }
 
@@ -43,6 +45,7 @@ export interface Sites {
   fires: Fire[];
   caves: Cave[];
   reaches: Reach[];
+  shelters: Shelter[];
   /** Ruined gateways that the trail passes through. */
   portals: { z: number; stage: number }[];
 }
@@ -54,7 +57,7 @@ export const BENCH = 24;
 const hasRiver = (biome: BiomeId) => biome === 'valley' || biome === 'forest';
 
 export function planSites(spec: TerrainSpec): Sites {
-  const sites: Sites = { crossings: [], cliffs: [], pads: [], lakes: [], fires: [], caves: [], reaches: [], portals: [] };
+  const sites: Sites = { crossings: [], cliffs: [], pads: [], lakes: [], fires: [], caves: [], reaches: [], shelters: [], portals: [] };
   if (spec.camp) {
     sites.reaches.push({ zA: -400, zB: 400, taperA: false, taperB: false, side0: -1, crossings: [], stages: [0] });
     sites.fires.push({ z: 0, u: 0, stage: 0 });
@@ -150,6 +153,30 @@ export function planSites(spec: TerrainSpec): Sites {
       const s = stage.biome === 'ruins' ? 4 * TERRACE + 12 : stage.biome === 'glacier' ? (stage.index === last ? 236 : 224) : stage.biome === 'forest' ? 186 : 200;
       const z = z0 + s;
       sites.fires.push({ z, u: drySide(z) * 7.5, stage: stage.index });
+    }
+
+    // Rocks to shelter behind: every 60 to 85 m on snow and ice, now and then in the open valley.
+    const size = stage.biome === 'glacier' ? 2.3 : 1.7;
+    const place = (s: number, side: number) => {
+      const z = z0 + s;
+      // Keep the other side of the trail from a rest fire, and off the river's bank.
+      for (const fire of sites.fires) if (Math.abs(fire.z - z) < 15) side = fire.u < 0 ? 1 : -1;
+      sites.shelters.push({ z, u: side * (size + rng.range(5.2, 6.8)), size, stage: stage.index });
+    };
+    if (stage.biome === 'glacier') {
+      const lake = sites.lakes[sites.lakes.length - 1];
+      const before = lake.z - z0 - lake.rz * 1.15 - 6;
+      const after = lake.z - z0 + lake.rz * 1.15 + 6;
+      place(before - 72, flip);
+      place(before, -flip);
+      place(after, flip);
+      place(after + 68, -flip);
+      if (after + 136 < STAGE_LENGTH - 28) place(after + 136, flip);
+    } else if (stage.biome === 'valley') {
+      for (const s of [34, 76, 156, 232, 326, 368]) {
+        if (sites.crossings.some((c) => Math.abs(c.z - z0 - s) < 20)) continue;
+        place(s + rng.range(-5, 5), drySide(z0 + s));
+      }
     }
   }
   return sites;

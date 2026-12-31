@@ -13,7 +13,6 @@ export interface Bank {
   pink: AudioBuffer;
   brown: AudioBuffer;
   crackle: AudioBuffer;
-  impulse: AudioBuffer;
   reed: PeriodicWave;
   string: PeriodicWave;
 }
@@ -65,14 +64,6 @@ export function buildBank(ac: BaseAudioContext): Bank {
       for (let k = 0; k < length && i + k < d.length; k++) d[i + k] = (r() * 2 - 1) * amp * (1 - k / length);
     }
   }, 41);
-  const impulse = make(1.4, (d, r) => {
-    let low = 0;
-    for (let i = 0; i < d.length; i++) {
-      const t = i / d.length;
-      low += 0.35 * (r() * 2 - 1 - low);
-      d[i] = low * Math.pow(1 - t, 3) * Math.min(1, i / (rate * 0.012)) * 0.6;
-    }
-  }, 53, 2);
   const wave = (amps: number[]) => {
     const real = new Float32Array(amps.length + 1);
     const imag = new Float32Array(amps.length + 1);
@@ -84,7 +75,6 @@ export function buildBank(ac: BaseAudioContext): Bank {
     pink,
     brown,
     crackle,
-    impulse,
     reed: wave([1, 0.55, 0.7, 0.45, 0.35, 0.3, 0.18, 0.12, 0.08, 0.06]),
     string: wave([1, 0.7, 0.55, 0.42, 0.36, 0.3, 0.22, 0.2, 0.15, 0.12, 0.1, 0.08]),
   };
@@ -309,4 +299,127 @@ export const BELL_PARTIALS = [
   [2.0, 0.5, 0.7],
   [2.76, 0.35, 0.5],
   [5.4, 0.15, 0.25],
+] as const;
+
+// ---------------------------------------------------------------- composites
+
+/** A short run of grains, for crunching, crackling and splintering textures. */
+export function grains(p: Patch, count: number, spacing: number, freq: number, q: number, decay: number, gain: number, at = 0): void {
+  for (let i = 0; i < count; i++) {
+    noise(p, {
+      at: at + i * spacing * (0.7 + p.rand() * 0.6),
+      gain: gain * (0.6 + p.rand() * 0.4),
+      attack: 0.003,
+      decay: decay * (0.7 + p.rand() * 0.6),
+      filter: { type: 'bandpass', freq: freq * (0.75 + p.rand() * 0.5), q },
+    });
+  }
+}
+
+/** A hollow knock: stone or timber being struck. */
+export function knock(p: Patch, at: number, freq: number, gain: number): void {
+  tone(p, { wave: 'triangle', at, freq: freq * (0.95 + p.rand() * 0.1), to: freq * 0.55, gain, attack: 0.003, decay: 0.12 });
+  noise(p, { at, gain: gain * 0.9, attack: 0.003, decay: 0.05, filter: { type: 'bandpass', freq: freq * 3.2, q: 1.2 } });
+}
+
+/** A heavy body landing: a pitched drop for the weight, a dull burst for the surface. */
+export function thud(p: Patch, at: number, freq: number, gain: number, decay = 0.2): void {
+  tone(p, { at, freq: freq * (0.92 + p.rand() * 0.16), to: freq * 0.4, gain, attack: 0.003, decay });
+  noise(p, { at, color: 'pink', gain: gain * 1.1, attack: 0.003, decay: decay * 0.7, filter: { type: 'lowpass', freq: freq * 6, to: freq * 2.5 } });
+}
+
+export interface Formant {
+  freq: number;
+  to?: number;
+  q: number;
+  gain: number;
+}
+
+export interface VoiceSpec {
+  at?: number;
+  /** Fundamental of the vocal folds and where it ends. */
+  freq: number;
+  to?: number;
+  formants: readonly Formant[];
+  attack: number;
+  hold: number;
+  decay: number;
+  gain: number;
+  /** Rate (Hz) and depth of the growl in the throat. */
+  rough?: Tremolo;
+  /** Level of breath noise relative to the voiced source. */
+  breath?: number;
+}
+
+/**
+ * A creature's voice: a buzzing source with an unsteady pitch plus breath,
+ * both pushed through the same few resonances of a throat.
+ */
+export function voiceBox(p: Patch, s: VoiceSpec): void {
+  const start = p.t + (s.at ?? 0);
+  const amp = p.ac.createGain();
+  const stop = envelope(amp.gain, start, s);
+  const throat = p.ac.createGain();
+  const osc = p.ac.createOscillator();
+  osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(clampFreq(s.freq * p.pitch), start);
+  // Rise into the note, then sag: nothing alive holds a pitch.
+  const span = stop - start;
+  osc.frequency.exponentialRampToValueAtTime(clampFreq(s.freq * p.pitch * (1.05 + p.rand() * 0.08)), start + span * 0.3);
+  osc.frequency.exponentialRampToValueAtTime(clampFreq((s.to ?? s.freq * 0.8) * p.pitch), stop);
+  const jitter = p.ac.createOscillator();
+  jitter.frequency.value = 6 + p.rand() * 9;
+  const cents = p.ac.createGain();
+  cents.gain.value = 35 + p.rand() * 30;
+  jitter.connect(cents);
+  cents.connect(osc.detune);
+  osc.connect(throat);
+
+  const breath = p.ac.createBufferSource();
+  breath.buffer = p.bank.pink;
+  breath.loop = true;
+  const air = p.ac.createGain();
+  air.gain.value = s.breath ?? 0.6;
+  breath.connect(air);
+  air.connect(throat);
+
+  let head: AudioNode = throat;
+  if (s.rough) {
+    const stage = tremoloNode(p, s.rough, start, stop);
+    head.connect(stage);
+    head = stage;
+  }
+  for (let i = 0; i < s.formants.length; i++) {
+    const f = s.formants[i];
+    const node = filterNode(p, { type: 'bandpass', freq: f.freq, to: f.to, q: f.q }, start, stop);
+    const level = p.ac.createGain();
+    level.gain.value = f.gain;
+    head.connect(node);
+    node.connect(level);
+    level.connect(amp);
+  }
+  amp.connect(p.out);
+  osc.start(start);
+  osc.stop(stop + 0.01);
+  jitter.start(start);
+  jitter.stop(stop + 0.01);
+  breath.start(start, p.rand() * 2);
+  breath.stop(stop + 0.01);
+  p.sources.push(jitter, breath);
+  track(p, osc, stop + 0.01);
+}
+
+/** Air moving past: a band of noise that sweeps up through its swell and falls away. */
+export function whoosh(p: Patch, at: number, from: number, to: number, attack: number, decay: number, gain: number, q = 1.8): void {
+  noise(p, { at, gain, attack, decay, filter: { type: 'bandpass', freq: from, to, q } });
+  noise(p, { at: at + attack * 0.5, color: 'pink', gain: gain * 0.7, attack: attack * 0.6, decay, filter: { type: 'bandpass', freq: from * 0.7, to: to * 0.35, q: 0.8 } });
+}
+
+/** A singing bowl: paired partials a few hertz apart, so it slowly beats. */
+export const BOWL_PARTIALS = [
+  [1, 1, 1],
+  [1.004, 0.8, 1],
+  [2.71, 0.55, 0.7],
+  [2.722, 0.4, 0.7],
+  [5.15, 0.2, 0.4],
 ] as const;

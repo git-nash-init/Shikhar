@@ -15,10 +15,12 @@ import * as THREE from 'three';
 import { CORRIDOR_HALF_WIDTH } from '../core/constants';
 import { smoothstep } from '../core/noise';
 import type { EnvironmentState, GameContext, RunPlan, SpawnKind, SurfaceKind, WorldApi, WorldFeature } from '../core/types';
-import { buildBackdrop, placeBackdrop } from './backdrop';
+import { buildBackdrop, placeBackdrop, type Backdrop } from './backdrop';
 import { Ground } from './ground';
+import { masonry } from './models/structures';
 import { LayoutBuilder, findSpawnPoints, type Layout } from './layout';
-import { Scenery, SceneryLibrary } from './scenery';
+import { SceneryLibrary } from './library';
+import { Scenery } from './scenery';
 import { TerrainField } from './terrain';
 import type { TerrainSpec } from './sites';
 import { buildIce, buildWater, type WaterPiece } from './water';
@@ -37,7 +39,7 @@ interface Built {
   scenery: Scenery;
   water: WaterPiece[];
   ice: THREE.Mesh[];
-  backdrop: THREE.Mesh | null;
+  backdrop: Backdrop | null;
 }
 
 const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -110,7 +112,8 @@ export function createWorld(ctx: GameContext): WorldApi {
       for (const material of seen) material.dispose();
     }
     for (const mesh of ice) mesh.geometry.dispose();
-    backdrop?.geometry.dispose();
+    backdrop?.mesh.geometry.dispose();
+    backdrop?.plume.geometry.dispose();
     root.clear();
     if (light) root.add(light);
     built = null;
@@ -142,6 +145,7 @@ export function createWorld(ctx: GameContext): WorldApi {
     }
     field.finish();
 
+    masonry.size = ctx.render.tier === 'low' ? 1.5 : 1;
     const dresser = new LayoutBuilder(field);
     for (const step of dresser.run()) {
       void step;
@@ -173,10 +177,10 @@ export function createWorld(ctx: GameContext): WorldApi {
     waters.name = 'water';
     const water = buildWater(ctx, field, waters);
     const ice = buildIce(ctx, field, waters);
-    const segments = ctx.render.tier === 'low' ? 160 : ctx.render.tier === 'medium' ? 170 : 240;
-    const backdrop = spec.flat ? null : buildBackdrop(spec.seed, library.backdrop, segments, spec.camp === true);
+    const segments = ctx.render.tier === 'low' ? 130 : ctx.render.tier === 'medium' ? 160 : 210;
+    const backdrop = spec.flat ? null : buildBackdrop(spec.seed, library.backdrop, library.plume, segments, spec.camp === true);
     root.add(ground.group, scenery.group, waters);
-    if (backdrop) root.add(backdrop);
+    if (backdrop) root.add(backdrop.mesh);
     built = { field, layout, ground, scenery, water, ice, backdrop };
     features.push(...layout.features);
     workZ = 0;
@@ -241,7 +245,8 @@ export function createWorld(ctx: GameContext): WorldApi {
         // On the pass the climb is over, so the peaks sink to where a level view expects them.
         const { camp, length } = field.spec;
         const sink = camp ? 0 : 135 * smoothstep(length - 170, length - 20, at.z);
-        placeBackdrop(backdrop, anchor.set(at.x, field.trailAt(at.z) - sink, at.z), camera);
+        if (library) library.plumeTime.value = (library.plumeTime.value + dt) % 3600;
+        placeBackdrop(backdrop.mesh, anchor.set(at.x, field.trailAt(at.z) - sink, at.z), camera);
       }
 
       if (weather.update(dt, at.z)) ctx.events.emit('weather:changed', { weather: weather.state });

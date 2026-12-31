@@ -1,0 +1,60 @@
+/* Title and loading. */
+.sk-title { pointer-events: auto; z-index: 0; }
+.sk-title > * { z-index: 1; }
+.sk-title::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(100deg, rgba(6, 10, 15, 0.78), rgba(6, 10, 15, 0.32) 34%, transparent 56%),
+    linear-gradient(0deg, rgba(6, 10, 15, 0.62), transparent 34%);
+}
+.sk-lockup { position: absolute; left: max(28px, var(--l)); top: max(26px, var(--t)); width: min(46vw, 420px); animation: sk-in-left 0.5s var(--ease) both; }
+.sk-lockup::before { content: ''; position: absolute; z-index: -1; inset: -60px -90px -46px -120px; background: radial-gradient(closest-side, rgba(6, 10, 15, 0.8), rgba(6, 10, 15, 0.62) 55%, transparent); }
+.sk-wordmark svg { display: block; width: 100%; filter: drop-shadow(0 6px 18px rgba(2, 5, 9, 0.6)); }
+.sk-lockup-sub { display: flex; align-items: center; gap: 12px; margin-top: 8px; text-shadow: 0 1px 6px rgba(2, 5, 9, 0.9); }
+.sk-logo-hi { font: 700 30px/1.2 var(--display); }
+.sk-lockup-bar { width: 1px; height: 26px; background: linear-gradient(transparent, var(--gold), transparent); }
+.sk-tagline { font-size: 15px; line-height: 1.3; }
+.sk-corner { position: absolute; top: var(--t); right: var(--r); }
+.sk-btn.sk-begin { position: absolute; right: max(28px, var(--r)); bottom: max(26px, var(--b)); min-height: 62px; padding: 0 34px 0 28px; animation: sk-rise 0.4s 0.15s var(--ease) both; }
+.sk-begin .sk-btn-label { font-size: 27px; }
+.sk-begin .sk-icon { width: 26px; height: 26px; }
+.sk-version { position: absolute; left: max(28px, var(--l)); bottom: max(20px, var(--b)); font-size: 13px; color: var(--parch); opacity: 0.86; }
+
+.sk-loading { background: var(--slate); pointer-events: auto; overflow: hidden; }
+.sk-loading-art, .sk-loading-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.sk-loading-art { inset: -4%; width: 108%; height: 108%; animation: sk-drift 14s linear both; will-change: transform; }
+@keyframes sk-drift { from { transform: scale(1.07) translateX(1.2%); } to { transform: scale(1) translateX(-1.2%); } }
+.sk-loading::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(0deg, rgba(5, 9, 14, 0.93) 6%, rgba(5, 9, 14, 0.62) 38%, transparent 72%),
+    linear-gradient(90deg, rgba(5, 9, 14, 0.6), transparent 60%);
+}
+.sk-loading-main { position: absolute; z-index: 1; left: max(32px, var(--l)); right: max(32px, var(--r)); bottom: calc(var(--b) + 48px); animation: sk-rise 0.35s var(--ease) both; }
+.sk-loading h1 { font-size: 46px; text-shadow: 0 4px 24px rgba(0, 0, 0, 0.7); }
+.sk[data-lang='hi'] .sk-loading h1 { font-size: 40px; }
+.sk-loading .sk-kicker { font-size: 15px; }
+.sk-loading .sk-journey { margin: 6px 0 8px; }
+.sk-loading .sk-tip { position: absolute; z-index: 1; left: max(32px, var(--l)); right: max(32px, var(--r)); bottom: calc(var(--b) + 6px); }
+/* The build blocks the main thread, so the light on the ridge moves by transform alone:
+   a window slides along the line while the lit copy inside it slides back. */
+.sk-climb { position: relative; height: 34px; overflow: hidden; color: var(--parch); }
+.sk-climb svg { width: 100%; height: 100%; }
+.sk-climb path { fill: none; stroke-width: 2; stroke: currentColor; vector-effect: non-scaling-stroke; opacity: 0.4; }
+.sk-climb i path { stroke: var(--gold); stroke-width: 3.5; opacity: 1; }
+.sk-climb i svg { display: block; width: 333.334%; animation: sk-scan-back 2.4s linear infinite; will-change: transform; }
+.sk-climb i { position: absolute; inset: 0 auto 0 0; width: 30%; overflow: hidden; animation: sk-scan 2.4s linear infinite; will-change: transform; }
+@keyframes sk-scan { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@keyframes sk-scan-back { from { transform: translateX(30%); } to { transform: translateX(-102%); } }
+
+.sk-journey { display: flex; align-items: center; flex-wrap: wrap; row-gap: 2px; }
+.sk-journey li { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--parch); }
+.sk-journey li + li::before { content: ''; width: 12px; height: 2px; margin: 0 6px; border-radius: 1px; background: rgba(255, 255, 255, 0.34); }
+.sk-journey .sk-icon { width: 18px; height: 18px; }
+.sk-journey li.is-reached { color: var(--gold); }
+.sk-tip { display: flex; gap: 8px; align-items: center; color: var(--parch); }
+.sk-tip .sk-ic { color: var(--gold); }

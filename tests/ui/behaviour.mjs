@@ -1,0 +1,62 @@
+// What the pictures cannot show: node tests/ui/behaviour.mjs
+import { createRequire } from 'node:module';
+import { createServer } from 'vite';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const server = await createServer({ server: { port: 5200 + Math.floor(Math.random() * 700), host: '127.0.0.1', hmr: false }, logLevel: 'error' });
+await server.listen();
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const page = await (await browser.newContext({ viewport: { width: 800, height: 360 }, hasTouch: true, isMobile: true })).newPage();
+let failed = 0;
+page.on('pageerror', (e) => { failed++; console.log('PAGE ERROR', e.message); });
+const check = (name, ok, extra = '') => { if (!ok) failed++; console.log(ok ? 'ok  ' : 'FAIL', name, extra); };
+await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?debug=1&mute=1&quality=low&seed=7`);
+await page.waitForFunction(() => window.__shikhar?.flow?.state === 'menu', null, { timeout: 60000 });
+const run = (js) => page.evaluate(`(() => { const c = window.__shikhar; const $ = (s) => document.querySelector(s); ${js} })()`);
+const click = async (a) => { await run(`$('[data-action="${a}"]').click()`); await page.waitForTimeout(300); };
+const state = (s) => page.waitForFunction((v) => window.__shikhar.flow.state === v, s, { timeout: 60000 });
+const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+check('low tier is frosted, no blur', await run(`return $('.sk').classList.contains('is-frosted')`));
+await run(`window.modes = []; const set = c.player.setCameraMode.bind(c.player); c.player.setCameraMode = (m, t) => { window.modes.push(m); set(m, t); };
+  c.player.getPortrait = (id, o) => { (window.asked ??= []).push(id + ':' + (o.expression ?? '-')); if (id === 'sheru') throw new Error('no portrait'); return id === 'pema' ? null : '${pixel}'; };
+  c.save.data.stones = 900; c.save.data.tutorialDone = true;`);
+await click('begin'); await state('camp'); await page.waitForTimeout(500);
+check('no blurred surface on low tier', await run(`return [...document.querySelectorAll('.sk *')].every((el) => getComputedStyle(el).backdropFilter === 'none')`));
+check('null portrait falls back to a drawn face', await run(`return !!$('.sk-speech .sk-portrait svg')`));
+await click('tab-climbers');
+check('climbers tab asks for the showcase', (await run(`return window.modes.at(-1)`)) === 'showcase');
+check('real portraits in the roster', await run(`return document.querySelectorAll('.sk-roster img').length === 4`));
+check('a failing portrait falls back too', await run(`return !!$('.sk-speech .sk-portrait svg')`));
+await click('tab-gear');
+check('leaving it restores the orbit', (await run(`return window.modes.at(-1)`)) === 'orbit');
+const bought = await run(`$('[data-action="buy-vitality"]').click(); const t = $('.sk-tile.is-bought');
+  return { tile: !!t, pip: !!t?.querySelector('.is-new'), level: c.save.data.upgrades.vitality, moving: t ? t.getAnimations({ subtree: true }).filter((a) => a.effect.getComputedTiming().duration > 200).length : 0 }`);
+check('purchase plays its moment', bought.tile && bought.pip && bought.level === 1 && bought.moving >= 3, JSON.stringify(bought));
+await click('settings');
+await click('reducemotion-true');
+check('reduce motion is saved and applied', await run(`return c.save.data.settings.reduceMotion === true && $('.sk').classList.contains('is-calm')`));
+await click('close');
+await click('tab-climbers'); await click('camp-back'); await state('menu');
+await click('begin'); await state('camp');
+check('coming back to the climbers tab shows the showcase again', (await run(`return window.modes.at(-1)`)) === 'showcase');
+await run(`Object.defineProperty(c.render, 'tier', { configurable: true, get: () => 'medium' }); c.events.emit('settings:changed', {});`);
+const blurred = () => run(`return [...document.querySelectorAll('.sk *')].filter((el) => el.checkVisibility() && getComputedStyle(el).backdropFilter !== 'none').length`);
+for (const tab of ['expedition', 'climbers', 'gear', 'journal']) { await click(`tab-${tab}`); const n = await blurred(); check(`${tab}: at most 3 blurred surfaces`, n > 0 && n <= 3, n); }
+await click('settings'); check('one blurred surface under a sheet', (await blurred()) === 1, await run(`return $('.sk').className + ' ' + [...document.querySelectorAll('.sk *')].filter((el) => getComputedStyle(el).backdropFilter !== 'none').map((el) => el.className).join('; ')`)); await click('close');
+await click('tab-expedition'); await click('set-out'); await state('run'); await page.waitForTimeout(500);
+check('no blur during play', (await blurred()) === 0);
+await run(`c.vitals.health = 10;`); await page.waitForTimeout(900);
+check('faces prepared before they are needed', await run(`return ['strained', 'hurt', 'cold'].every((e) => window.asked.includes('tara:' + e))`));
+await run(`c.events.emit('thrill:cinematic', { kind: 'setPiece', seconds: 1, titleKey: 'no.such.key' });`);
+check('cinematic hides the display, no raw key', await run(`return $('.sk').classList.contains('is-cine') && $('.sk-cine-title').textContent === ''`));
+await page.waitForFunction(() => !document.querySelector('.sk').classList.contains('is-cine'), null, { timeout: 15000 });
+check('cinematic ends by itself', true);
+for (const kind of ['avalancheChase', 'stampede', 'bridgeCollapse', 'rockslide', 'blizzardFront', 'iceBreakup']) {
+  const text = await run(`c.events.emit('setPiece:started', { kind: '${kind}' }); return $('.sk-urgent b').textContent`);
+  check(`banner for ${kind}`, text.length > 5 && !text.includes('ui.'), text);
+}
+await run(`c.events.emit('setPiece:ended', { kind: 'iceBreakup', survived: false });`);
+check('banner leaves when it is over', await run(`return !$('.sk-urgent').classList.contains('is-on')`));
+await browser.close(); await server.close();
+console.log(failed ? `${failed} FAILED` : 'all checks passed');
+process.exit(failed ? 1 : 0);

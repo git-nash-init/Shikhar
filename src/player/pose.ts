@@ -15,7 +15,10 @@ export const FOOT_L = 36;
 export const FOOT_R = 42;
 export const PIVOT = 48;
 export const FOLLOW = 54;
-export const POSE_SIZE = 55;
+/** How far each hand is closed, 0..1. */
+export const GRIP_L = 55;
+export const GRIP_R = 56;
+export const POSE_SIZE = 57;
 export type Pose = Float32Array;
 
 const ANKLE = 0.085;
@@ -55,6 +58,7 @@ export function stand(p: Pose): void {
   foot(p, -1, 0.115, 0, -0.03, 0, 0.2, 0.14);
   p[HIP + 1] = -0.012;
   p[FOLLOW] = 1;
+  p[GRIP_L] = p[GRIP_R] = 0.24;
 }
 
 /** Breathing, slow weight shifts, looking around; hugging and shivering when cold. */
@@ -76,6 +80,8 @@ export function idle(p: Pose, t: number, cold: number): void {
   p[J.uArmL + 2] += breath * 0.012;
   p[J.uArmR + 2] -= breath * 0.012;
   p[J.uArmL] += Math.sin(t * 0.9) * 0.03;
+  p[GRIP_L] += Math.sin(t * 0.7) * 0.05 + cold * 0.6;
+  p[GRIP_R] += Math.sin(t * 0.63 + 1) * 0.05 + cold * 0.6;
   if (cold > 0) {
     // Arms folded tight, shoulders up, small fast tremor.
     const tremor = (Math.sin(t * 47) + Math.sin(t * 61 + 1)) * 0.5 * cold;
@@ -165,6 +171,7 @@ export function gait(p: Pose, phase: number, speed: number, stride: number): voi
   arm(p, 1, c * swing + 0.04 - run * 0.02, 0.28 * run, lerp(0.12, 0.2, run), bendL - c * -0.3 * run);
   arm(p, -1, -c * swing + 0.04 - run * 0.02, 0.22 * run, lerp(0.12, 0.24, run), bendL * 0.92 - c * 0.3 * run, lerp(0.95, 1.15, run));
   p[FOLLOW] = 1;
+  p[GRIP_L] = p[GRIP_R] = lerp(0.28, 0.72, run);
 }
 
 /** Scrambling up steep ground: bent over, hands reaching for holds. */
@@ -286,6 +293,7 @@ export function sit(p: Pose, t: number, robe: boolean): void {
   p[J.neck] = 0.06;
   p[J.head] = 0.05 + Math.sin(t * 0.4) * 0.06;
   p[J.head + 1] = Math.sin(t * 0.27) * 0.28;
+  p[GRIP_L] = p[GRIP_R] = 0.34;
   arm(p, 1, -0.42, 0.5, 0.16, -0.95);
   arm(p, -1, -0.5, 0.62, 0.14, -1.05 + Math.sin(t * 2.1) * 0.03);
   if (robe) {
@@ -307,6 +315,8 @@ export function talkOver(p: Pose, t: number, w: number): void {
   mix(J.uArmL + 2, 0.24 + b * 0.08);
   mix(J.lArmL, -1.25 + b * 0.32);
   mix(J.handL, a * 0.3);
+  mix(GRIP_L, 0.22 + b * 0.16);
+  mix(GRIP_R, 0.2 - a * 0.14);
   mix(J.uArmR, -0.42 - b * 0.18);
   mix(J.uArmR + 1, 0.3);
   mix(J.uArmR + 2, -0.22 - a * 0.08);
@@ -324,6 +334,7 @@ export function waveOver(p: Pose, t: number, w: number): void {
   mix(J.lArmR, -0.35);
   mix(J.lArmR + 2, -0.15 + Math.sin(t * 8) * 0.45);
   mix(J.handR, 0);
+  mix(GRIP_R, 0.05);
   p[J.head + 2] += 0.08 * w;
   p[J.chest + 2] += 0.06 * w;
 }
@@ -365,4 +376,125 @@ export function lanternOver(p: Pose, sway: number, w: number): void {
   mix(J.uArmL + 2, 0.36);
   mix(J.lArmL, -1.0 + sway * 0.05);
   mix(J.handL, 0.3);
+}
+
+/**
+ * Getting up again: progress runs 1 (lying) to 0 (standing). The hands go under the
+ * chest first, then a knee, then the body straightens.
+ */
+export function rise(p: Pose, k: number): void {
+  collapse(p, k);
+  const push = smoothstep(1, 0.8, k) * smoothstep(0.35, 0.6, k);
+  const knee = smoothstep(0.62, 0.42, k) * smoothstep(0.05, 0.3, k);
+  p[J.uArmL] -= push * 0.5;
+  p[J.uArmR] -= push * 1.1;
+  p[J.lArmL] -= push * 0.6;
+  p[J.lArmR] -= push * 0.9;
+  p[J.neck] -= push * 0.3;
+  // One boot planted, a hand on that knee.
+  p[FOOT_L + 1] = lerp(p[FOOT_L + 1], ANKLE, knee);
+  p[FOOT_L + 2] = lerp(p[FOOT_L + 2], 0.26, knee);
+  p[FOOT_L + 3] *= 1 - knee;
+  p[J.uArmL] = lerp(p[J.uArmL], -0.75, knee);
+  p[J.lArmL] = lerp(p[J.lArmL], -0.5, knee);
+  p[J.spine] += knee * 0.22;
+}
+
+/** At the top: a breath, then the axe goes up and stays there. `k` 0..1 brings it in. */
+export function cheer(p: Pose, t: number, k: number): void {
+  stand(p);
+  const gather = smoothstep(0, 0.35, k) * (1 - smoothstep(0.35, 0.6, k));
+  const up = smoothstep(0.35, 0.75, k);
+  const pump = Math.max(0, Math.sin(t * 5.2)) * up * 0.16;
+  const breath = Math.sin(t * 2.6);
+  p[HIP + 1] -= 0.09 * gather - 0.01 * up;
+  p[J.spine] = 0.16 * gather - 0.1 * up + breath * 0.012;
+  p[J.chest] = 0.1 * gather - 0.16 * up - breath * 0.02;
+  p[J.head] = 0.2 * gather - 0.24 * up;
+  p[J.chest + 2] = 0.07 * up;
+  arm(p, -1, lerp(-0.5, -2.75, up) - pump, 0.1, lerp(0.2, 0.32, up), lerp(-1.3, -0.24, up) - pump * 1.2, 0.5);
+  arm(p, 1, lerp(-0.4, -0.5, up), 0.3, lerp(0.2, 1.05, up), lerp(-1.3, -1.15, up) + pump, 0);
+  p[GRIP_L] = lerp(0.3, 0.95, up);
+  foot(p, 1, 0.16, 0, 0.05, 0, 0.3, 0.2);
+  foot(p, -1, 0.16, 0, -0.06, 0, 0.3, 0.2);
+}
+
+/** Hurt badly: bent over a hand on the ribs, swaying; with `phase` >= 0 it limps. */
+export function weakOver(p: Pose, t: number, w: number, phase: number): void {
+  const sway = Math.sin(t * 1.15) * 0.6 + Math.sin(t * 2.3 + 1) * 0.4;
+  const mix = (i: number, v: number, k = 1) => (p[i] = lerp(p[i], v, w * k));
+  p[J.spine] += 0.17 * w;
+  p[J.chest] += 0.09 * w;
+  p[J.spine + 2] += (0.09 + sway * 0.05) * w;
+  p[J.head] += 0.06 * w;
+  p[J.head + 2] -= sway * 0.05 * w;
+  p[HIP] += sway * 0.018 * w;
+  p[HIP + 1] -= 0.03 * w;
+  mix(J.uArmL, -0.28);
+  mix(J.uArmL + 1, -0.95);
+  mix(J.uArmL + 2, 0.22);
+  mix(J.lArmL, -1.72);
+  mix(GRIP_L, 0.4);
+  if (phase >= 0) {
+    // The weight drops onto the good leg.
+    const dip = Math.max(0, Math.sin(phase * TAU));
+    p[HIP + 1] -= dip * 0.035 * w;
+    p[J.spine + 2] += dip * 0.09 * w;
+  }
+}
+
+/** Something went by too close: shoulders up, arm across the face. */
+export function braceOver(p: Pose, w: number): void {
+  const mix = (i: number, v: number) => (p[i] = lerp(p[i], v, w));
+  mix(J.uArmL, -1.65);
+  mix(J.uArmL + 1, -0.7);
+  mix(J.uArmL + 2, 0.35);
+  mix(J.lArmL, -1.5);
+  mix(GRIP_L, 0.7);
+  p[J.spine] += 0.2 * w;
+  p[J.chest] += 0.12 * w;
+  p[J.chest + 1] -= 0.2 * w;
+  p[J.head] += 0.2 * w;
+  p[HIP + 1] -= 0.09 * w;
+}
+
+/** Palms held out to the fire, turned over now and then. */
+export function warmOver(p: Pose, t: number, w: number): void {
+  const mix = (i: number, v: number) => (p[i] = lerp(p[i], v, w));
+  const rub = Math.sin(t * 1.4) * 0.05;
+  mix(J.uArmL, -0.62 + rub);
+  mix(J.uArmL + 1, -0.12);
+  mix(J.uArmL + 2, 0.12);
+  mix(J.lArmL, -0.92 - rub);
+  mix(J.handL, -0.75);
+  mix(J.uArmR, -0.66 - rub);
+  mix(J.uArmR + 1, 0.12);
+  mix(J.uArmR + 2, -0.12);
+  mix(J.lArmR, -0.88 + rub);
+  mix(J.handR, -0.75);
+  mix(GRIP_L, 0.1);
+  mix(GRIP_R, 0.1);
+  p[J.spine] += 0.06 * w;
+}
+
+/** Heavy breathing: shoulders and ribs, hands on the thighs when standing still. */
+export function pantOver(p: Pose, breath: number, w: number, still: boolean): void {
+  const b = Math.sin(breath);
+  p[J.chest] -= b * 0.075 * w;
+  p[J.spine] += (still ? 0.24 : 0.05) * w + b * 0.02 * w;
+  p[J.neck] += b * 0.03 * w;
+  p[J.head] -= (still ? 0.2 : 0) * w;
+  p[HIP + 1] += b * 0.008 * w;
+  p[J.uArmL + 2] += (0.05 + b * 0.05) * w;
+  p[J.uArmR + 2] -= (0.05 + b * 0.05) * w;
+}
+
+/** Tremor for bodies that are busy with something else. */
+export function shiverOver(p: Pose, t: number, w: number): void {
+  const tremor = (Math.sin(t * 47) + Math.sin(t * 61 + 1)) * 0.5 * w;
+  p[J.chest + 2] += tremor * 0.018;
+  p[J.head + 1] += tremor * 0.025;
+  p[J.uArmL + 2] += (0.0 - 0.06) * w + tremor * 0.03;
+  p[J.uArmR + 2] += 0.06 * w + tremor * 0.03;
+  p[J.chest] += 0.05 * w;
 }

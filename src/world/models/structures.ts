@@ -7,16 +7,19 @@ import { clamp } from '../../core/noise';
 import { Rng } from '../../core/rng';
 import type { Bridge } from '../terrain';
 import type { RuinKind } from '../sites';
-import { MeshBuilder, type P3 } from './builder';
+import { BARK_GAIN, WOOD_GAIN, MeshBuilder, type P3 } from './builder';
 
-export type KitMaterial = 'stone' | 'wood' | 'rock' | 'painted' | 'ice' | 'snow';
+/** `glow` is for flames in lamps and live coals. */
+export type KitMaterial = 'stone' | 'wood' | 'bark' | 'rock' | 'painted' | 'ice' | 'snow' | 'glow';
+
+const GAIN: Partial<Record<KitMaterial, P3>> = { wood: WOOD_GAIN, bark: BARK_GAIN, stone: [1.35, 1.35, 1.35], rock: [1.5, 1.5, 1.5] };
 
 export class Kit {
   readonly parts = new Map<KitMaterial, MeshBuilder>();
 
   use(material: KitMaterial): MeshBuilder {
     let mb = this.parts.get(material);
-    if (!mb) this.parts.set(material, (mb = new MeshBuilder()));
+    if (!mb) this.parts.set(material, (mb = new MeshBuilder(GAIN[material])));
     return mb;
   }
 }
@@ -27,7 +30,8 @@ export interface LocalColliders {
   wall(ax: number, az: number, bx: number, bz: number, half: number, top: number): void;
 }
 
-const STONES = [0x8f887a, 0x827b6e, 0x9a9180, 0x787164];
+const STONES = [0xc4baa8, 0xaea594, 0xd2c6b0, 0xa0988a];
+const MORTAR = 0x6f675b;
 
 interface WallOptions {
   height: (t: number) => number;
@@ -38,27 +42,45 @@ interface WallOptions {
   footing?: number;
 }
 
+/** Weak phones get walls of fewer, larger stones. Only looks change: footprints and colliders do not. */
+export const masonry = { size: 1 };
+
 /** Dry-stone wall of uneven courses with a broken top. */
-function blockWall(mb: MeshBuilder, rng: Rng, a: readonly [number, number], b: readonly [number, number], options: WallOptions): void {
+function blockWall(mb: MeshBuilder, source: Rng, a: readonly [number, number], b: readonly [number, number], options: WallOptions): void {
+  // Stones draw from their own stream, so their number cannot shift what is built after them.
+  const rng = new Rng(source.int(1, 1e9));
+  const { size } = masonry;
   const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
   const yaw = Math.atan2(-(b[1] - a[1]), b[0] - a[0]);
   const thickness = options.thickness ?? 0.7;
   mb.at(a[0], 0, a[1], yaw);
+  // Rubble core: what shows between the facing stones is dark packing, not daylight.
+  const bays = Math.max(1, Math.round(length / 0.9));
+  mb.paint(MORTAR);
+  for (let i = 0; i < bays; i++) {
+    const t0 = i / bays;
+    const t1 = (i + 1) / bays;
+    const top = Math.min(options.height(t0 + 0.01), options.height(t1 - 0.01), options.height((t0 + t1) / 2)) - 0.3;
+    const hole = options.openings?.find(([from, to]) => t1 > from && t0 < to);
+    const low = hole ? hole[2] + 0.1 : -(options.footing ?? 0.5);
+    if (top - low > 0.15) mb.box((t0 + t1) * 0.5 * length, low, 0, length / bays, top - low, thickness * 0.8);
+  }
   let y = -(options.footing ?? 0.5);
   let course = 0;
   while (y < 9) {
-    const h = course === 0 ? 0.75 : rng.range(0.36, 0.5);
+    const h = course === 0 ? 0.75 : rng.range(0.24, 0.46) * size;
     let x = course % 2 ? -0.3 : 0;
     let any = false;
     while (x < length) {
-      const w = Math.min(rng.range(0.75, 1.5), length - x + 0.05);
+      const w = Math.min(rng.range(0.4, 1.25) * size, length - x + 0.05);
       const t = clamp((x + w / 2) / length, 0, 1);
       const inOpening = options.openings?.some(([from, to, top]) => t > from && t < to && y < top) ?? false;
       if (w > 0.2 && y + h * 0.5 < options.height(t)) {
         any = true;
         if (!inOpening) {
-          mb.paint(STONES[rng.int(0, 3)], rng.range(0.88, 1.08));
-          mb.box(x + w / 2, y, rng.range(-0.04, 0.04), w - 0.035, h - 0.02, thickness * rng.range(0.92, 1.08), rng, 0.022);
+          // Damp and soot darken the footing; the top courses are bleached.
+          mb.paint(STONES[rng.int(0, 3)], rng.range(0.78, 1.08) * (0.72 + 0.28 * clamp(y / 1.6, 0, 1)));
+          mb.box(x + w / 2, y, rng.range(-0.05, 0.05), w - 0.03, h - 0.018, thickness * rng.range(0.9, 1.12), rng, 0.03);
         }
       }
       x += w;
@@ -88,21 +110,68 @@ function pillar(mb: MeshBuilder, rng: Rng, x: number, z: number, height: number,
   }
 }
 
+/** Tumbled masonry: dressed blocks at all angles among broken stone. */
 function rubble(mb: MeshBuilder, rng: Rng, x: number, z: number, spread: number, count: number): void {
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < count * 2; i++) {
     const a = rng.range(0, 6.28);
     const r = Math.sqrt(rng.next()) * spread;
-    mb.at(x + Math.sin(a) * r, -0.08, z + Math.cos(a) * r, rng.range(0, 6), 1, rng.range(-0.35, 0.35), rng.range(-0.3, 0.3));
-    mb.paint(STONES[rng.int(0, 3)], rng.range(0.85, 1.05));
-    mb.box(0, 0, 0, rng.range(0.35, 1), rng.range(0.25, 0.45), rng.range(0.35, 0.7), rng, 0.05);
+    const px = x + Math.sin(a) * r;
+    const pz = z + Math.cos(a) * r;
+    mb.paint(STONES[rng.int(0, 3)], rng.range(0.75, 1.02));
+    if (i % 2) {
+      const s = rng.range(0.12, 0.42) * (1.2 - (0.5 * r) / spread);
+      mb.at(px, s * 0.25, pz, rng.range(0, 6), [s * 1.2, s * 0.8, s], rng.range(-0.4, 0.4), 0).rock(i % 5, 1, 9, 0.16, 0.85, { round: 0.05 });
+    } else {
+      mb.at(px, -0.06, pz, rng.range(0, 6), 1, rng.range(-0.45, 0.45), rng.range(-0.4, 0.4));
+      mb.box(0, 0, 0, rng.range(0.35, 0.9), rng.range(0.22, 0.42), rng.range(0.32, 0.6), rng, 0.05);
+    }
   }
+}
+
+/** A column that fell and came apart, drums in a row. */
+function drums(mb: MeshBuilder, rng: Rng, x: number, z: number, yaw: number, count: number): void {
+  let along = 0;
+  for (let i = 0; i < count; i++) {
+    const l = rng.range(0.7, 0.95);
+    const turn = yaw + rng.range(-0.25, 0.25) * (i ? 1 : 0);
+    mb.paint(STONES[rng.int(0, 3)], rng.range(0.8, 1));
+    mb.at(x + Math.sin(yaw) * along, 0.27, z + Math.cos(yaw) * along, turn, 1, Math.PI / 2 + rng.range(-0.05, 0.05));
+    mb.lathe([[0, -l / 2], [0.34, -l / 2], [0.38, -l / 2 + 0.05], [0.38, l / 2 - 0.05], [0.33, l / 2], [0, l / 2]], 10);
+    along += l + rng.range(0.06, 0.35);
+  }
+}
+
+/** A wall niche with a pointed hood and three butter lamps burning inside. +Z is its open face. */
+function lampNiche(kit: Kit, rng: Rng, x: number, y: number, z: number, yaw: number): void {
+  const stone = kit.use('stone');
+  stone.at(x, y, z, yaw).paint(STONES[2]);
+  stone.box(-0.42, 0, 0.1, 0.16, 0.8, 0.34, rng, 0.015).box(0.42, 0, 0.1, 0.16, 0.8, 0.34, rng, 0.015).box(0, -0.16, 0.14, 1.15, 0.16, 0.48, rng, 0.015).box(0, 0.8, 0.12, 1.2, 0.17, 0.44, rng, 0.02).box(0, 0.97, 0.08, 0.8, 0.14, 0.34, rng, 0.02);
+  const painted = kit.use('painted').at(x, y, z, yaw);
+  painted.paint(0x1a1310).box(0, 0, -0.02, 0.7, 0.8, 0.05).paint(0xa3402c).box(0, 0.8, 0.345, 1.02, 0.05, 0.02);
+  for (const [lx, s] of [[-0.2, 1], [0.02, 1.15], [0.22, 0.9]] as const) {
+    painted.at(x, y, z, yaw).paint(0xb98f45);
+    const c = Math.cos(yaw);
+    const n = Math.sin(yaw);
+    painted.at(x + lx * c + 0.14 * n, y, z - lx * n + 0.14 * c, 0, s).lathe([[0.045, 0], [0.018, 0.03], [0.02, 0.06], [0.055, 0.1], [0.05, 0.105], [0, 0.095]], 8);
+    kit.use('glow').at(x + lx * c + 0.14 * n, y + 0.1 * s, z - lx * n + 0.14 * c, 0, s).paint(0xffffff).lathe([[0.006, 0], [0.017, 0.03], [0.012, 0.06], [0, 0.1]], 6);
+  }
+}
+
+/** Heavy timber door frame with a carved, painted lintel, for a wall opening `w` wide. */
+function doorFrame(kit: Kit, rng: Rng, x: number, z: number, yaw: number, w: number, h: number): void {
+  const wood = kit.use('wood').at(x, 0, z, yaw).paint(0xa07850);
+  for (const side of [-1, 1]) wood.box((side * w) / 2, -0.1, 0, 0.2, h + 0.1, 0.86, rng, 0.012);
+  wood.paint(0x8c6642).box(0, h, 0, w + 0.75, 0.26, 0.96, rng, 0.015);
+  const painted = kit.use('painted').at(x, 0, z, yaw);
+  painted.paint(0x8f3a29).box(0, h + 0.26, 0, w + 0.95, 0.12, 1.06);
+  for (let i = 0; i * 0.22 < w + 0.7; i++) painted.paint(i % 2 ? 0xb8893c : 0x37657c).box(-w / 2 - 0.35 + i * 0.22, h + 0.38, 0, 0.12, 0.13, 1.12);
 }
 
 /** A robed stone watcher, about 3 m tall on its plinth. The heads have mostly fallen. */
 function statue(mb: MeshBuilder, rng: Rng, x: number, z: number, yaw: number, headless: boolean): void {
   mb.at(x, 0, z, yaw).paint(STONES[3]);
   mb.box(0, -0.3, 0, 1.5, 0.75, 1.5, rng, 0.03).box(0, 0.45, 0, 1.2, 0.2, 1.2, rng, 0.02);
-  mb.paint(0x8b8578);
+  mb.paint(0xb9b0a0);
   mb.at(x, 0.65, z, yaw, [1, 1, 0.78]).lathe([[0.55, 0], [0.5, 0.25], [0.4, 0.95], [0.42, 1.25], [0.52, 1.62], [0.46, 1.85], [0.2, 1.98], [0.15, 2.08]], 10);
   // Folded arms and the staff they rest on.
   mb.at(x, 0.65, z, yaw);
@@ -138,12 +207,18 @@ export function ruin(kind: RuinKind, seed: number, colliders: LocalColliders): K
     const f = rng.range(4, 7);
     return (t: number) => base - drop * (0.5 + 0.5 * Math.sin(t * f + p)) - drop * 0.35 * Math.sin(t * 17 + p * 3);
   };
-  // Worn flagstones.
-  for (let i = -4; i <= 4; i++) {
-    for (let j = -3; j <= 3; j++) {
-      if (rng.chance(0.3)) continue;
-      stone.at(i * 1.8 + rng.range(-0.1, 0.1), -0.22, j * 1.9 + rng.range(-0.1, 0.1), rng.range(-0.06, 0.06), 1, rng.range(-0.02, 0.02), rng.range(-0.02, 0.02));
-      stone.paint(STONES[rng.int(0, 3)], rng.range(0.75, 0.95)).box(0, 0, 0, 1.7, 0.27, 1.8, rng, 0.03);
+  // Worn flagstones: uneven slabs, some lifted by roots, some gone.
+  for (let j = 0; j < 11; j++) {
+    const z = -6.6 + j * 1.24;
+    let x = -8.4 + rng.range(-0.4, 0.4);
+    while (x < 8) {
+      const w = rng.range(0.9, 1.75);
+      const wear = Math.hypot(x + 2, z) / 10;
+      if (!rng.chance(0.1 + 0.4 * wear)) {
+        stone.at(x + w / 2, -0.23 + rng.range(-0.02, 0.025), z, rng.range(-0.05, 0.05), 1, rng.range(-0.03, 0.03), rng.range(-0.03, 0.03));
+        stone.paint(STONES[rng.int(0, 3)], rng.range(0.62, 0.88)).box(0, 0, 0, w - 0.06, 0.28, 1.16, rng, 0.05);
+      }
+      x += w;
     }
   }
   const wall = (a: readonly [number, number], b: readonly [number, number], options: WallOptions) => {
@@ -174,6 +249,11 @@ export function ruin(kind: RuinKind, seed: number, colliders: LocalColliders): K
     statue(stone, rng, 5.4, 0, -Math.PI / 2, rng.chance(0.5));
     colliders.circle(5.4, 0, 0.95, 3);
     rubble(stone, rng, 3, 5, 2, 7);
+    rubble(stone, rng, -5.5, 6, 1.6, 4);
+    doorFrame(kit, rng, -0.15, -7.5, 0, 2.05, 2.3);
+    lampNiche(kit, rng, 7.1, 1.15, -4, -Math.PI / 2);
+    lampNiche(kit, rng, 7.1, 1.15, 4, -Math.PI / 2);
+    drums(stone, rng, -2.4, 4.2, 0.9, 3);
   } else if (kind === 'hall') {
     wall([7.6, -7], [7.6, 7], { height: (t) => 5.2 - 9 * Math.abs(t - 0.5) * Math.abs(t - 0.4), openings: [[0.44, 0.56, 2.7]] });
     wall([7.6, -7], [1.5, -7], { height: (t) => 4.6 - 3.4 * t });
@@ -188,6 +268,9 @@ export function ruin(kind: RuinKind, seed: number, colliders: LocalColliders): K
     // A fallen lintel leaning on a drum.
     stone.at(-3.5, 0.1, 0.4, 0.5, 1, 0, 0.16).paint(STONES[2]).box(0, 0, 0, 3.4, 0.45, 0.6, rng, 0.03);
     rubble(stone, rng, 2.5, 0, 3, 8);
+    doorFrame(kit, rng, 7.6, 0, Math.PI / 2, 1.75, 2.6);
+    lampNiche(kit, rng, 7.2, 1.2, -4.2, -Math.PI / 2);
+    drums(stone, rng, 0.4, -1.1, -0.35, 4);
   } else if (kind === 'chortens') {
     for (let i = 0; i < 3; i++) {
       const z = (i - 1) * 4.8;
@@ -213,6 +296,8 @@ export function ruin(kind: RuinKind, seed: number, colliders: LocalColliders): K
     colliders.circle(-4.6, -3.4, 0.95, 3);
     statue(stone, rng, -4.6, 3.4, -Math.PI / 2, false);
     colliders.circle(-4.6, 3.4, 0.95, 3);
+    doorFrame(kit, rng, 0, 0, Math.PI / 2, 1.95, 2.7);
+    lampNiche(kit, rng, 6.8, 1.1, 0, -Math.PI / 2);
     rubble(stone, rng, 2, 6, 2, 9);
   }
   return kit;
@@ -383,7 +468,12 @@ export function ropeBridge(bridge: Bridge, seed: number): { frame: Kit; planks: 
     const t = (i + 0.5) / planks;
     const slope = Math.atan((deck(t + 0.02) - deck(t - 0.02)) / (0.04 * L));
     boards.at(rng.range(-0.05, 0.05), deck(t) - 0.09, t * L, rng.range(-0.025, 0.025), 1, -slope, rng.range(-0.012, 0.012));
-    boards.paint([0x7a5a3c, 0x6b4d33, 0x86684a][i % 3], rng.range(0.82, 1.08)).box(0, 0, 0, w * 2 + rng.range(-0.12, 0.12), 0.085, 0.3, rng, 0.012, true);
+    // Now and then a board has snapped short on one side or been replaced with new wood.
+    const mood = rng.next();
+    const snapped = mood < 0.07 && i > 2 && i < planks - 3 ? rng.range(0.18, 0.34) : 0;
+    const hand = rng.next() < 0.5 ? -1 : 1;
+    boards.paint(mood > 0.93 ? 0xa88a62 : [0x7a5a3c, 0x6b4d33, 0x86684a, 0x74624f][i % 4], rng.range(0.74, 1.1));
+    boards.box(hand * snapped * w * 0.5, 0, 0, w * (2 - snapped) + rng.range(-0.16, 0.16), rng.range(0.07, 0.095), rng.range(0.25, 0.31), rng, 0.014, true);
   }
   const hand = (t: number) => rise * t + 1.35 - 0.55 * 4 * t * (1 - t);
   rope.at(0, 0, 0);
@@ -399,148 +489,434 @@ export function ropeBridge(bridge: Bridge, seed: number): { frame: Kit; planks: 
       rope.paint(0x8d7852).tube([x, deck(t0) - 0.08, t0 * L], [x, deck(t1) - 0.08, t1 * L], 0.045, 0.045, 3);
       rope.paint(0x9a845c).tube([x, deck(t1) - 0.06, t1 * L], b, 0.018, 0.018, 3);
       rope.tube([x, deck(t1) - 0.06, t1 * L], a, 0.015, 0.015, 3);
+      // Lashings where the hangers meet the hand rope, some with a frayed tail in the wind.
+      rope.paint(0x7f6a46).tube([x, hand(t1) - 0.05, t1 * L], [x, hand(t1) + 0.05, t1 * L], 0.055, 0.055, 5);
+      if (i < spans - 1 && rng.next() < 0.4) {
+        const long = rng.range(0.16, 0.42);
+        for (let s = 0; s < 3; s++) {
+          const from: P3 = [x + side * 0.04, hand(t1), t1 * L];
+          rope.paint(0xb8a176, rng.range(0.8, 1.1)).tube(from, [x + side * rng.range(0.05, 0.16), hand(t1) - long * rng.range(0.7, 1.1), t1 * L + rng.range(-0.08, 0.08)], 0.012, 0.003, 3);
+        }
+      }
     }
     for (const end of [0, 1]) {
       const z = end * L + (end ? 0.25 : -0.25);
       const y = deck(end);
       wood.at(x + side * 0.12, y, z, 0, 1, 0, side * -0.04).paint(0x5b402a).tube([0, -1.2, 0], [0, 1.85, 0], 0.16, 0.13, 7, true);
+      for (const at of [1.27, 1.35, 1.43]) rope.at(x + side * 0.12, y + at, z, 0, 1, 0, side * -0.04).paint(0xa38c62, rng.range(0.8, 1)).tube([0, -0.036, 0], [0, 0.036, 0], 0.165, 0.165, 8);
       rope.at(0, 0, 0).paint(0xa38c62).tube([x, y + 1.35, z], [x + side * 0.5, y - 0.1, z + (end ? 2.4 : -2.4)], 0.035, 0.035, 3);
     }
   }
   return { frame: kit, planks: deckKit };
 }
 
-/** Ring of stones and charred logs. Flames are drawn by the scenery module. */
+/**
+ * Ring of soot-blackened stones, an ash bed with live coals and half-burnt
+ * logs. Flames are drawn by the scenery module. The camp's fire also has a
+ * tripod with a kettle and logs to sit on.
+ */
 export function campfire(seed: number, camp: boolean): Kit {
   const kit = new Kit();
   const rng = new Rng(seed);
-  const rock = kit.use('rock').paint(0x6f6860);
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2 + rng.range(-0.1, 0.1);
-    rock.at(Math.sin(a) * 0.78, 0.06, Math.cos(a) * 0.78, a, [rng.range(0.19, 0.26), rng.range(0.15, 0.22), 0.18]).rock(seed + i, 1, 6, 0.2, 0.85);
+  const rock = kit.use('rock');
+  const count = 12;
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2 + rng.range(-0.08, 0.08);
+    const s = rng.range(0.16, 0.25);
+    const r = 0.76 + rng.range(-0.03, 0.06);
+    rock.paint([0xa59b90, 0x8b8279, 0xb5a896][i % 3], rng.range(0.6, 0.85));
+    rock.at(Math.sin(a) * r, s * 0.35, Math.cos(a) * r, a + rng.range(-0.4, 0.4), [s * 1.15, s * rng.range(0.75, 1), s * 0.9], rng.range(-0.2, 0.2)).rock(seed + (i % 4), camp ? 3 : 2, 9, 0.16, 0.85, { round: 0.07, lichen: 0 });
   }
-  const wood = kit.use('wood').at(0, 0, 0);
+  const ash = kit.use('painted').at(0, 0, 0);
+  for (let k = 0; k < 14; k++) {
+    const a = (k / 14) * 6.2832;
+    const b = ((k + 1) / 14) * 6.2832;
+    ash.paint(0x4a4540).tri([0, 0.075, 0], [Math.sin(a) * 0.4, 0.05, Math.cos(a) * 0.4], [Math.sin(b) * 0.4, 0.05, Math.cos(b) * 0.4], [0, 1, 0]);
+    ash.paint(0x1d1a18).tri([Math.sin(a) * 0.4, 0.05, Math.cos(a) * 0.4], [Math.sin(a) * 0.78, 0.015, Math.cos(a) * 0.78], [Math.sin(b) * 0.78, 0.015, Math.cos(b) * 0.78], [0, 1, 0]);
+    ash.tri([Math.sin(a) * 0.4, 0.05, Math.cos(a) * 0.4], [Math.sin(b) * 0.78, 0.015, Math.cos(b) * 0.78], [Math.sin(b) * 0.4, 0.05, Math.cos(b) * 0.4], [0, 1, 0]);
+  }
+  const glow = kit.use('glow');
+  for (let i = 0; i < 9; i++) {
+    const a = rng.range(0, 6.283);
+    const r = rng.range(0.05, 0.3);
+    const s = rng.range(0.03, 0.06);
+    glow.paint(0xff7a30, rng.range(0.25, 0.7)).at(Math.sin(a) * r, 0.08, Math.cos(a) * r, a, [s * 1.3, s, s]).rock(i % 3, 0, 6, 0.2, 0.9);
+  }
+  // Logs leaning together: bark at the cold end, charcoal at the hot one.
+  const bark = kit.use('bark').at(0, 0, 0);
   for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2 + 0.3;
-    wood.paint(i % 2 ? 0x2c211b : 0x4a3526).tube([Math.sin(a) * 0.58, 0.05, Math.cos(a) * 0.58], [Math.sin(a + 0.5) * 0.05, 0.42, Math.cos(a + 0.5) * 0.05], 0.075, 0.05, 6, true);
+    const a = (i / 6) * Math.PI * 2 + rng.range(-0.15, 0.15);
+    const out = rng.range(0.52, 0.66);
+    const foot: P3 = [Math.sin(a) * out, 0.07, Math.cos(a) * out];
+    const head: P3 = [Math.sin(a + 0.6) * 0.07, rng.range(0.34, 0.48), Math.cos(a + 0.6) * 0.07];
+    const mid: P3 = [foot[0] * 0.5 + head[0] * 0.5, foot[1] * 0.5 + head[1] * 0.5, foot[2] * 0.5 + head[2] * 0.5];
+    const r = rng.range(0.05, 0.075);
+    bark.paint(0x8a7764).tube(foot, mid, r, r * 0.92, 7).paint(0x2a2522).tube(mid, head, r * 0.92, r * 0.6, 7, true);
+    bark.paint(0xd9bf96).tube(foot, [foot[0] * 1.02, foot[1] - 0.004, foot[2] * 1.02], r, 0.005, 7);
+  }
+  if (camp) {
+    // Tripod and kettle.
+    const iron = kit.use('painted').at(0, 0, 0).paint(0x2a2826);
+    const apex: P3 = [0, 1.62, 0];
+    for (const a of [0.5, 2.6, 4.7]) iron.tube([Math.sin(a) * 0.98, 0, Math.cos(a) * 0.98], [Math.sin(a) * -0.05, 1.74, Math.cos(a) * -0.05], 0.018, 0.014, 5);
+    iron.tube(apex, [0, 1.16, 0], 0.007, 0.007, 3);
+    iron.paint(0x3a3633).at(0, 0.82, 0).lathe([[0, 0], [0.13, 0.005], [0.165, 0.05], [0.16, 0.13], [0.115, 0.19], [0.075, 0.205], [0.07, 0.22], [0.02, 0.23], [0.022, 0.255], [0, 0.265]], 14);
+    iron.tube([0.14, 0.09, 0], [0.25, 0.19, 0], 0.03, 0.017, 6);
+    for (let k = 0; k < 8; k++) {
+      const p = (t: number): P3 => [0, 0.17 + Math.sin(t * Math.PI) * 0.17, Math.cos(t * Math.PI) * 0.13];
+      iron.tube(p(k / 8), p((k + 1) / 8), 0.008, 0.008, 4);
+    }
   }
   // Seats, clear of the 2 m ring where people stand and warm their hands.
   const seats = camp ? [2.2, 4.4] : [1.2];
-  for (const a of seats) {
-    const x = Math.sin(a) * 2.7;
-    const z = Math.cos(a) * 2.7;
-    wood.at(x, 0.2, z, a + Math.PI / 2).paint(0x5f4732).tube([0, 0, -0.9], [0, 0, 0.9], 0.24, 0.21, 8, true);
-    wood.paint(0xa3845c).tube([0, 0, -0.9], [0, 0, -0.93], 0.24, 0.02, 8);
-  }
+  for (const a of seats) seatLog(kit, rng, Math.sin(a) * 2.75, Math.cos(a) * 2.75, a + Math.PI / 2 + rng.range(-0.1, 0.1), camp ? 14 : 9);
   return kit;
 }
 
-/** Ridge tent, 2.6 x 3.4 m, opening towards +Z. */
-export function ridgeTent(mb: MeshBuilder, color: number, trim: number): void {
-  const w = 1.35;
-  const h = 1.75;
-  const l = 1.75;
-  const n = 6;
-  // Fabric sags between ridge and pegs.
-  const panel = (side: number, s: number, t: number): P3 => {
-    const x = side * w * s;
-    const y = h * (1 - s) - 0.16 * Math.sin(Math.PI * s) - 0.07 * Math.sin(Math.PI * t) * (1 - s);
-    return [x, y, -l + 2 * l * t];
-  };
-  for (const side of [-1, 1]) {
-    for (let i = 0; i < n; i++) {
-      for (let j = 0; j < 4; j++) {
-        const a = panel(side, i / n, j / 4);
-        const b = panel(side, (i + 1) / n, j / 4);
-        const c = panel(side, (i + 1) / n, (j + 1) / 4);
-        const d = panel(side, i / n, (j + 1) / 4);
-        mb.paint(i === n - 1 ? trim : color, i % 2 ? 1 : 0.96);
-        if (side > 0) mb.quad(a, d, c, b);
-        else mb.quad(a, b, c, d);
+/** A length of trunk, sawn at both ends, bedded on the ground. */
+function seatLog(kit: Kit, rng: Rng, x: number, z: number, yaw: number, sides: number): void {
+  const bark = kit.use('bark').at(x, 0.19, z, yaw);
+  const l = 0.98;
+  const r = (t: number, a: number) => (0.255 - 0.03 * t) * (1 + 0.045 * Math.sin(a * 3 + t * 4) + 0.03 * Math.sin(a * 5 - t * 7));
+  bark.paint(0xb8a28c).patch(sides, 5, (s, t) => {
+    const a = s * 6.2832;
+    return [Math.sin(a) * r(t, a), Math.cos(a) * r(t, a), (t - 0.5) * 2 * l];
+  }, (s, t) => (0.62 + 0.38 * Math.max(0, Math.cos(s * 6.2832) * 0.5 + 0.5)) * (0.93 + 0.07 * Math.sin(t * 19 + s * 11)));
+  // End grain: heart, rings and a rim of bark.
+  const wood = kit.use('wood').at(x, 0.19, z, yaw);
+  for (const end of [-1, 1]) {
+    const t = end < 0 ? 0 : 1;
+    const rings = [0, 0.3, 0.55, 0.8, 0.95];
+    const tones = [0xb98f5e, 0xe0bd88, 0xcaa470, 0xe6c794];
+    for (let k = 0; k < sides; k++) {
+      const a = (k / sides) * -6.2832 * end;
+      const b = ((k + 1) / sides) * -6.2832 * end;
+      const p = (q: number, w: number): P3 => [Math.sin(w) * r(t, w) * q, Math.cos(w) * r(t, w) * q, end * (l + 0.004)];
+      for (let i = 0; i < 4; i++) {
+        wood.paint(tones[i], 1.1);
+        if (i) wood.tri(p(rings[i], b), p(rings[i], a), p(rings[i + 1], a), [0, 0, end]);
+        wood.tri(p(rings[i], b), p(rings[i + 1], a), p(rings[i + 1], b), [0, 0, end]);
       }
+      bark.paint(0x8d7a66).tri(p(0.95, b), p(0.95, a), p(1, a), [0, 0, end]).tri(p(0.95, b), p(1, a), p(1, b), [0, 0, end]);
     }
   }
-  // Back wall, dark doorway, parted flaps.
-  mb.paint(color, 0.82).tri([-w, 0, -l], [0, h, -l], [w, 0, -l]);
-  mb.paint(0x1d1713).tri([-w * 0.96, 0, l - 0.12], [w * 0.96, 0, l - 0.12], [0, h * 0.96, l - 0.12]);
-  for (const side of [-1, 1]) {
-    const outer: P3 = [side * w, 0, l];
-    const inner: P3 = [side * w * 0.42, 0, l + 0.2];
-    const top: P3 = [0, h, l];
-    mb.paint(trim, 0.95);
-    if (side > 0) mb.tri(outer, top, inner).tri(outer, inner, top);
-    else mb.tri(outer, inner, top).tri(outer, top, inner);
-  }
-  mb.paint(0x4d3a2a).tube([0, 0, l + 0.02], [0, h + 0.12, l + 0.02], 0.03, 0.03, 5, true).tube([0, 0, -l - 0.02], [0, h + 0.12, -l - 0.02], 0.03, 0.03, 5, true);
-  mb.paint(0xcfc6ae);
-  mb.tube([0, h, l], [0, 0, l + 1.7], 0.012, 0.012, 3).tube([0, h, -l], [0, 0, -l - 1.7], 0.012, 0.012, 3);
-  for (const side of [-1, 1]) for (const z of [-l * 0.8, 0, l * 0.8]) mb.tube([side * w * 0.8, 0.35, z], [side * (w + 0.7), 0, z], 0.01, 0.01, 3);
 }
 
-/** Expedition dome, 3.6 m across, door towards +Z. */
-export function domeTent(mb: MeshBuilder, color: number, trim: number): void {
-  const gores = 12;
-  const bands = 6;
-  const r = 1.8;
-  const p = (i: number, j: number): P3 => {
-    const t = (i / gores) * Math.PI * 2;
-    const f = (j / bands) * Math.PI * 0.5;
-    const seam = i % 2 === 0 ? 1.03 : 0.96;
-    return [Math.sin(t) * Math.cos(f) * r * seam, Math.pow(Math.sin(f), 0.85) * 1.75, Math.cos(t) * Math.cos(f) * r * seam];
+/** A guy line from the canvas to a wooden peg, with a slack belly and a slider. */
+function guyLine(kit: Kit, from: P3, to: P3): void {
+  const rope = kit.use('painted').paint(0xd8ccb0);
+  const mid: P3 = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2 - 0.05, (from[2] + to[2]) / 2];
+  rope.tube(from, mid, 0.008, 0.008, 3).tube(mid, to, 0.008, 0.008, 3);
+  kit.use('painted').paint(0x7a5a3c).tube([to[0], -0.08, to[2]], [to[0] * 1.02, 0.14, to[2] * 1.02], 0.018, 0.022, 5, true);
+}
+
+export interface TentLook { canvas: number; trim: number; door: number }
+
+/**
+ * Canvas ridge tent, 2.7 x 3.6 m, opening towards +Z: cloth sagging between
+ * ridge pole, eaves and pegs, stitched seams, flaps tied back and a bedroll
+ * inside. Everything is relative to the kit's position.
+ */
+export function ridgeTent(kit: Kit, look: TentLook, scale: number, seed: number): void {
+  const rng = new Rng(seed);
+  const mb = kit.use('painted').at(0, 0, 0, 0, scale);
+  const w = 1.4;
+  const h = 1.85;
+  const l = 1.8;
+  const eave = 0.42;
+  const wrinkle = rng.range(0, 6);
+  // s: ridge to eave to ground. t: back to front.
+  const skin = (side: number, lift = 0) => (s: number, t: number): P3 => {
+    const z = -l + 2 * l * t;
+    const sag = Math.sin(Math.PI * t);
+    if (s < 0.75) {
+      const q = s / 0.75;
+      const x = side * (w * 0.86) * q;
+      const y = h + (eave - h) * q - 0.075 * Math.sin(Math.PI * q) - 0.06 * sag * (1 - q) - 0.045 * Math.abs(Math.sin(t * Math.PI * 2)) * q;
+      const fold = 0.014 * Math.sin(t * 22 + q * 6 + wrinkle) * q + 0.01 * Math.sin(t * 9 - q * 11);
+      return [x + side * (fold + lift), y + fold + lift, z];
+    }
+    const q = (s - 0.75) / 0.25;
+    return [side * (w * 0.86 + w * 0.12 * q + 0.02 * Math.sin(t * 26 + wrinkle) + lift), eave * (1 - q) - 0.02 - 0.04 * Math.abs(Math.sin(t * Math.PI * 2)) * (1 - q), z];
   };
-  for (let i = 0; i < gores; i++) {
-    for (let j = 0; j < bands; j++) {
-      mb.paint(j === 0 || (i >> 1) % 3 === 0 ? trim : color, i % 2 ? 1 : 0.94);
-      mb.quad(p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1));
-    }
+  const weather = (s: number, t: number) => (0.96 + 0.06 * Math.sin(t * 13 + s * 5)) * (s > 0.86 ? 0.72 : 1) * (Math.abs(((t * 4) % 1) - 0.5) > 0.47 ? 0.8 : 1) * (Math.abs(s - 0.74) < 0.03 ? 0.82 : 1);
+  for (const side of [-1, 1]) {
+    mb.paint(look.canvas);
+    const f = skin(side);
+    if (side > 0) mb.patch(14, 18, f, weather);
+    else mb.patch(14, 18, (s, t) => f(s, 1 - t), (s, t) => weather(s, 1 - t));
   }
-  mb.paint(0x201a17);
-  const door: P3[] = [];
-  for (let k = 0; k <= 8; k++) {
-    const t = (k / 8) * Math.PI;
-    const y = Math.sin(t) * 1.15;
-    door.push([-Math.cos(t) * 0.62, y, Math.sqrt(Math.max(0, r * r * 1.04 - y * y * 1.02)) * 0.99 + 0.02]);
+  // A strip of trim over the ridge.
+  mb.paint(look.trim).patch(4, 10, (s, t) => {
+    const a = (s - 0.5) * 2;
+    const p = skin(a < 0 ? -1 : 1, 0.012)(Math.abs(a) * 0.12, t);
+    return p;
+  });
+  // Back wall, gently bellied.
+  mb.paint(look.canvas, 0.86);
+  const gable = (s: number, y: number) => (y > eave ? w * 0.86 * ((h - y) / (h - eave)) : w * (0.98 - 0.12 * (y / eave))) * s;
+  mb.patch(6, 6, (s, t) => [gable(1 - 2 * s, h * t * 0.985), h * t * 0.985, -l - 0.05 * Math.sin(Math.PI * s) * Math.sin(Math.PI * t)], (_s, t) => 0.8 + 0.2 * t);
+  // The inside: floor, bedroll, blanket and a pillow in warm shade.
+  mb.paint(0x4b3c2e).quad([-w * 0.94, 0.012, l - 0.05], [w * 0.94, 0.012, l - 0.05], [w * 0.94, 0.012, -l], [-w * 0.94, 0.012, -l]);
+  for (const [x, tone, over] of [[-0.55, 0x7d3a2b, 0xb98a4a], [0.5, 0x34566a, 0xa8433a]] as const) {
+    mb.paint(tone).patch(6, 8, (s, t) => [x - 0.33 + 0.66 * s, 0.03 + 0.13 * Math.pow(Math.sin(Math.PI * s), 0.5) + 0.02 * Math.sin(t * 9 + s * 4), l - 0.35 - 2.2 * (1 - t)], (s) => 0.7 + 0.3 * Math.sin(Math.PI * s));
+    mb.paint(over).patch(6, 4, (s, t) => [x - 0.36 + 0.72 * s, 0.05 + 0.15 * Math.pow(Math.sin(Math.PI * s), 0.5) + 0.03 * Math.sin(t * 7), l - 0.35 - 1 * (1 - t)], (s, t) => (Math.floor(t * 5) % 2 ? 0.75 : 1) * (0.7 + 0.3 * Math.sin(Math.PI * s)));
   }
-  for (let k = 1; k < 8; k++) mb.tri([0, 0, r * 1.05], door[k + 1], door[k]).tri([0, 0, r * 1.05], door[k], door[k + 1]);
-  mb.paint(trim, 0.8).tube([0.62, 0, r * 1.03], [0.75, 1.0, r * 0.92], 0.09, 0.07, 6, true);
+  // Door flaps rolled back against the poles.
+  for (const side of [-1, 1]) {
+    mb.paint(look.door);
+    const flap = (s: number, t: number): P3 => {
+      const y = h * 0.97 * (1 - t);
+      const edge = gable(1, Math.max(0.001, y));
+      const open = 0.24 + 0.42 * Math.pow(t, 1.4) * (t > 0.6 ? 1 - (t - 0.6) * 0.5 : 1);
+      const x = edge * (1 - s * open * 0.92);
+      return [side * x, y, l + 0.03 + s * (0.1 + 0.2 * t) + 0.035 * Math.sin(s * 11 + t * 3)];
+    };
+    if (side > 0) mb.patch(6, 9, (s, t) => flap(1 - s, t), (s) => 0.85 + 0.15 * s);
+    else mb.patch(6, 9, flap, (s) => 1 - 0.15 * s);
+    mb.paint(0xd8ccb0).tube([side * w * 0.44, 0.78, l + 0.2], [side * w * 0.66, 0.84, l + 0.05], 0.016, 0.016, 4);
+  }
+  // Poles, ridge pole and guys.
+  const wood = kit.use('wood').at(0, 0, 0, 0, scale);
+  wood.paint(0xb08a5e);
+  for (const z of [l + 0.05, -l - 0.05]) wood.tube([0, -0.1, z], [0, h + 0.16, z], 0.035, 0.028, 7, true);
+  wood.tube([0, h - 0.02, -l - 0.1], [0, h - 0.02, l + 0.1], 0.026, 0.026, 6, true);
+  kit.use('painted').at(0, 0, 0, 0, scale);
+  guyLine(kit, [0, h + 0.08, l + 0.05], [0.25, 0, l + 1.6]);
+  guyLine(kit, [0, h + 0.08, -l - 0.05], [-0.1, 0, -l - 1.5]);
+  for (const side of [-1, 1]) for (const z of [-l, -l * 0.34, l * 0.34, l]) guyLine(kit, [side * w * 0.86, eave + 0.01, z], [side * (w + 0.72), 0, z * 1.08]);
 }
 
-export function crates(kit: Kit, seed: number): void {
+/** Expedition dome, 3.6 m across, door towards +Z: taut nylon over crossing hoops, with a fly and a porch. */
+export function domeTent(kit: Kit, look: TentLook, scale: number): void {
+  const mb = kit.use('painted').at(0, 0, 0, 0, scale);
+  const r = 1.8;
+  const h = 1.72;
+  const hoops = 6;
+  const skin = (a: number, f: number, lift: number): P3 => {
+    // Cloth pulls in between the hoops.
+    const seam = Math.abs(Math.sin((a * hoops) / 2));
+    const k = (1 - 0.055 * Math.sin(Math.PI * Math.min(1, f + 0.12)) * Math.pow(seam, 0.8)) * r + lift;
+    return [Math.sin(a) * Math.cos(f * 1.5708) * k, Math.pow(Math.sin(f * 1.5708), 0.86) * (h + lift), Math.cos(a) * Math.cos(f * 1.5708) * k];
+  };
+  const seamShade = (s: number) => (Math.abs(((s * hoops) % 1 + 1) % 1 - 0.5) > 0.465 ? 0.72 : 1);
+  mb.paint(look.canvas).patch(48, 10, (s, t) => skin(-s * 6.2832, t, 0), (s, t) => seamShade(s) * (t < 0.08 ? 0.7 : 0.94 + 0.06 * Math.sin(s * 40 + t * 9)));
+  // Rain fly over the top with a scalloped hem.
+  mb.paint(look.trim).patch(48, 6, (s, t) => {
+    const a = -s * 6.2832;
+    const hem = 0.44 + 0.07 * Math.abs(Math.sin(a * hoops * 0.5));
+    return skin(a, hem + (1 - hem) * t, 0.045);
+  }, (s) => seamShade(s) * (0.96 + 0.05 * Math.sin(s * 50)));
+  // Hoops.
+  mb.paint(0x3a3d40);
+  for (let i = 0; i < hoops; i++) {
+    const a = (i / hoops) * 6.2832;
+    for (let k = 0; k < 7; k++) mb.tube(skin(a, k / 7.6, 0.015), skin(a, (k + 1) / 7.6, 0.015), 0.013, 0.013, 4);
+  }
+  // Dark doorway with a rolled flap, and a sleeping mat seen inside.
+  const arch = (s: number, t: number, z: number): P3 => {
+    const y = 1.12 * Math.sin(Math.PI * s) * t;
+    const x = -Math.cos(Math.PI * s) * 0.62 * t;
+    const depth = Math.sqrt(Math.max(0, r * r - x * x - (y * 1.06) ** 2 * 1.05));
+    return [x, y + 0.01, depth + z];
+  };
+  mb.paint(0x17120f).patch(12, 4, (s, t) => arch(s, 1 - t, 0.03));
+  mb.paint(look.door);
+  for (let k = 0; k < 12; k++) mb.tube(arch(k / 12, 1, 0.045), arch((k + 1) / 12, 1, 0.045), 0.026, 0.026, 5);
+  mb.paint(look.door, 0.9).tube([0.66, 0.04, r + 0.06], [0.62, 0.95, r * 0.9], 0.085, 0.055, 8, true);
+  mb.paint(0x8a5a36).patch(6, 4, (s, t) => [-0.45 + 0.9 * s, 0.03 + 0.07 * Math.sin(Math.PI * s), r + 0.55 - t * 0.9], () => 1);
+  for (let i = 0; i < hoops; i++) {
+    const a = ((i + 0.5) / hoops) * 6.2832;
+    if (Math.cos(a) > 0.9) continue;
+    guyLine(kit, skin(a, 0.46, 0.05), [Math.sin(a) * 2.75, 0, Math.cos(a) * 2.75]);
+  }
+}
+
+/** One planked crate standing on y. */
+function crate(kit: Kit, rng: Rng, x: number, y: number, z: number, yaw: number, sx: number, sy: number, sz: number): void {
+  const wood = kit.use('wood').at(x, y, z, yaw);
+  const tone = rng.range(0.85, 1.1);
+  wood.paint(0x5b4632).box(0, 0.02, 0, sx * 0.94, sy * 0.95, sz * 0.94);
+  const boards = 4;
+  for (let i = 0; i < boards; i++) {
+    const h = sy / boards;
+    wood.paint([0xc49a66, 0xb48a58, 0xcfa873][(i + rng.int(0, 2)) % 3], tone * rng.range(0.85, 1.08));
+    for (const side of [-1, 1]) {
+      wood.box(0, i * h + 0.006, side * sz * 0.485, sx, h - 0.014, 0.03, rng, 0.004).box(side * sx * 0.485, i * h + 0.006, 0, 0.03, h - 0.014, sz * 0.96, rng, 0.004);
+    }
+    wood.box(0, sy - 0.012, (i - (boards - 1) / 2) * (sz / boards), sx * 1.02, 0.03, sz / boards - 0.012, rng, 0.004);
+  }
+  wood.paint(0x8d683f, tone);
+  for (const a of [-1, 1]) for (const b of [-1, 1]) wood.box(a * sx * 0.47, 0, b * sz * 0.5, 0.075, sy + 0.005, 0.045, rng, 0.003);
+  const rope = kit.use('painted').at(x, y, z, yaw).paint(0xcdb98e);
+  for (const side of [-1, 1]) {
+    for (let k = 0; k < 4; k++) {
+      const p = (t: number): P3 => [side * (sx * 0.5 + 0.02 + 0.05 * Math.sin(t * Math.PI)), sy * 0.68 - 0.07 * Math.sin(t * Math.PI), (t - 0.5) * sz * 0.4];
+      rope.tube(p(k / 4), p((k + 1) / 4), 0.014, 0.014, 4);
+    }
+  }
+}
+
+function barrel(kit: Kit, x: number, z: number, r: number, h: number): void {
+  const wood = kit.use('wood').at(x, 0, z);
+  const staves = 16;
+  wood.paint(0xb98c5a).patch(staves * 2, 6, (s, t) => {
+    const a = -s * 6.2832;
+    const k = r * (0.84 + 0.16 * Math.sin(Math.PI * t)) * (Math.round(s * staves * 2) % 2 ? 1 : 0.975);
+    return [Math.sin(a) * k, t * h, Math.cos(a) * k];
+  }, (s) => 0.8 + 0.25 * Math.abs(Math.sin(Math.floor(s * staves) * 2.7)));
+  wood.paint(0x9b7447).lathe([[r * 0.84, h - 0.035], [0, h - 0.03]], 16);
+  const iron = kit.use('painted').at(x, 0, z).paint(0x4c4a47);
+  for (const t of [0.1, 0.3, 0.7, 0.9]) {
+    const k = r * (0.84 + 0.16 * Math.sin(Math.PI * t)) + 0.008;
+    iron.lathe([[k, h * t - 0.022], [k + 0.004, h * t], [k, h * t + 0.022]], 16);
+  }
+}
+
+/** A sack, slumped under its own weight and tied at the neck. */
+function sack(kit: Kit, x: number, y: number, z: number, yaw: number, size: number, tone: number): void {
+  const mb = kit.use('painted').at(x, y, z, yaw, size).paint(tone);
+  mb.patch(16, 10, (s, t) => {
+    const a = -s * 6.2832;
+    const belly = t < 0.72 ? 0.34 * Math.pow(Math.sin(Math.PI * Math.min(0.98, 0.16 + t * 0.95)), 0.55) : 0.085 + 0.07 * Math.abs(t - 0.82) * 6;
+    const k = belly * (1 + 0.07 * Math.sin(a * 3 + t * 4) + (t > 0.6 ? 0.12 * Math.sin(a * 9) : 0.02 * Math.sin(a * 11 + t * 20)));
+    return [Math.sin(a) * k, t < 0.72 ? t * 0.86 : 0.62 + (t - 0.72) * 0.6, Math.cos(a) * k * 0.82];
+  }, (s, t) => (0.72 + 0.28 * Math.min(1, t * 2)) * (0.96 + 0.05 * Math.sin(s * 60)));
+  mb.paint(0x8f7a55).lathe([[0.092, 0.665], [0.105, 0.68], [0.092, 0.695]], 10);
+}
+
+/** Expedition pack leaning back: body, lid, side pockets, straps and a rolled mat. */
+export function backpack(kit: Kit, x: number, y: number, z: number, yaw: number, body: number, lid: number, tilt = -0.16): void {
+  const mb = kit.use('painted');
+  const soft = (cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, tone: number) => {
+    // A superellipsoid reads as stuffed cloth.
+    const p = (v: number, k: number) => Math.sign(v) * Math.pow(Math.abs(v), k);
+    mb.paint(tone).patch(14, 8, (s, t) => {
+      const a = -s * 6.2832;
+      const b = (t - 0.5) * Math.PI;
+      return [cx + sx * p(Math.sin(a), 0.6) * p(Math.cos(b), 0.5), cy + sy * p(Math.sin(b), 0.6), cz + sz * p(Math.cos(a), 0.6) * p(Math.cos(b), 0.5)];
+    }, (s, t) => 0.78 + 0.22 * t + 0.03 * Math.sin(s * 40));
+  };
+  mb.at(x, y, z, yaw, 1, tilt);
+  soft(0, 0.31, 0, 0.2, 0.31, 0.14, body);
+  soft(0, 0.65, 0.01, 0.21, 0.075, 0.16, lid);
+  soft(0.21, 0.22, 0.01, 0.06, 0.15, 0.09, lid);
+  soft(-0.21, 0.22, 0.01, 0.06, 0.15, 0.09, lid);
+  soft(0, 0.25, 0.14, 0.14, 0.13, 0.05, body);
+  mb.paint(0x2c2a28);
+  for (const s of [-0.09, 0.09]) mb.box(s, 0.1, 0.152, 0.028, 0.56, 0.05);
+  mb.paint(0xd0913a).tube([-0.27, 0.8, 0], [0.27, 0.8, 0], 0.075, 0.075, 10, true).tube([0.27, 0.8, 0], [-0.27, 0.8, 0], 0.075, 0.075, 10, true);
+}
+
+/** Ice axe leaning on something: shaft, spike, pick and adze. Local origin at the spike. */
+export function iceAxe(kit: Kit, x: number, z: number, yaw: number, tilt: number): void {
+  kit.use('wood').at(x, 0, z, yaw, 1, tilt).paint(0xc99f69).tube([0, 0.08, 0], [0, 0.82, 0], 0.017, 0.019, 6);
+  const steel = kit.use('painted').at(x, 0, z, yaw, 1, tilt).paint(0x9aa3ab);
+  steel.tube([0, 0.1, 0], [0, -0.03, 0], 0.013, 0.002, 5);
+  steel.box(0, 0.8, 0, 0.03, 0.045, 0.06);
+  steel.tube([0, 0.825, 0.02], [0, 0.8, 0.17], 0.017, 0.011, 4).tube([0, 0.8, 0.17], [0, 0.745, 0.27], 0.011, 0.002, 4);
+  steel.box(0, 0.815, -0.09, 0.075, 0.014, 0.1);
+}
+
+function ropeCoil(kit: Kit, x: number, y: number, z: number, tone: number): void {
+  const mb = kit.use('painted');
+  const n = 60;
+  const p = (i: number): P3 => {
+    const a = (i / 15) * 6.2832;
+    const r = 0.2 + 0.03 * Math.sin(i * 1.3);
+    return [Math.sin(a) * r, 0.022 + (i / n) * 0.13 + 0.01 * Math.sin(i * 2.1), Math.cos(a) * r];
+  };
+  mb.at(x, y, z).paint(tone);
+  for (let i = 0; i < n; i++) mb.tube(p(i), p(i + 1), 0.024, 0.024, 4);
+}
+
+/** Storm lantern with a live flame. */
+export function lantern(kit: Kit, x: number, y: number, z: number): void {
+  const mb = kit.use('painted').at(x, y, z).paint(0x7d2f22);
+  mb.lathe([[0, 0], [0.075, 0], [0.08, 0.05], [0.05, 0.07], [0.04, 0.075]], 12).lathe([[0.05, 0.2], [0.062, 0.215], [0.04, 0.25], [0.02, 0.28], [0, 0.285]], 12);
+  for (const s of [-1, 1]) mb.tube([s * 0.07, 0.05, 0], [s * 0.075, 0.22, 0], 0.006, 0.006, 4);
+  for (let k = 0; k < 6; k++) {
+    const p = (t: number): P3 => [Math.cos(t * Math.PI) * 0.07, 0.22 + 0.15 * Math.sin(t * Math.PI), 0];
+    mb.tube(p(k / 6), p((k + 1) / 6), 0.005, 0.005, 3);
+  }
+  kit.use('glow').at(x, y, z).paint(0xffe2a8).lathe([[0.012, 0.085], [0.024, 0.115], [0.015, 0.16], [0, 0.19]], 8);
+}
+
+/** The expedition's stores: crates, barrel, sacks, packs, rope, axes, firewood. About 4 x 3 m; +Z is the side to see. */
+export function supplies(kit: Kit, seed: number): void {
+  const rng = new Rng(seed);
+  crate(kit, rng, 0, 0, 0, 0.08, 0.86, 0.6, 0.62);
+  crate(kit, rng, 0.95, 0, -0.1, -0.12, 0.8, 0.52, 0.6);
+  crate(kit, rng, 0.32, 0.62, -0.04, 0.3, 0.68, 0.44, 0.5);
+  crate(kit, rng, -0.95, 0, 0.12, 0.5, 0.6, 0.42, 0.48);
+  barrel(kit, 1.86, 0.05, 0.31, 0.86);
+  sack(kit, -1.62, 0, 0.1, 0.4, 1, 0xc7b38a);
+  sack(kit, -1.28, 0, 0.66, 1.9, 0.86, 0xb39d72);
+  sack(kit, 1.04, 0.53, -0.08, 0.7, 0.62, 0xcab88f);
+  backpack(kit, 0.36, 0, 0.62, 0.1, 0x36566b, 0x2a3e4c);
+  backpack(kit, -0.24, 0, 0.72, -0.25, 0x9a4a2c, 0x6e3521);
+  ropeCoil(kit, 1.2, 0, 0.62, 0xd9c08a);
+  ropeCoil(kit, -0.95, 0.44, 0.12, 0xb8503a);
+  iceAxe(kit, 1.5, 0.52, 0.5, -0.32);
+  iceAxe(kit, 1.68, 0.5, -0.2, -0.3);
+  lantern(kit, 0.36, 1.08, 0.02);
+}
+
+/** Split firewood stacked between two posts, 1.7 m wide. */
+export function woodpile(kit: Kit, seed: number): void {
   const rng = new Rng(seed);
   const wood = kit.use('wood');
-  const painted = kit.use('painted');
-  const spots = [[0, 0, 0, 0.8, 0.1], [0.95, 0, 0.1, 0.7, -0.3], [0.35, 0.62, 0.05, 0.62, 0.35], [-0.2, 0, 1.0, 0.6, 0.7]] as const;
-  for (const [x, y, z, s, yaw] of spots) {
-    wood.at(x, y, z, yaw).paint(0x8a6a44, rng.range(0.85, 1.1)).box(0, 0, 0, s, s * 0.76, s * 0.8);
-    wood.paint(0x5f4529);
-    for (const k of [-1, 1]) wood.box(k * s * 0.43, 0.01, 0, s * 0.1, s * 0.77, s * 0.84).box(0, s * (k > 0 ? 0.62 : 0.05), 0, s * 1.03, s * 0.1, s * 0.83);
+  const bark = kit.use('bark');
+  for (let row = 0; row < 5; row++) {
+    for (let i = 0; i < 9 - (row % 2); i++) {
+      const x = -0.8 + i * 0.185 + (row % 2) * 0.09;
+      const y = 0.09 + row * 0.155;
+      const r = rng.range(0.07, 0.095);
+      const o = rng.range(-0.05, 0.05);
+      bark.at(x, y, o, 0, 1, 0, rng.range(0, 3)).paint(0x9b8773, rng.range(0.8, 1.05)).tube([0, 0, -0.32], [0, 0, 0.32], r, r, 7);
+      wood.at(x, y, o).paint(0xe0bd88, rng.range(0.8, 1.08)).tube([0, 0, 0.32], [0, 0, 0.324], r, 0.001, 7).tube([0, 0, -0.32], [0, 0, -0.324], r, 0.001, 7);
+    }
   }
-  // Duffels, a barrel and a coil of rope.
-  painted.at(-1.1, 0.24, 0.3, 0.5).paint(0xb23b2a).tube([-0.45, 0, 0], [0.45, 0, 0], 0.25, 0.25, 9, true).tube([0.45, 0, 0], [-0.45, 0, 0], 0.25, 0.25, 9, true);
-  painted.at(-1.0, 0.62, 0.35, 0.9).paint(0x2f6d8a).tube([-0.38, 0, 0], [0.38, 0, 0], 0.2, 0.2, 9, true).tube([0.38, 0, 0], [-0.38, 0, 0], 0.2, 0.2, 9, true);
-  painted.at(1.9, 0, 0.5).paint(0x3f7a86).lathe([[0.27, 0], [0.31, 0.12], [0.32, 0.4], [0.31, 0.68], [0.27, 0.8], [0, 0.82]], 12);
-  painted.paint(0xd8b25a);
-  for (let k = 0; k < 12; k++) {
-    const a = (k / 12) * 6.283;
-    const b = ((k + 1) / 12) * 6.283;
-    for (let ring = 0; ring < 3; ring++) painted.at(1.1, 0.06 + ring * 0.08, 1.2).tube([Math.sin(a) * 0.3, 0, Math.cos(a) * 0.3], [Math.sin(b) * 0.3, 0, Math.cos(b) * 0.3], 0.045, 0.045, 4);
+  wood.at(0, 0, 0).paint(0x8a6a48);
+  for (const s of [-1, 1]) wood.tube([s * 0.95, -0.2, 0], [s * 0.93, 0.98, 0], 0.045, 0.035, 6, true);
+}
+
+/** Mani wall: long low dry-stone bank capped with carved, painted slabs. Local X is its length. */
+export function maniWall(kit: Kit, seed: number, length: number): void {
+  const rng = new Rng(seed);
+  const stone = kit.use('stone');
+  blockWall(stone, rng, [-length / 2, 0], [length / 2, 0], { height: (t) => 0.86 - 0.35 * Math.pow(Math.abs(t - 0.5) * 2, 6), thickness: 0.95, footing: 0.35 });
+  const n = Math.round(length / 0.62);
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < n; i++) {
+      const x = -length / 2 + 0.5 + (i * (length - 1)) / Math.max(1, n - 1);
+      const w = rng.range(0.42, 0.6);
+      const h = rng.range(0.42, 0.66);
+      stone.at(x, 0.36, side * 0.52, rng.range(-0.08, 0.08), 1, side * -0.24).paint(STONES[rng.int(0, 3)], rng.range(0.95, 1.2)).box(0, 0, 0, w, h, 0.09, rng, 0.035);
+      // Carved lines, picked out in worn paint.
+      const paint = kit.use('painted').at(x, 0.36, side * 0.52, 0, 1, side * -0.24).paint([0x9c4a36, 0xd8d0bc, 0x4c7a86, 0xc39a45][i % 4], 0.85);
+      for (let k = 0; k < 3; k++) paint.box(0, h * (0.22 + k * 0.24), side * 0.055, w * (0.72 - k * 0.1), 0.035, 0.012);
+    }
   }
 }
 
 /** Mouth of a cave set into a cliff; opening faces +Z. */
+const CRAG = { round: 0.03, strata: 0.1 };
+
 export function caveMouth(seed: number, ice: boolean): Kit {
   const kit = new Kit();
   const rng = new Rng(seed);
-  const shell = kit.use(ice ? 'ice' : 'rock').paint(ice ? 0xa6d3e8 : 0x6e675f);
+  const shell = kit.use(ice ? 'ice' : 'rock').paint(ice ? 0xa6d3e8 : 0xb8afa2);
   const lobes = 11;
   for (let i = 0; i < lobes; i++) {
     const a = -0.25 + (i / (lobes - 1)) * (Math.PI + 0.5);
     const r = 3.95 + rng.range(-0.1, 0.35);
     const s = rng.range(0.95, 1.35);
-    shell.at(-Math.cos(a) * r, Math.sin(a) * r * 1.05 - 0.2, rng.range(-0.5, 0.1), rng.range(0, 6), [s, s * 0.95, s * 1.35]).rock(seed + i, 1, 8, 0.28, 0.95);
+    // Split blocks leaning on one another around the opening, not a string of pebbles.
+    shell.at(-Math.cos(a) * r, Math.sin(a) * r * 1.05 - 0.2, rng.range(-0.7, 0.2), rng.range(-0.5, 0.5), [s * 1.3, s * 1.15, s * 1.6], rng.range(-0.35, 0.35)).rock(seed + (i % 5), 3, 12, 0.2, 0.95, CRAG);
   }
   for (const [x, y, s] of [[-5.3, 0.8, 2.3], [5.4, 1, 2.5], [-3.4, 5.1, 2.6], [3.2, 5.4, 2.7], [0, 6.6, 2.6]] as const) {
-    shell.at(x, y, -2.6, x, [s, s, s * 1.1]).rock(seed + 50 + Math.round(x * 3), 2, 9, 0.3, 0.95);
+    shell.at(x, y, -2.8, x * 0.3, [s * 1.25, s * 1.05, s * 1.3]).rock(seed + 50 + Math.round(x * 3), 3, 13, 0.22, 0.95, CRAG);
   }
   // Throat: rings that fall away into the dark.
   const dark = kit.use('painted').at(0, 0, 0);

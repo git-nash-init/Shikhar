@@ -30,6 +30,8 @@ const ROCK_WARM = linear(0x8c7a66);
 const DIRT = linear(0x86704f);
 const SHINGLE = linear(0x8b877e);
 const BED = linear(0x5c5f52);
+const TALUS = linear(0x8a8177);
+const HEATH = linear(0x7c6a45);
 export const FLAT_COLOR = linear(0x7f9156);
 
 /** Results of the last `shadeVertex` call; reused to avoid allocation. */
@@ -37,6 +39,8 @@ export const shaded = {
   nx: 0, ny: 1, nz: 0,
   r: 0, g: 0, b: 0,
   snow: 0, rock: 0, wet: 0, ao: 1,
+  /** What covers the soil: bare trodden earth, forest litter, loose stones, living grass. */
+  dirt: 0, litter: 0, scree: 0, grass: 0,
 };
 
 function mix(c: Rgb, t: number): void {
@@ -63,6 +67,7 @@ export function shadeVertex(field: TerrainField, shade: Uint8Array | null, r: nu
   shaded.nz = -dhdz * inv;
   shaded.snow = shaded.rock = shaded.wet = 0;
   shaded.ao = 1;
+  shaded.dirt = shaded.litter = shaded.scree = shaded.grass = 0;
   if (field.spec.flat) {
     shaded.r = FLAT_COLOR[0];
     shaded.g = FLAT_COLOR[1];
@@ -110,14 +115,28 @@ export function shadeVertex(field: TerrainField, shade: Uint8Array | null, r: nu
   shaded.b = MEADOW[2] * wV + MOSS[2] * wF + TURF[2] * wR + SNOW[2] * wG;
   mix(MEADOW_DRY, wV * smoothstep(-0.1, 0.55, broad + fine * 0.3));
   mix(MEADOW_DEEP, wV * smoothstep(0.05, 0.6, -broad + fine * 0.25));
-  mix(NEEDLES, wF * clamp(smoothstep(-0.25, 0.45, broad - fine * 0.35) + baked * 0.7, 0, 0.92));
-  mix(GRAVEL, wR * smoothstep(-0.15, 0.5, fine * 0.5 - broad));
+  shaded.litter = clamp(wF * smoothstep(-0.25, 0.45, broad - fine * 0.35) + (wF + wV * 0.7) * baked * 0.8, 0, 0.94);
+  mix(NEEDLES, shaded.litter);
+  shaded.scree = wR * smoothstep(-0.15, 0.5, fine * 0.5 - broad);
+  mix(GRAVEL, shaded.scree);
+  // Up the walls grass gives way to russet heath, then to bare stony ground.
+  const heath = (1 - wG) * smoothstep(24, 58, above + broad * 22 + fine * 6);
+  mix(HEATH, heath * 0.75);
+  const stony = (1 - wG) * smoothstep(62, 108, above + broad * 30 + fine * 8);
+  mix(TALUS, stony * 0.8);
+  shaded.scree = Math.max(shaded.scree, stony);
+  // Loose rock lies at its angle of repose under every steep face, and in the gullies.
+  const slopeHere = 1 - ny;
+  const higher = Math.max(H[i + (c < COLS - 1 ? 1 : 0)], H[i - (c > 0 ? 1 : 0)], H[Math.min(rows - 1, r + 1) * COLS + c], H[Math.max(0, r - 1) * COLS + c]) - h;
+  const fan = smoothstep(0.09, 0.2, slopeHere) * (1 - smoothstep(0.26, 0.4, slopeHere)) * smoothstep(0.1, 0.5, broad * 0.5 + fine * 0.35 + occlusion * 0.35 + higher * 0.03) * (1 - wG * 0.8) * smoothstep(10, 26, a);
+  mix(TALUS, fan * 0.85);
+  shaded.scree = Math.max(shaded.scree, fan);
 
   // Rock where it is too steep to hold soil.
-  const rock = smoothstep(0.2, 0.42, 1 - ny + fine * 0.05 + broad * 0.06);
+  const rock = smoothstep(0.25, 0.46, 1 - ny + fine * 0.06 + broad * 0.06 + speck * 0.02);
   if (rock > 0) {
     // Bedding planes show as faint tilted bands.
-    const band = Math.sin(h * 0.55 + x * 0.05 + broad * 5) * 0.5 + 0.5;
+    const band = Math.sin(h * 0.62 + x * 0.06 + broad * 5) * 0.34 + Math.sin(h * 1.7 + x * 0.09 + broad * 9) * 0.16 + 0.5;
     mix(ROCK, rock);
     mix(band > 0.5 ? ROCK_WARM : ROCK_DARK, rock * Math.abs(band - 0.5) * 0.9);
   }
@@ -145,7 +164,8 @@ export function shadeVertex(field: TerrainField, shade: Uint8Array | null, r: nu
   // The trail: trodden earth, paving in the ruins, a packed groove in snow.
   const edge = a + speck * 0.5 + fine * 0.5;
   const camp = weights.camp[r] > 0 ? 1 - smoothstep(3.5, 6.5, Math.hypot(x, z) + fine * 1.5) : 0;
-  const path = Math.max((1 - smoothstep(1.1, 2.3, edge)) * (weights.camp[r] > 0 ? 0.75 : 1), camp * 0.85);
+  const path = Math.max((1 - smoothstep(0.9, 2.5, edge)) * (weights.camp[r] > 0 ? 0.75 : 1), camp * 0.85);
+  shaded.dirt = a < 8 ? path : 0;
   if (path > 0 && a < 8) {
     mix(DIRT, path * (wV + wF) * 0.85);
     mix(PAVING, path * wR * 0.9);
@@ -164,6 +184,7 @@ export function shadeVertex(field: TerrainField, shade: Uint8Array | null, r: nu
     if (d < 5) {
       const shore = 1 - smoothstep(0.4, 3.2, d + fine * 1.2);
       mix(SHINGLE, shore * 0.85);
+      shaded.scree = Math.max(shaded.scree, shore);
       mix(BED, (1 - smoothstep(-1.2, 0.3, d)) * 0.9);
       shaded.wet = 1 - smoothstep(-0.2, 2.4, d + speck * 0.4);
       snow *= 1 - shaded.wet;
@@ -177,7 +198,8 @@ export function shadeVertex(field: TerrainField, shade: Uint8Array | null, r: nu
     }
   }
   shaded.snow = clamp(snow, 0, 1);
-  const k = 1 + speck * 0.07 + fine * 0.05;
+  shaded.grass = clamp((wV + wF * 0.6 + wR * 0.7) * (1 - rock) * (1 - shaded.scree) * (1 - shaded.dirt) * (1 - shaded.litter) * (1 - shaded.snow), 0, 1);
+  const k = 1 + speck * 0.09 + fine * 0.07;
   shaded.r *= k;
   shaded.g *= k;
   shaded.b *= k;
