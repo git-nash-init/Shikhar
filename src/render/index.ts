@@ -73,6 +73,8 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
   let canvasRatio = 1;
   const resolution = new DynamicResolution(0.6, 0.1);
   // Automated checks need the same picture every time.
+  /** Screenshots: apply every environment change at once instead of easing into it. */
+  const snapEnvironment = ctx.debug.enabled && params.get('snap') === '1';
   const dynamicResolution = params.has('dynres') ? params.get('dynres') === '1' : !ctx.debug.enabled;
   let lastFrameAt = 0;
   let contextLost = false;
@@ -175,7 +177,7 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
     const skyOn = running('hdriSky');
     sky.mesh.visible = skyOn;
     ambient.visible = !skyOn;
-    scene.environmentIntensity = 1.3;
+    scene.environmentIntensity = 1.5;
     if (skyOn) {
       scene.background = null;
       fog.color.setRGB(env.fogColor[0] * lightScale, env.fogColor[1] * lightScale, env.fogColor[2] * lightScale);
@@ -238,7 +240,9 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
     },
     isLayerEnabled: running,
     setEnvironment(state: EnvironmentState) {
-      if (!testScene) env.set(state);
+      if (testScene) return;
+      if (snapEnvironment) env.snap();
+      env.set(state);
     },
     createWater: (options) => water.create(options),
     spawnParticles(kind, position, opts) {

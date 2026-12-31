@@ -1,5 +1,5 @@
 /**
- * The visible sky (scattering, sun, clouds, moon, stars, a far snowy range) and
+ * The visible sky (scattering, sun, clouds, moon, stars) and
  * the prefiltered environment cube baked from it.
  */
 import * as THREE from 'three';
@@ -140,7 +140,8 @@ void main() {
 	}
 
 	vec3 haze = skFogColor( uFog, d );
-	// Two ranges, the far one paler.
+	#ifdef ENV_PASS
+	// Two snowy ranges for reflections; on screen the world draws real peaks.
 	if ( d.y < 0.36 && uSkyB.y < 0.985 ) {
 		vec3 shade;
 		float cover = farRange( d, 2.0, 0.03, 0.25, 0.31, shade );
@@ -148,6 +149,7 @@ void main() {
 		cover = farRange( d, 3.0, -0.01, 0.17, 0.77, shade );
 		color = mix( color, shade, cover );
 	}
+	#endif
 	color = mix( color, haze, clamp( exp( - max( d.y, 0.0 ) * uSkyA.z ) * mix( 0.62, 1.0, uSkyB.y ), 0.0, 1.0 ) );
 	#ifdef ENV_PASS
 		// Light bounced from the ground.

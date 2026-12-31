@@ -60,7 +60,7 @@ export const TIERS: Record<QualityTier, TierConfig> = {
   },
   high: {
     samples: 4,
-    shadow: { cascades: 2, mapSize: 1536, reach: 130, radius: 3 },
+    shadow: { cascades: 2, mapSize: 1536, reach: 100, radius: 2 },
     reflectionScale: 0.5,
     reflectionFar: 220,
     auxScale: 0.5,

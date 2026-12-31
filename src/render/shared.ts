@@ -105,7 +105,7 @@ const FOG_FRAGMENT = /* glsl */ `
 		float fogRise = vFogRay.y * uSk[4].y;
 		float fogColumn = abs( fogRise ) > 1e-3 ? ( 1.0 - exp( - clamp( fogRise, -8.0, 30.0 ) ) ) / fogRise : 1.0;
 		float fogStart = exp( - clamp( ( cameraPosition.y - uSk[4].x ) * uSk[4].y, -3.0, 20.0 ) );
-		fogFactor = 1.0 - ( 1.0 - fogFactor ) * exp( - uSk[3].w * fogStart * fogColumn * max( fogDist - 8.0, 0.0 ) );
+		fogFactor = 1.0 - ( 1.0 - fogFactor ) * exp( - uSk[3].w * fogStart * fogColumn * fogDist * fogDist / ( fogDist + 14.0 ) );
 		gl_FragColor.rgb = mix( gl_FragColor.rgb, skFogColor( fogColor, fogRay ), clamp( fogFactor, 0.0, 1.0 ) );
 	}
 #endif

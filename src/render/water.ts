@@ -43,7 +43,7 @@ uniform vec4 uMirror;
 	vec4 w2 = skTex( ${detailIndex('water')}.0, p.yx * mix( 0.21, 0.37, river ) - flow.yx * time * 0.42 - vec2( 0.031, 0.017 ) * time );
 	float wind = uSk[4].w;
 	float dist = vViewPosition.z;
-	float ripple = mix( 0.2 + wind * 0.22, 0.52, river ) / ( 1.0 + dist * 0.018 );
+	float ripple = mix( 0.2 + wind * 0.22, 0.52, river ) / ( 1.0 + dist * 0.032 );
 	vec2 slope = ( skSlope( w1 ) + skSlope( w2 ) * 0.75 ) * ripple;
 	skGrad = vec3( slope.x, 0.0, slope.y );
 

@@ -239,6 +239,14 @@ export const TERRAIN: SurfaceProgram = {
 
 	vec4 broad = skTex( ${detailIndex('ground')}.0, p.xz * 0.021 );
 	vec4 soil = skTex( ${detailIndex('ground')}.0, p.xz * 0.42 );
+	#ifndef SK_CHEAP
+		// A second, turned copy at another size hides the repeat.
+		vec4 soil2 = skTex( ${detailIndex('ground')}.0, vec2( p.x * 0.8 + p.z * 0.6, p.z * 0.8 - p.x * 0.6 ) * 0.27 );
+		vec2 turned = skSlope( soil2 );
+		vec2 back = vec2( turned.x * 0.8 - turned.y * 0.6, turned.x * 0.6 + turned.y * 0.8 );
+		float pick = smoothstep( 0.35, 0.65, broad.a );
+		soil = mix( soil, vec4( back * 0.5 + 0.5, soil2.ba ), pick );
+	#endif
 	vec3 rockGrad;
 	vec4 stone = skProject( ${detailIndex('rock')}.0, p * 0.17, skN, rockGrad );
 
@@ -264,7 +272,7 @@ export const TERRAIN: SurfaceProgram = {
 
 	vec2 soilSlope = skSlope( soil );
 	vec2 driftSlope = skSlope( drift );
-	skGrad = mix( vec3( soilSlope.x, 0.0, soilSlope.y ) * 0.85, rockGrad * 1.15, rockMask );
+	skGrad = mix( vec3( soilSlope.x, 0.0, soilSlope.y ) * 0.42, rockGrad * 1.15, rockMask );
 	skGrad = mix( skGrad, vec3( driftSlope.x, 0.0, driftSlope.y ) * 1.5 + skGrad * 0.12, snowMask );
 
 	float dry = mix( 0.8 + soil.b * 0.25, 0.62 + stone.b * 0.5, rockMask );

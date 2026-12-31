@@ -302,7 +302,7 @@ export class PostChain {
     (u.uGamma.value as THREE.Vector3).fromArray(env.gamma);
     (u.uGain.value as THREE.Vector3).fromArray(env.gain);
     (u.uLook.value as THREE.Vector2).set(env.saturation, env.contrast);
-    u.uBlur.value = settings.blur;
+    u.uBlur.value = settings.blur * 0.55;
     u.uAspect.value = camera.aspect;
     if (auxTarget) {
       u.tAux.value = auxTarget.texture;
