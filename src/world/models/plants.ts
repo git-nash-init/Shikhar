@@ -452,8 +452,10 @@ export function stump(seed: number): MeshBuilder {
   return mb;
 }
 
-/** Ground cover: `planes` crossed cards leaning out from the middle. Unit width, `height` tall. */
-export function tuft(cell: Cell, height: number, width: number, planes: number, lean = 0.12): MeshBuilder {
+/** Ground cover: `planes` crossed cards leaning out from the middle, one metre wide and tall, showing a whole picture. */
+export function tuft(planes: number, lean = 0.12): MeshBuilder {
+  const height = 1;
+  const width = 1;
   const mb = new MeshBuilder();
   for (let k = 0; k < planes; k++) {
     const a = (k / planes) * Math.PI + 0.2;
@@ -467,7 +469,7 @@ export function tuft(cell: Cell, height: number, width: number, planes: number, 
     mb.card(
       [[ox - sx, -0.04, oz - sz], [ox + sx, -0.04, oz + sz], [lx + sx, height, lz + sz], [lx - sx, height, lz - sz]],
       [up, up, up, up],
-      [cellUv(cell, 0, 0), cellUv(cell, 1, 0), cellUv(cell, 1, 1), cellUv(cell, 0, 1)],
+      [[0, 0], [1, 0], [1, 1], [0, 1]],
       [0.72, 0.72, 1.12, 1.12],
     );
   }

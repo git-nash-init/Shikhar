@@ -27,7 +27,7 @@ interface Range { crest: number; height: number; peaks: number; snow: number }
 /** One mountain: a cone with a few sharp aretes, as ice carves them. */
 interface Peak { x: number; z: number; rise: number; reach: number; arms: number; turn: number }
 
-export interface Backdrop { mesh: THREE.Mesh; plume: THREE.Mesh }
+export interface Backdrop { mesh: THREE.Mesh; plume: THREE.Mesh; /** Heading of every column, from behind over ahead to behind. */ angles: readonly number[] }
 
 export function buildBackdrop(seed: number, material: THREE.Material, plumeMaterial: THREE.Material, segments: number, camp: boolean): Backdrop {
   const noise = new Noise2D(seed ^ 0x51ab);
@@ -170,7 +170,7 @@ export function buildBackdrop(seed: number, material: THREE.Material, plumeMater
   plume.matrixAutoUpdate = false;
   mesh.matrixAutoUpdate = false;
   mesh.add(plume);
-  return { mesh, plume };
+  return { mesh, plume, angles };
 }
 
 /**
@@ -250,6 +250,26 @@ void main() {`)
   };
   material.customProgramCacheKey = () => 'shikhar-plume';
   return material;
+}
+
+const LOOK = new THREE.Vector3();
+
+/** Leaves out the part of the ring behind the viewer: the columns are sorted by heading. */
+export function trimBackdrop({ mesh, angles }: Backdrop, camera: THREE.PerspectiveCamera): void {
+  camera.getWorldDirection(LOOK);
+  const { geometry } = mesh;
+  const flat = Math.hypot(LOOK.x, LOOK.z);
+  // The ring is centred on the hero, not on the camera: allow for the few metres between them.
+  const half = Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect) / Math.max(0.5, flat) + 0.12;
+  const yaw = Math.atan2(LOOK.x, LOOK.z);
+  let first = 0;
+  let last = angles.length - 1;
+  if (flat > 0.5 && yaw - half > angles[0] && yaw + half < angles[last]) {
+    while (angles[first + 1] < yaw - half) first++;
+    while (angles[last - 1] > yaw + half) last--;
+  }
+  const perColumn = (ROWS - 1) * 6;
+  geometry.setDrawRange(first * perColumn, (last - first) * perColumn);
 }
 
 /** Keeps the ring centred on the viewer and inside the camera's far plane. */

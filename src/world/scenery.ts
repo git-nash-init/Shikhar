@@ -9,17 +9,23 @@ import { GroundCover, type GroundSample, instanced, skipMirror } from './cover';
 import { Crowd, STEP, type Reach } from './crowd';
 import { Fire } from './fire';
 import { FarForest, type FarTree } from './forest';
-import { PROP_KINDS, type Layout, type PropList } from './layout';
+import { PROP_KINDS, PropList, type Layout, type PropKind, type Structure } from './layout';
 import type { SceneryLibrary } from './library';
+import { MeshBuilder } from './models/builder';
+import type { KitMaterial } from './models/structures';
 import type { TerrainField } from './terrain';
 
 const TIERS: Record<QualityTier, Reach> = {
-  low: { near: 14, mid: 40, far: 250, prop: 20, keep: 0.6, melt: 0.09 },
-  medium: { near: 20, mid: 62, far: 400, prop: 38, keep: 0.9, melt: 0.12 },
-  high: { near: 30, mid: 105, far: 600, prop: 64, keep: 1, melt: 0.16 },
+  low: { near: 14, mid: 40, far: 250, prop: 20, big: 1.5, keep: 0.6, melt: 0.09, shadow: 46 },
+  medium: { near: 20, mid: 62, far: 400, prop: 36, big: 2, keep: 0.9, melt: 0.12, shadow: 72 },
+  high: { near: 30, mid: 105, far: 600, prop: 64, big: 2.6, keep: 1, melt: 0.16, shadow: 105 },
 };
 /** Too small or too low to be made out in the river. */
 const UNMIRRORED: ReadonlySet<string> = new Set(['scree', 'cairn', 'stump', 'log', 'pole', 'rope', 'juniper', 'boulderB', 'slab', 'iceBlock', 'icicles', 'drift', 'sastrugi', 'crevasse', 'snowSlab', 'snowBoulderB']);
+/** On the weakest phones these stones borrow the shape of another, squashed to fit: one draw call for three kinds. */
+const STAND_INS: Partial<Record<PropKind, readonly [PropKind, number]>> = {
+  boulderB: ['boulderA', 0.85], slab: ['boulderA', 0.55], snowBoulderB: ['snowBoulderA', 0.85], snowSlab: ['snowBoulderA', 0.55],
+};
 /** Kinds whose list of near copies is renewed in one frame; the others wait their turn. */
 const GATHERS_PER_FRAME = 6;
 
@@ -43,12 +49,15 @@ export class Scenery {
   private cover: GroundCover;
   private fire: Fire;
 
-  constructor(private ctx: GameContext, private library: SceneryLibrary, field: TerrainField, private layout: Layout, light: THREE.PointLight | null) {
+  constructor(private ctx: GameContext, private library: SceneryLibrary, private field: TerrainField, private layout: Layout, light: THREE.PointLight | null) {
     this.group.name = 'scenery';
     this.group.matrixAutoUpdate = false;
     const far: { tree: FarTree; list: PropList }[] = [];
+    const low = ctx.render.tier === 'low';
     for (const kind of PROP_KINDS) {
-      const list = layout.props[kind];
+      if (low && STAND_INS[kind]) continue;
+      const guests = low ? PROP_KINDS.filter((k) => STAND_INS[k]?.[0] === kind && layout.props[k].count) : [];
+      const list = guests.length ? PropList.merged([[layout.props[kind], 1], ...guests.map((k) => [layout.props[k], STAND_INS[k]![1]] as const)]) : layout.props[kind];
       if (!list.count) continue;
       const model = library.models[kind];
       if (model.far) far.push({ tree: model.far, list });
@@ -72,27 +81,44 @@ export class Scenery {
     this.cover.readFrom(sample);
   }
 
-  /** Turns the buildings' triangles into meshes, a few at a time. */
+  /**
+   * Turns the buildings' triangles into meshes, a few at a time. Neighbours share
+   * their draw calls, one per kind of surface: the whole camp is one group, and on
+   * weaker phones so is every 40 m of a run.
+   */
   *build(): Generator<void> {
-    for (const structure of this.layout.structures) {
-      const meshes: THREE.Mesh[] = [];
-      const { parts } = structure.kit;
-      if (this.ctx.render.tier === 'low') {
-        // One draw call per kind of surface is a luxury here: near relations share one.
-        for (const [from, to] of [['bark', 'wood'], ['rock', 'stone']] as const) {
-          const a = parts.get(from);
-          const b = parts.get(to);
-          if (!a || !b) continue;
-          b.append(a, 0, 0, 0);
-          parts.delete(from);
+    const { tier } = this.ctx.render;
+    const { camp } = this.field.spec;
+    const groups = new Map<string, Structure[]>();
+    this.layout.structures.forEach((structure, i) => {
+      // Named meshes are looked up by others and keep their own place in the scene.
+      const key = structure.name ? `only ${i}` : camp ? 'camp' : tier === 'high' ? `only ${i}` : `z ${Math.floor(structure.position.z / 40)}`;
+      const group = groups.get(key);
+      if (group) group.push(structure);
+      else groups.set(key, [structure]);
+    });
+    const placement = new THREE.Matrix4();
+    for (const group of groups.values()) {
+      const home = group[0];
+      const merged = new Map<KitMaterial, MeshBuilder>();
+      for (const { kit, position, yaw } of group) {
+        placement.makeRotationY(yaw).setPosition(position.x - home.position.x, position.y - home.position.y, position.z - home.position.z);
+        for (const [from, builder] of kit.parts) {
+          if (builder.empty) continue;
+          // One draw call per kind of surface is a luxury on the weakest: near relations share one.
+          const material = tier !== 'low' ? from : from === 'bark' ? 'wood' : from === 'rock' ? 'stone' : from;
+          let into = merged.get(material);
+          if (!into) merged.set(material, (into = new MeshBuilder()));
+          into.absorb(builder, placement);
         }
+        kit.parts.clear();
+        yield;
       }
-      for (const [material, builder] of parts) {
-        if (builder.empty) continue;
+      const meshes: THREE.Mesh[] = [];
+      for (const [material, builder] of merged) {
         const mesh = new THREE.Mesh(builder.build(), this.library.material(material));
-        if (structure.name) mesh.name = structure.name;
-        mesh.position.copy(structure.position);
-        mesh.rotation.y = structure.yaw;
+        if (home.name) mesh.name = home.name;
+        mesh.position.copy(home.position);
         mesh.updateMatrix();
         mesh.matrixAutoUpdate = false;
         mesh.castShadow = material !== 'glow';
@@ -100,8 +126,7 @@ export class Scenery {
         this.group.add(mesh);
         meshes.push(mesh);
       }
-      structure.kit.parts.clear();
-      this.buildings.push({ meshes, position: structure.position, view: structure.view });
+      this.buildings.push({ meshes, position: home.position, view: Math.max(...group.map((s) => s.view + s.position.distanceTo(home.position))) });
       yield;
     }
   }

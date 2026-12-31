@@ -9,9 +9,9 @@ import { dressBackdrop, plumeMaterial } from './backdrop';
 import type { Reach } from './crowd';
 import type { FarTree } from './forest';
 import type { PropKind } from './layout';
-import { ALPHA_TEST, buildAtlasTexture } from './models/atlas';
-import { MeshBuilder, WOOD_GAIN } from './models/builder';
-import { DEODAR, SPRUCE, birch, coniferCrown, coniferMid, coniferTrunk, fallenLog, fernClump, juniper, litter, rhododendron, snag, stump, tuft, type ConiferShape } from './models/plants';
+import { ALPHA_TEST, buildAtlasTexture, type Cell } from './models/atlas';
+import { MeshBuilder, WOOD_GAIN, roundness } from './models/builder';
+import { DEODAR, SPRUCE, birch, coniferCrown, coniferMid, coniferTrunk, fallenLog, fernClump, juniper, litter, rhododendron, snag, stump, type ConiferShape } from './models/plants';
 import { boulder, cairn, cobbles, crevasse, iceBlock, icicles, sastrugi, scree, serac, snowCap, snowDrift, type BOULDERS } from './models/stones';
 import { chorten, type KitMaterial } from './models/structures';
 
@@ -34,9 +34,15 @@ export interface Model {
 export const COVER_KINDS = ['grass', 'seedGrass', 'tussock', 'fern', 'blue', 'yellow', 'pink', 'reeds', 'litter', 'pebbles', 'crust', 'chips'] as const;
 export type CoverKind = (typeof COVER_KINDS)[number];
 
+/** Grasses, flowers and reeds are all the same crossed cards with another picture, so they share one mesh (see cover.ts). */
+export type CoverModel =
+  | { geometry: THREE.BufferGeometry; material: Material; cap: number; cell?: undefined }
+  | { cell: Cell; height: number; width: number };
+
 export class SceneryLibrary {
   readonly models: Record<PropKind, Model>;
-  readonly cover: Record<CoverKind, { geometry: THREE.BufferGeometry; material: Material; cap: number }>;
+  readonly cover: Record<CoverKind, CoverModel>;
+  readonly tuftPlanes: number;
   readonly painted: THREE.MeshStandardMaterial;
   readonly glow: THREE.MeshBasicMaterial;
   readonly plant: THREE.Material;
@@ -50,6 +56,8 @@ export class SceneryLibrary {
 
   constructor(private ctx: GameContext) {
     const low = ctx.render.tier === 'low';
+    roundness.value = low ? 0.6 : ctx.render.tier === 'medium' ? 0.8 : 1;
+    roundness.rocks = 0;
     const g = (mb: MeshBuilder) => {
       const geometry = mb.build();
       this.geometries.push(geometry);
@@ -77,8 +85,11 @@ export class SceneryLibrary {
       [5, 2, 1].map((detail, i) => (snowy ? [part(boulder(kind, detail), 'rock', i < 2), part(snowCap(kind, detail), 'snow', false)] : [part(boulder(kind, detail), 'rock', i < 2)])),
       true,
     );
-    const flagGeometry = buildFlag();
-    this.geometries.push(flagGeometry);
+    const flags = ([[3, 4], [2, 2], [1, 1]] as const).map(([across, down]): Part[] => {
+      const geometry = buildFlag(across, down);
+      this.geometries.push(geometry);
+      return [{ geometry, material: 'flag', cast: false }];
+    });
     const rope = new MeshBuilder().paint(0x9b8a66).tube([0, 0, 0], [0, 0, 1], 0.012, 0.012, 3);
     const pole = new MeshBuilder(WOOD_GAIN).paint(0xb3946f).tube([0, -0.15, 0], [0.012, 0.5, 0.01], 0.058, 0.05, 7).tube([0.012, 0.5, 0.01], [0, 1, 0], 0.05, 0.036, 7, true);
     const ice = serac(31, 4);
@@ -115,14 +126,14 @@ export class SceneryLibrary {
       snowBoulderB: rock('boulderB', [0.42, 1.5, 6], true),
       snowSlab: rock('slab', [0.42, 1.5, 6], true),
       snowOutcrop: rock('outcrop', [0.6, 2.2, 9], true),
-      scree: prop([0.4, 2.6], [[part(scree(8, 34, 0), 'rock', false)], [part(scree(8, 9, 0), 'rock', false)]], true),
+      scree: prop([0.4, 1, 2.6], [[part(scree(8, 34, 0), 'rock', false)], [part(scree(8, 9, 0), 'rock', false)], [part(scree(8, 6, 0, true), 'rock', false)]], true),
       log: prop([0.7, 3], [[part(fallenLog(4, 12), 'bark')], [part(fallenLog(4, 6), 'bark', false)]]),
       stump: prop([2], [[part(stump(6), 'bark')]]),
-      cairn: prop([0.6, 3.6], [[part(cairn(2, 2), 'rock')], [part(cairn(2, 1), 'rock')]]),
+      cairn: prop([0.3, 0.9, 3.6], [[part(cairn(2, 2), 'rock')], [part(cairn(2, 1, 0), 'rock')], [part(cairn(2, 0, 0), 'rock')]]),
       chorten: prop([6], [[part(chortenModel, 'painted')]]),
       pole: prop([4], [[part(pole, 'wood')]]),
       rope: prop([2.6], [[part(rope, 'painted', false)]]),
-      flag: prop([2.6], [[{ geometry: flagGeometry, material: 'flag', cast: false }]], true, [900]),
+      flag: prop([0.25, 0.8, 2.6], flags, true, [300, 600, 900]),
       serac: prop([1.1, 7], [[part(ice.ice, 'ice'), part(ice.snow, 'snow', false)], [part(iceFar.ice, 'ice'), part(iceFar.snow, 'snow', false)]]),
       iceBlock: prop([0.5, 4], [[part(iceBlock(12, 4), 'ice')], [part(iceBlock(12, 1), 'ice', false)]]),
       icicles: prop([1.4], [[part(icicles(3), 'ice', false)]]),
@@ -133,21 +144,21 @@ export class SceneryLibrary {
 
     for (const model of Object.values(this.models)) if (model.tree) addSpans(model);
 
-    const planes = low ? 2 : 3;
     this.cover = {
-      grass: { geometry: g(tuft('grass', 0.42, 0.95, planes)), material: 'plant', cap: 5200 },
-      seedGrass: { geometry: g(tuft('seedGrass', 0.62, 1, 2)), material: 'plant', cap: 1400 },
-      tussock: { geometry: g(tuft('tussock', 0.55, 0.85, planes)), material: 'plant', cap: 900 },
+      grass: { cell: 'grass', height: 0.42, width: 0.95 },
+      seedGrass: { cell: 'seedGrass', height: 0.62, width: 1 },
+      tussock: { cell: 'tussock', height: 0.55, width: 0.85 },
+      blue: { cell: 'blueFlowers', height: 0.36, width: 0.5 },
+      yellow: { cell: 'yellowFlowers', height: 0.38, width: 0.5 },
+      pink: { cell: 'pinkFlowers', height: 0.34, width: 0.5 },
+      reeds: { cell: 'reeds', height: 1.15, width: 0.8 },
       fern: { geometry: g(fernClump(3, low ? 5 : 8)), material: 'plant', cap: 700 },
-      blue: { geometry: g(tuft('blueFlowers', 0.36, 0.5, 2)), material: 'plant', cap: 500 },
-      yellow: { geometry: g(tuft('yellowFlowers', 0.38, 0.5, 2)), material: 'plant', cap: 500 },
-      pink: { geometry: g(tuft('pinkFlowers', 0.34, 0.5, 2)), material: 'plant', cap: 500 },
-      reeds: { geometry: g(tuft('reeds', 1.15, 0.8, 3)), material: 'plant', cap: 500 },
       litter: { geometry: g(litter(5)), material: 'plant', cap: 700 },
       crust: { geometry: g(sastrugi(11, 8, 9)), material: 'snow', cap: 260 },
       chips: { geometry: g(iceBlock(12, 0)), material: 'ice', cap: 300 },
       pebbles: { geometry: g(cobbles(6)), material: 'rock', cap: 600 },
     };
+    this.tuftPlanes = low ? 2 : 3;
 
     const { materials } = ctx.render;
     // Odd base colours keep these private even if the library caches by options.
@@ -240,6 +251,7 @@ function dressPlants(material: THREE.Material, atlas: THREE.Texture, smooth: boo
     shader.vertexShader = shader.vertexShader
       .replace('void main() {', `attribute vec4 aSpan;
 attribute vec4 aCard;
+attribute vec4 aCell;
 uniform vec4 uTrees;
 uniform float uMelt;
 varying float vFade;
@@ -272,6 +284,8 @@ void main() {
 		}
 	}
 	vec3 skStill = transformed;`)
+      // Tufts bring their picture with them: corner and size of its place in the atlas.
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\n\tif ( aCell.z > 0.0 ) vMapUv = aCell.xy + vMapUv * aCell.zw;')
       // Pictures of trees do not sway: at this distance it would only shimmer.
       .replace('#include <morphnormal_vertex>', '#include <morphnormal_vertex>\n\tif ( skCard ) transformed = skStill;')
       .replace('#include <project_vertex>', '#include <project_vertex>\n\tif ( skGone ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );');
@@ -288,15 +302,15 @@ void main() {
 }
 
 /** 38 x 34 cm cloth hanging from its top edge; v = 1 on the line. */
-function buildFlag(): THREE.BufferGeometry {
-  const geometry = new THREE.PlaneGeometry(0.38, 0.34, 3, 4);
+function buildFlag(across: number, down: number): THREE.BufferGeometry {
+  const geometry = new THREE.PlaneGeometry(0.38, 0.34, across, down);
   geometry.translate(0, -0.17, 0);
   const p = geometry.attributes.position;
   for (let i = 0; i < p.count; i++) {
-    const down = -p.getY(i) / 0.34;
-    p.setZ(i, 0.05 * Math.sin(p.getX(i) * 9 + p.getY(i) * 7) * down);
+    const low = -p.getY(i) / 0.34;
+    p.setZ(i, 0.05 * Math.sin(p.getX(i) * 9 + p.getY(i) * 7) * low);
     // Weathered hems are never straight.
-    if (down > 0.9) p.setY(i, p.getY(i) + 0.03 * Math.sin(p.getX(i) * 31 + 1));
+    if (low > 0.9) p.setY(i, p.getY(i) + 0.03 * Math.sin(p.getX(i) * 31 + 1));
   }
   geometry.computeVertexNormals();
   return geometry;

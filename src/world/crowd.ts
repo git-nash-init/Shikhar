@@ -13,8 +13,8 @@ import { thinning } from './forest';
 import type { PropKind, PropList } from './layout';
 import type { Model } from './library';
 
-/** Ends of the near and mid tree levels, of the far trees and of the props; share of outer trees kept; width of a cross-fade. */
-export interface Reach { near: number; mid: number; far: number; prop: number; keep: number; melt: number }
+/** Ends of the near and mid tree levels, of the far trees and of the props; how much further the biggest props reach; share of outer trees kept; width of a cross-fade; how far things cast shadows. */
+export interface Reach { near: number; mid: number; far: number; prop: number; big: number; keep: number; melt: number; shadow: number }
 
 /** Things this close are always drawn, so their shadows are too. */
 const KEEP = 13;
@@ -37,6 +37,9 @@ export class Crowd {
   private picked: Int32Array;
   private pickedScale: Float32Array;
   private counts = new Int32Array(4);
+  /** Per level, how many of the first copies are near enough to cast a shadow. */
+  private casting = new Int32Array(4);
+  private shadow = 0;
   private ends = new Float64Array(4);
 
   constructor(readonly kind: PropKind, private list: PropList, private model: Model, readonly levels: readonly (readonly THREE.InstancedMesh[])[]) {
@@ -48,10 +51,23 @@ export class Crowd {
     this.drawnScale = new Float32Array(n);
     this.picked = new Int32Array(n);
     this.pickedScale = new Float32Array(n);
+    // The shadow map covers only what is near; copies beyond it would be drawn into it for nothing.
+    levels.forEach((batches, l) => batches.forEach((mesh) => {
+      if (!mesh.castShadow) return;
+      let count = 0;
+      mesh.onBeforeShadow = () => {
+        count = mesh.count;
+        mesh.count = Math.min(count, this.casting[l]);
+      };
+      mesh.onAfterShadow = () => {
+        mesh.count = count;
+      };
+    }));
   }
 
   gather(cam: THREE.Vector3, range: Reach): void {
     this.at.copy(cam);
+    this.shadow = range.shadow;
     const { list, model, ends, near, nearScale } = this;
     const { tree } = model;
     const last = this.levels.length - 1;
@@ -60,7 +76,7 @@ export class Crowd {
     const { matrices, radii, outside } = list;
     const margin = tree ? STEP : 0;
     // The biggest things keep their detail for longest.
-    const reach = view * (tree ? 1 : 2.6) + margin;
+    const reach = view * (tree ? 1 : range.big) + margin;
     let lo = 0;
     let hi = list.count;
     while (lo < hi) {
@@ -86,7 +102,7 @@ export class Crowd {
         }
         continue;
       }
-      const size = clamp(radii[i] / 1.6, 0.6, 2.6);
+      const size = clamp(radii[i] / 1.6, 0.6, range.big);
       const end = view * size;
       if (d > end) continue;
       let level = 0;
@@ -135,11 +151,22 @@ export class Crowd {
   }
 
   private write(): void {
-    const { list, levels, counts, drawn, drawnScale } = this;
-    const { matrices, tints } = list;
+    const { counts, levels } = this;
     counts.fill(0);
+    this.fill(true);
+    this.casting.set(counts);
+    this.fill(false);
+    for (let l = 0; l < levels.length; l++) for (let b = 0; b < levels[l].length; b++) commit(levels[l][b], counts[l]);
+  }
+
+  /** Writes the copies that are close enough to cast shadows, or all the others. */
+  private fill(close: boolean): void {
+    const { list, levels, counts, drawn, drawnScale, at, shadow } = this;
+    const { matrices, tints, radii } = list;
     for (let k = 0; k < this.drawnCount; k++) {
       const i = drawn[k] % LEVEL;
+      const reach = shadow + radii[i];
+      if ((Math.hypot(matrices[i * 16 + 12] - at.x, matrices[i * 16 + 14] - at.z) < reach) !== close) continue;
       let level = (drawn[k] / LEVEL) | 0;
       // A full level hands over to the next coarser one.
       while (level < levels.length && counts[level] >= levels[level][0].instanceMatrix.count) level++;
@@ -161,6 +188,5 @@ export class Crowd {
         color[slot * 3 + 2] = tints[i * 3 + 2];
       }
     }
-    for (let l = 0; l < levels.length; l++) for (let b = 0; b < levels[l].length; b++) commit(levels[l][b], counts[l]);
   }
 }

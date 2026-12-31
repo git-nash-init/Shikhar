@@ -4,7 +4,6 @@ import { ROUTES, STAGE_LENGTH } from '../../src/core/constants';
 import { EventBus } from '../../src/core/events';
 import type { GameContext, GameEvents, QualityTier, RunPlan } from '../../src/core/types';
 import { createWorld } from '../../src/world';
-import { COVER_KINDS } from '../../src/world/library';
 import { Ground } from '../../src/world/ground';
 import { TilePlan, planTile } from '../../src/world/cover';
 import { LayoutBuilder, type Layout } from '../../src/world/layout';
@@ -171,7 +170,7 @@ describe('a run in play', () => {
     world.root.traverse((o) => { if ((o as THREE.InstancedMesh).isInstancedMesh) meshes.push(o as THREE.InstancedMesh); });
     const versions = () => meshes.map((m) => m.instanceMatrix.version);
     const still = versions();
-    expect(meshes.some((m) => m.count > 0 && COVER_KINDS.some((k) => m.name === `cover-${k}`))).toBe(true);
+    expect(meshes.some((m) => m.count > 0 && m.name === 'cover-tufts')).toBe(true);
     for (let f = 0; f < 120; f++) world.update(1 / 60, at);
     expect(versions()).toEqual(still);
     // Looking around within the same view does not touch them either.

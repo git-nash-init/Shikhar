@@ -11,6 +11,8 @@ import { Rng, hash32 } from '../core/rng';
 import type { QualityTier } from '../core/types';
 import type { Layout } from './layout';
 import { COVER_KINDS, type CoverKind, type SceneryLibrary } from './library';
+import { cellUv } from './models/atlas';
+import { tuft } from './models/plants';
 import { linear, shadeVertex, shaded } from './shading';
 import { COLS, COLUMN_U, HALF_COLS, type TerrainField } from './terrain';
 
@@ -305,6 +307,12 @@ export class GroundCover {
   /** Tiles planned so far and not since left behind, for tests. */
   planned = 0;
   private meshes: THREE.InstancedMesh[] = [];
+  /** Per kind: its mesh, its size, and where its picture lies in the atlas (4 numbers). */
+  private meshOf = new Uint8Array(COVER_KINDS.length);
+  private widths = new Float32Array(COVER_KINDS.length).fill(1);
+  private heights = new Float32Array(COVER_KINDS.length).fill(1);
+  private pictures = new Float32Array(COVER_KINDS.length * 4);
+  private cells: THREE.InstancedBufferAttribute | null = null;
   private counts = new Int32Array(COVER_KINDS.length);
   private before = new Int32Array(COVER_KINDS.length);
   /** A `side` x `side` window; tile (i, j) always sits at (i mod side, j mod side). */
@@ -333,7 +341,6 @@ export class GroundCover {
   /** Keeps the window around the focus planned and the instance buffers in step with the view. */
   update(dt: number, focus: THREE.Vector3, camera: THREE.Vector3, frustum: THREE.Frustum, turned: boolean, tier: QualityTier, scene: THREE.Object3D, world: THREE.Object3D | null): void {
     if (this.field.spec.flat) return;
-    if (!this.meshes.length) this.create();
     const { reach, density, tries } = TIERS[tier];
     let dirty = false;
 
@@ -352,6 +359,7 @@ export class GroundCover {
     if (tier !== this.tier) {
       this.tier = tier;
       this.resize(reach, density);
+      if (!this.meshes.length) this.create();
       fresh = true;
     } else if (moved > reach) fresh = true;
     if (fresh || moved > 1.5) {
@@ -472,7 +480,7 @@ export class GroundCover {
 
   private write(focus: THREE.Vector3, camera: THREE.Vector3, frustum: THREE.Frustum, tier: QualityTier): void {
     const { reach, density, lens } = TIERS[tier];
-    const { counts, meshes, tiles } = this;
+    const { counts, meshes, tiles, meshOf, widths, heights, pictures, cells } = this;
     this.drawnFocus.copy(focus);
     this.drawnCamera.copy(camera);
     counts.fill(0);
@@ -501,17 +509,22 @@ export class GroundCover {
         }
         if (s <= 0.02) continue;
         const kind = data[o];
-        const mesh = meshes[kind];
-        const slot = counts[kind];
+        const which = meshOf[kind];
+        const mesh = meshes[which];
+        const slot = counts[which];
         if (slot >= mesh.instanceMatrix.count) continue;
-        counts[kind] = slot + 1;
+        counts[which] = slot + 1;
+        if (which === 0) {
+          const cell = cells!.array;
+          for (let e = 0; e < 4; e++) cell[slot * 4 + e] = pictures[kind * 4 + e];
+        }
         const m = mesh.instanceMatrix.array as Float32Array;
-        const wide = 0.6 + 0.4 * s;
+        const wide = (0.6 + 0.4 * s) * widths[kind];
         const cos = data[o + 4] * wide;
         const sin = data[o + 5] * wide;
         const k = slot * 16;
         m[k] = cos; m[k + 2] = -sin;
-        m[k + 5] = data[o + 6] * s;
+        m[k + 5] = data[o + 6] * s * heights[kind];
         m[k + 8] = sin; m[k + 10] = cos;
         m[k + 12] = x; m[k + 13] = data[o + 2]; m[k + 14] = z; m[k + 15] = 1;
         const color = mesh.instanceColor!.array as Float32Array;
@@ -520,6 +533,11 @@ export class GroundCover {
         color[slot * 3 + 2] = data[o + 10];
       }
     }
+    if (counts[0] && cells) {
+      cells.clearUpdateRanges();
+      cells.addUpdateRange(0, counts[0] * 4);
+      cells.needsUpdate = true;
+    }
     for (let i = 0; i < meshes.length; i++) {
       if (counts[i] || this.before[i]) commit(meshes[i], counts[i]);
       this.before[i] = counts[i];
@@ -527,17 +545,38 @@ export class GroundCover {
   }
 
   private create(): void {
-    for (const kind of COVER_KINDS) {
-      const { geometry, material, cap } = this.library.cover[kind];
-      const mesh = instanced(geometry, this.library.material(material), cap, true);
+    const { library } = this;
+    const add = (name: string, geometry: THREE.BufferGeometry, material: THREE.Material, cap: number) => {
+      const mesh = instanced(geometry, material, cap, true);
       skipMirror(mesh, this.player);
-      mesh.name = `cover-${kind}`;
+      mesh.name = `cover-${name}`;
       this.meshes.push(mesh);
       this.group.add(mesh);
-    }
+    };
+    // Mesh 0 holds everything that is a tuft; each copy knows its own picture.
+    const cap = this.tier === 'high' ? 9500 : 5000;
+    const tufts = tuft(library.tuftPlanes).build();
+    this.cells = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
+    this.cells.setUsage(THREE.DynamicDrawUsage);
+    tufts.setAttribute('aCell', this.cells);
+    add('tufts', tufts, library.material('plant'), cap);
+    COVER_KINDS.forEach((kind, k) => {
+      const model = library.cover[kind];
+      if (model.cell === undefined) {
+        this.meshOf[k] = this.meshes.length;
+        add(kind, model.geometry, library.material(model.material), model.cap);
+        return;
+      }
+      this.widths[k] = model.width;
+      this.heights[k] = model.height;
+      const [u0, v0] = cellUv(model.cell, 0, 0);
+      const [u1, v1] = cellUv(model.cell, 1, 1);
+      this.pictures.set([u0, v0, u1 - u0, v1 - v0], k * 4);
+    });
   }
 
   dispose(): void {
+    this.meshes[0]?.geometry.dispose();
     for (const mesh of this.meshes) mesh.dispose();
     this.meshes = [];
     this.tiles = [];

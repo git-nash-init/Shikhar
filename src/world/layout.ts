@@ -36,6 +36,22 @@ export class PropList {
   count = 0;
   private pending: { z: number; matrix: number[]; tint: number[]; radius: number; outside: number }[] = [];
 
+  /** Several lists as one, each with its own share of the height. */
+  static merged(sources: readonly (readonly [PropList, number])[]): PropList {
+    const out = new PropList();
+    const m = new THREE.Matrix4();
+    const flat = new THREE.Matrix4();
+    for (const [list, height] of sources) {
+      flat.makeScale(1, height, 1);
+      for (let i = 0; i < list.count; i++) {
+        m.fromArray(list.matrices, i * 16).multiply(flat);
+        out.add(m, Array.from(list.tints.subarray(i * 3, i * 3 + 3)), list.radii[i], list.outside[i] === 1);
+      }
+    }
+    out.seal();
+    return out;
+  }
+
   add(matrix: THREE.Matrix4, tint: readonly number[], radius: number, outside: boolean): void {
     this.pending.push({ z: matrix.elements[14], matrix: matrix.toArray(), tint: [...tint], radius, outside: outside ? 1 : 0 });
   }

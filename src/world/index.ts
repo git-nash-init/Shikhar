@@ -15,8 +15,9 @@ import * as THREE from 'three';
 import { CORRIDOR_HALF_WIDTH } from '../core/constants';
 import { smoothstep } from '../core/noise';
 import type { EnvironmentState, GameContext, RunPlan, SpawnKind, SurfaceKind, WorldApi, WorldFeature } from '../core/types';
-import { buildBackdrop, placeBackdrop, type Backdrop } from './backdrop';
+import { buildBackdrop, placeBackdrop, trimBackdrop, type Backdrop } from './backdrop';
 import { Ground } from './ground';
+import { roundness } from './models/builder';
 import { masonry } from './models/structures';
 import { LayoutBuilder, findSpawnPoints, type Layout } from './layout';
 import { SceneryLibrary } from './library';
@@ -146,7 +147,10 @@ export function createWorld(ctx: GameContext): WorldApi {
     }
     field.finish();
 
-    masonry.size = ctx.render.tier === 'low' ? 1.5 : 1;
+    const { tier } = ctx.render;
+    masonry.size = tier === 'low' ? 1.5 : tier === 'medium' ? 1.2 : 1;
+    roundness.value = tier === 'low' ? 0.45 : tier === 'medium' ? 0.7 : 1;
+    roundness.rocks = tier === 'low' ? 2 : tier === 'medium' ? 1 : 0;
     const dresser = new LayoutBuilder(field);
     for (const step of dresser.run()) {
       void step;
@@ -180,8 +184,8 @@ export function createWorld(ctx: GameContext): WorldApi {
     waters.matrixAutoUpdate = false;
     waters.name = 'water';
     const water = buildWater(ctx, field, waters);
-    const ice = buildIce(ctx, field, waters);
-    const segments = ctx.render.tier === 'low' ? 104 : ctx.render.tier === 'medium' ? 160 : 210;
+    const ice = buildIce(ctx, field, waters, tier === 'low' ? 0.5 : tier === 'medium' ? 0.75 : 1);
+    const segments = tier === 'low' ? 100 : tier === 'medium' ? 150 : 210;
     const backdrop = spec.flat ? null : buildBackdrop(spec.seed, library.backdrop, library.plume, segments, spec.camp === true);
     root.add(ground.group, scenery.group, waters);
     if (backdrop) root.add(backdrop.mesh);
@@ -253,6 +257,7 @@ export function createWorld(ctx: GameContext): WorldApi {
         const sink = camp ? 0 : 135 * smoothstep(length - 170, length - 20, at.z);
         if (library) library.plumeTime.value = (library.plumeTime.value + dt) % 3600;
         placeBackdrop(backdrop.mesh, anchor.set(at.x, field.trailAt(at.z) - sink, at.z), camera);
+        trimBackdrop(backdrop, camera);
       }
 
       if (weather.update(dt, at.z)) ctx.events.emit('weather:changed', { weather: weather.state });

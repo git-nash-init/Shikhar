@@ -23,7 +23,7 @@ export function snowCap(kind: keyof typeof BOULDERS, detail: number): MeshBuilde
 }
 
 /** A spill of broken stones about 2.4 m across: a few large, many small. */
-export function scree(seed: number, count: number, detail: number): MeshBuilder {
+export function scree(seed: number, count: number, detail: number, plain = false): MeshBuilder {
   const mb = new MeshBuilder([1.2, 1.2, 1.2]);
   const rng = new Rng(seed);
   for (let i = 0; i < count; i++) {
@@ -32,7 +32,7 @@ export function scree(seed: number, count: number, detail: number): MeshBuilder 
     const s = (0.07 + 0.3 * Math.pow(rng.next(), 2.6)) * (1.15 - r * 0.3);
     mb.paint([0xf0e8dc, 0xd2cabf, 0xfff4e2, 0xdccfbe][i % 4], rng.range(0.85, 1.1));
     mb.at(Math.sin(a) * r, s * 0.22, Math.cos(a) * r, rng.range(0, 6), [s, s * rng.range(0.5, 0.9), s * rng.range(0.65, 1.25)], rng.range(-0.4, 0.4), rng.range(-0.3, 0.3));
-    mb.rock(seed + (i % 5), s > 0.17 ? detail + 1 : detail, 8, 0.18, 0.9, { round: 0.06 });
+    mb.rock(seed + (i % 5), s > 0.17 && !plain ? detail + 1 : detail, 8, 0.18, 0.9, { round: 0.06 });
   }
   return mb;
 }
@@ -52,7 +52,7 @@ export function cobbles(seed: number): MeshBuilder {
 }
 
 /** Trail cairn: flat stones stacked by hand. */
-export function cairn(seed: number, detail: number): MeshBuilder {
+export function cairn(seed: number, detail: number, small = 1): MeshBuilder {
   const mb = new MeshBuilder([1.2, 1.2, 1.2]);
   const rng = new Rng(seed);
   let y = -0.06;
@@ -69,7 +69,7 @@ export function cairn(seed: number, detail: number): MeshBuilder {
     const a = i * 0.785 + rng.range(-0.3, 0.3);
     const s = rng.range(0.1, 0.26);
     mb.paint(0xf0e6d8, rng.range(0.8, 1.05));
-    mb.at(Math.sin(a) * rng.range(0.6, 0.85), s * 0.3, Math.cos(a) * rng.range(0.6, 0.85), a, [s * 1.2, s * 0.7, s]).rock(seed + 40 + (i % 3), 1, 6, 0.2, 0.8);
+    mb.at(Math.sin(a) * rng.range(0.6, 0.85), s * 0.3, Math.cos(a) * rng.range(0.6, 0.85), a, [s * 1.2, s * 0.7, s]).rock(seed + 40 + (i % 3), small, 6, 0.2, 0.8);
   }
   return mb;
 }

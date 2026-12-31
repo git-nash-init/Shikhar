@@ -7,7 +7,7 @@ import { clamp } from '../../core/noise';
 import { Rng } from '../../core/rng';
 import type { Bridge } from '../terrain';
 import type { RuinKind } from '../sites';
-import { BARK_GAIN, WOOD_GAIN, MeshBuilder, type P3 } from './builder';
+import { BARK_GAIN, LEFT, RIGHT, TOP, WOOD_GAIN, MeshBuilder, type P3 } from './builder';
 
 /** `glow` is for flames in lamps and live coals. */
 export type KitMaterial = 'stone' | 'wood' | 'bark' | 'rock' | 'painted' | 'ice' | 'snow' | 'glow';
@@ -80,7 +80,18 @@ function blockWall(mb: MeshBuilder, source: Rng, a: readonly [number, number], b
         if (!inOpening) {
           // Damp and soot darken the footing; the top courses are bleached.
           mb.paint(STONES[rng.int(0, 3)], rng.range(0.78, 1.08) * (0.72 + 0.28 * clamp(y / 1.6, 0, 1)));
-          mb.box(x + w / 2, y, rng.range(-0.05, 0.05), w - 0.03, h - 0.018, thickness * rng.range(0.9, 1.12), rng, 0.03);
+          let hidden = 0;
+          if (size > 1) {
+            // Only two of a stone's five faces show where others lie beside and above it.
+            const solid = (at: number, up: number) => {
+              const k = at / length;
+              return k > 0.002 && k < 0.998 && up < options.height(k) - 0.2 && !options.openings?.some(([from, to]) => k > from - 0.04 && k < to + 0.04);
+            };
+            if (solid(x - 0.25, y + h)) hidden += LEFT;
+            if (solid(x + w + 0.25, y + h)) hidden += RIGHT;
+            if (solid(x, y + h + 0.25) && solid(x + w / 2, y + h + 0.25) && solid(x + w, y + h + 0.25)) hidden += TOP;
+          }
+          mb.box(x + w / 2, y, rng.range(-0.05, 0.05), w - 0.03, h - 0.018, thickness * rng.range(0.9, 1.12), rng, 0.03, false, hidden);
         }
       }
       x += w;
