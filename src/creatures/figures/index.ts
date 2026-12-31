@@ -5,7 +5,7 @@ import type { Creature } from '../creature';
 import { crawler, guardian, wraith, yeti } from './others';
 import { animateBiped, animateCrawler, animateQuadruped, animateWraith, type Animator } from './poses';
 import { bear, leopard, wolf, yak } from './quadrupeds';
-import { Rig, createGeometry } from './rig';
+import { Rig, createCoat, createGeometry } from './rig';
 import { buildFigure, type FigureData, type FigureShape } from './sculpt';
 import type { CreatureMaterials } from './surface';
 
@@ -13,10 +13,10 @@ export const SHAPES: Record<CreatureKind, FigureShape> = { yeti, guardian, wrait
 
 /** `near` bodies are sculpted per tier; `far` ones are shared and used beyond a few body lengths. */
 export type Detail = 'near' | 'far';
-const NEAR: Record<QualityTier, number> = { low: 1.6, medium: 1.3, high: 1.05 };
+const NEAR: Record<QualityTier, number> = { low: 1.95, medium: 1.45, high: 1.18 };
 const NEAR_HAIR: Record<QualityTier, number> = { low: 0.5, medium: 0.75, high: 1 };
-const FAR = 1.75;
-const FAR_HAIR = 0.4;
+const FAR = 2.1;
+const FAR_HAIR = 0.3;
 
 /** Mesh arrays are kept between runs so only the first run pays for sculpting. */
 const cache = new Map<string, FigureData>();
@@ -39,6 +39,8 @@ const smooth = (t: number) => {
 
 export class Figure {
   readonly rig: Rig;
+  /** Seconds until the next breath shows. */
+  breath = 0;
   private readonly animator: Animator;
   private glow = 0;
   private seam = 0;
@@ -58,7 +60,8 @@ export class Figure {
             : animateQuadruped(this.rig, kind);
   }
 
-  update(c: Creature, dt: number, slope: number, scale: number): void {
+  /** `snow` 0..1 lies on the coat; `shells` is the number of fur layers over the skin. */
+  update(c: Creature, dt: number, slope: number, scale: number, snow: number, shells: number): void {
     const mesh = this.rig.mesh;
     this.animator.update(c, dt);
     this.tilt += (slope - this.tilt) * Math.min(1, dt * 6);
@@ -80,6 +83,9 @@ export class Figure {
     fx[1] = c.state === 'dead' ? smooth((c.stateTime / c.stateSpan - (c.def.deathTime > 1.05 ? 0.5 : 0.1)) / (c.def.deathTime > 1.05 ? 0.5 : 0.85)) : 0;
     fx[2] = this.glow;
     fx[3] = this.seam;
+    this.rig.shells = shells;
+    fx[4] = shells > 0 ? 1 : 0;
+    fx[5] = snow;
   }
 
   dispose(): void {
@@ -87,4 +93,4 @@ export class Figure {
   }
 }
 
-export { createGeometry };
+export { createCoat, createGeometry };

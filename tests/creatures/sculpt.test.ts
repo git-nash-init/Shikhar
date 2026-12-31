@@ -4,8 +4,13 @@ import { SHAPES, figureData } from '../../src/creatures/figures';
 import { buildFigure } from '../../src/creatures/figures/sculpt';
 
 const KINDS = Object.keys(SHAPES) as CreatureKind[];
-/** Triangles allowed for one body, chosen so a full scene stays inside the creatures' share. */
-const LIMIT = { low: 4500, medium: 6600, high: 9500 };
+/**
+ * Triangles allowed for one body. Only the nearest one to three creatures use the detailed build;
+ * the simple one serves the rest, the fur layers and the shadows, so it has the tighter limit.
+ * `playtest.mjs budget` measures whole fights against the creatures' share.
+ */
+const LIMIT = { low: 5600, medium: 9000, high: 12_500 };
+const SIMPLE_LIMIT = 4600;
 
 describe('sculpted figures', () => {
   it.each(KINDS)('%s has sound, outward-facing, normalised geometry', (kind) => {
@@ -38,6 +43,7 @@ describe('sculpted figures', () => {
         expect(triangles, `${kind} on ${tier}`).toBeLessThanOrEqual(LIMIT[tier]);
       }
     }
+    for (const kind of KINDS) expect(figureData(kind, 'high', 'far').index.length / 3, kind).toBeLessThanOrEqual(SIMPLE_LIMIT);
   });
 
   it('is identical every time it is built', () => {

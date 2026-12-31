@@ -215,6 +215,15 @@ async function budget() {
           const now = render.getStats();
           worst = { ...now, drawCalls: Math.max(worst.drawCalls, now.drawCalls), triangles: Math.max(worst.triangles, now.triangles) };
         }
+        // The same view without the creatures: the difference is their share.
+        const hidden = [];
+        render.scene.traverse((o) => { if (o.visible && o.name.startsWith('creature:')) hidden.push(o); });
+        const before = render.getStats();
+        for (const o of hidden) o.layers.disableAll();
+        render.render(0.0001);
+        const after = render.getStats();
+        for (const o of hidden) o.layers.enable(0);
+        worst.creatures = { calls: before.drawCalls - after.drawCalls, triangles: before.triangles - after.triangles };
         __bot.draw = false;
         return worst;
       }, [kinds, z]);
@@ -321,7 +330,7 @@ async function pieces() {
 /** Close-ups of single creatures, side on and three-quarter, by day and by night. */
 async function portraits() {
   const quality = opt('quality', 'high');
-  const game = await open({ query: `debug=1&mute=1&god=1&creaturetest=1&quality=${quality}`, size: [640, 420] });
+  const game = await open({ query: `debug=1&mute=1&god=1&creaturetest=1&snap=1&quality=${quality}`, size: [640, 420] });
   await game.start(opt('route', 'route1'), 7);
   await game.hud(false);
   await game.page.evaluate((z) => {
@@ -331,14 +340,17 @@ async function portraits() {
   for (const hour of opt('hours', '13').split(',').map(Number)) {
     for (const kind of opt('kinds', 'yeti,bear,wolf,crawler,leopard,wraith,yak,guardian').split(',')) {
       for (const poseName of opt('poses', 'idle').split(',')) {
-        await game.page.evaluate(([k, p, h, turn, zoom]) => {
+        await game.page.evaluate(([k, p, h, turn, zoom, face]) => {
           const { render, player, world, creatures } = __shikhar;
           const env = { timeOfDay: h, weather: { ...world.weather, kind: h > 24 ? 'blizzard' : world.weather.kind, intensity: h > 24 ? 0.9 : world.weather.intensity }, biome: world.biomeAt(player.position.x, player.position.z) };
           env.timeOfDay = h % 24;
+          if (h > 24) env.weather.visibility = 70;
           __bot.setEnv ??= render.setEnvironment.bind(render);
           render.setEnvironment = () => {};
           __creatures.lineup(p);
           const c = creatures.list().find((x) => x.kind === k);
+          c.toHeroX = 0;
+          c.toHeroZ = -9;
           for (const other of [...creatures.list()]) if (other !== c) other.position.z -= 300;
           c.position.x = player.position.x;
           c.position.z = player.position.z + 9;
@@ -352,6 +364,24 @@ async function portraits() {
           eye.z -= size * 1.75 + 0.3;
           const look = c.position.clone();
           look.y += tall * 0.5;
+          if (face) {
+            // Close on the head, wherever the pose carries it.
+            const bones = [];
+            render.scene.traverse((o) => { if (o.isSkinnedMesh && o.name === `creature:${k}` && o.visible) bones.push(o); });
+            __bot.camera = () => {
+              const mesh = bones.find((o) => Math.abs(o.position.z - c.position.z) < 1) ?? bones[0];
+              if (!mesh) return;
+              const names = { wraith: 4, crawler: 3 };
+              const e = mesh.skeleton.bones[names[k] ?? 5].matrixWorld.elements;
+              const d = face * (tall ** 0.5);
+              render.camera.position.set(e[12] - Math.sin(c.heading - 0.5) * -d, e[13] + 0.05 + d * 0.12, e[14] + Math.cos(c.heading - 0.5) * d);
+              render.camera.lookAt(e[12] + Math.sin(c.heading) * 0.1, e[13] + 0.03, e[14] + Math.cos(c.heading) * 0.1);
+              render.camera.updateMatrixWorld();
+            };
+            __bot.setEnv(env);
+            __bot.frames(14);
+            return;
+          }
           __bot.camera = () => {
             render.camera.position.copy(eye);
             render.camera.lookAt(look);
@@ -359,8 +389,8 @@ async function portraits() {
           };
           __bot.setEnv(env);
           __bot.frames(14);
-        }, [kind, poseName, hour, Number(opt('turn', '0.75')), Number(opt('zoom', '1'))]);
-        console.log(await game.shot(`${opt('prefix', 'p')}-${kind}-${poseName}-${hour}`, 4));
+        }, [kind, poseName, hour, Number(opt('turn', '0.75')), Number(opt('zoom', '1')), Number(opt('face', '0'))]);
+        console.log(await game.shot(`${opt('prefix', 'p')}-${kind}-${poseName.replace(':', '.')}-${hour}`, 4));
       }
     }
   }

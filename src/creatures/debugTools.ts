@@ -1,7 +1,7 @@
 /**
  * Development helpers, loaded only when the address asks for them:
  *   ?creaturetest=1                the eight kinds in a row in front of the hero, idle
- *   ?creaturetest=windup           also: walk, run, strike, alert, dead
+ *   ?creaturetest=windup           also: walk, run, strike, alert, recover, dead; windup:slam names the attack
  *   ?creatureattack=yeti:slam      one creature that keeps repeating that attack ("boss" may be added: yeti:slam:boss)
  * In the console, window.__creatures offers lineup(pose), attack(kind, id, boss, distance) and freeze(pose).
  */
@@ -20,7 +20,8 @@ export function installCreatureTools(ctx: GameContext, system: CreatureSystem): 
     return system.spawn(kind, new THREE.Vector3(p.x + dx, 0, p.z + dz), 0, boss);
   };
 
-  const pose = (c: Creature, name: string) => {
+  const pose = (c: Creature, full: string) => {
+    const [name, attackId] = full.split(':');
     c.hold = true;
     c.wantSpeed = 0;
     c.speed = 0;
@@ -32,7 +33,7 @@ export function installCreatureTools(ctx: GameContext, system: CreatureSystem): 
       c.stateTime = span * at;
     };
     if (name === 'windup' || name === 'strike') {
-      const def = attacks[0];
+      const def = c.def.attacks[attackId ?? ''] ?? attacks[0];
       c.attack = def;
       c.attackSeq = 1;
       const reach = def.leap * 0.6;
@@ -47,6 +48,7 @@ export function installCreatureTools(ctx: GameContext, system: CreatureSystem): 
         c.setState(name === 'walk' ? 'patrol' : 'chase');
         c.speed = name === 'walk' ? c.def.walk : c.def.run;
       } else if (name === 'alert') set(c.kind === 'bear' ? 'warn' : c.kind === 'guardian' ? 'waking' : 'alert', 1.4, 0.7);
+      else if (name === 'recover') set('recover', 1.4, 0.4);
       else if (name === 'dead') set('dead', 1.5, 0.5);
       else c.setState(c.kind === 'guardian' ? 'dormant' : 'idle');
     }

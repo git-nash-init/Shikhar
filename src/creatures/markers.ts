@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 
 const RINGS = 5;
-const SLICES = 22;
+const SLICES = 40;
 
 interface Marker {
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
@@ -36,12 +36,13 @@ void main() {
   float r = vPolar.y;
   float side = abs( vPolar.x );
   // Outline of constant width in metres.
-  float edge = smoothstep( 1.0 - 0.16 / uReach, 1.0 - 0.07 / uReach, r );
+  float edge = smoothstep( 1.0 - 0.11 / uReach, 1.0 - 0.05 / uReach, r ) * ( 1.0 - smoothstep( 1.0 - 0.02 / uReach, 1.0, r ) );
   float flank = uCone * smoothstep( 0.93, 0.98, side ) * smoothstep( 0.05, 0.15, r );
   float line = max( edge, flank );
   float fill = 1.0 - smoothstep( uProgress - 0.02, uProgress + 0.01, r );
   float front = fill * smoothstep( uProgress - 0.14, uProgress, r );
-  float alpha = 0.14 + 0.32 * fill + 0.32 * front + 0.78 * line;
+  // Clear in the middle so the ground stays visible; the closing front carries the timing.
+  float alpha = 0.05 + 0.1 * r * r + 0.13 * fill + 0.42 * front + 0.8 * line;
   vec3 color = mix( vec3( 1.0, 0.1, 0.015 ), vec3( 1.0, 0.45, 0.1 ), max( front, line * 0.6 ) );
   if ( uWave >= 0.0 ) {
     // Shockwave rolling outwards after a slam.
