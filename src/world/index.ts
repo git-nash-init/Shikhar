@@ -262,7 +262,10 @@ export function createWorld(ctx: GameContext): WorldApi {
         // On the pass the climb is over, so the peaks sink to where a level view expects them.
         const { camp, length } = field.spec;
         const sink = camp ? 0 : 135 * smoothstep(length - 170, length - 20, at.z);
-        if (library) library.plumeTime.value = (library.plumeTime.value + dt) % 3600;
+        if (library) {
+          library.plumeTime.value = (library.plumeTime.value + dt) % 3600;
+          library.peakKeep.value = 0.5 * smoothstep(250, 800, weather.state.visibility);
+        }
         placeBackdrop(backdrop.mesh, anchor.set(at.x, field.trailAt(at.z) - sink, at.z), camera);
         trimBackdrop(backdrop, camera);
       }

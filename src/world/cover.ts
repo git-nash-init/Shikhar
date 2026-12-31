@@ -681,6 +681,8 @@ export function instanced(geometry: THREE.BufferGeometry, material: THREE.Materi
   mesh.frustumCulled = false;
   mesh.receiveShadow = true;
   mesh.matrixAutoUpdate = false;
+  // Single, tinted and plain copies of one material need different programs: drawn in groups, the renderer looks each up once.
+  mesh.renderOrder = tinted ? 0.2 : 0.4;
   mesh.count = 0;
   mesh.visible = false;
   return mesh;

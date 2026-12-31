@@ -453,7 +453,7 @@ export function stump(seed: number): MeshBuilder {
 }
 
 /** Height, left and right edge of what is painted in the cells of grasses and flowers. */
-const TUFT_OUTLINE = [[0, 0.17, 0.8], [0.26, 0, 1], [0.66, 0, 1], [0.95, 0.2, 0.84]] as const;
+const TUFT_OUTLINE = [[0, 0.12, 0.86], [0.4, -0.02, 1.02], [0.95, 0.16, 0.88]] as const;
 
 /** Ground cover: `planes` crossed cards leaning out from the middle, one metre wide and tall, showing a whole picture. */
 export function tuft(planes: number, lean = 0.2): MeshBuilder {
@@ -482,7 +482,7 @@ export function tuft(planes: number, lean = 0.2): MeshBuilder {
       mb.card(
         [at(l0, v0), at(r0, v0), at(r1, v1), at(l1, v1)],
         [up, up, up, up],
-        [[l0, v0], [r0, v0], [r1, v1], [l1, v1]],
+        [[Math.max(0, l0), v0], [Math.min(1, r0), v0], [Math.min(1, r1), v1], [Math.max(0, l1), v1]],
         [shade(v0), shade(v0), shade(v1), shade(v1)],
       );
     }

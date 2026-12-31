@@ -32,7 +32,7 @@ export class Fire {
     this.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     this.geometry.setAttribute('aPhase', new THREE.Float32BufferAttribute(phase, 1));
     this.geometry.setIndex(index);
-    this.material = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+    this.material = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false });
     this.material.onBeforeCompile = (shader) => {
       shader.uniforms.uFire = this.time;
       shader.vertexShader = shader.vertexShader

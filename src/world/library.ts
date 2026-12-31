@@ -54,10 +54,13 @@ export class SceneryLibrary {
   readonly backdrop: THREE.MeshStandardMaterial;
   readonly plume: THREE.Material;
   readonly plumeTime = { value: 0 };
+  /** How much of the far ranges shows through the haze, 0 to 0.5. */
+  readonly peakKeep = { value: 0.5 };
   /** Near, mid and far tree ranges and the share of outer trees kept; then the width of a cross-fade. */
   private readonly reach = { trees: { value: new THREE.Vector4(20, 62, 400, 1) }, melt: { value: 0.12 } };
   private geometries: THREE.BufferGeometry[] = [];
   private atlas: THREE.DataTexture;
+  private relief: THREE.DataTexture;
 
   constructor(private ctx: GameContext) {
     const low = ctx.render.tier === 'low';
@@ -173,7 +176,7 @@ export class SceneryLibrary {
     this.painted.vertexColors = true;
     this.painted.side = THREE.DoubleSide;
     this.backdrop = materials.standard({ color: 0xfffefe, roughness: 0.97 }) as THREE.MeshStandardMaterial;
-    dressBackdrop(this.backdrop);
+    this.relief = dressBackdrop(this.backdrop, low ? 256 : 512, this.peakKeep);
     this.plume = plumeMaterial(this.plumeTime);
     this.glow = new THREE.MeshBasicMaterial({ vertexColors: true });
     this.glow.color.setRGB(3.4, 1.9, 0.75);
@@ -211,6 +214,7 @@ export class SceneryLibrary {
     this.glow.dispose();
     for (const material of this.paintedShadow) material.dispose();
     this.backdrop.dispose();
+    this.relief.dispose();
     this.plume.dispose();
   }
 }
