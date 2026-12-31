@@ -2,7 +2,9 @@
 import { detectTier } from '../core/quality';
 import type { PurchaseOutcome } from '../core/types';
 import type { Settings } from '../core/save';
+import { vista } from './art';
 import { h, iconEl } from './dom';
+import type { IconName } from './icons';
 import { dialog, type Kit, type Modals } from './kit';
 
 export class SettingsUi {
@@ -25,24 +27,27 @@ export class SettingsUi {
     this.storeMessage = '';
     this.modals.push(() => {
       const kit = this.kit;
+      const gain = (icon: IconName, key: string) => h('li', '', iconEl(icon), h('span', '', kit.t(key)));
       return dialog(
         kit,
         kit.t('ui.ads.remove'),
         'sk-ads',
         () => this.modals.pop(),
-        h('div', 'sk-scroll', h('p', 'sk-lead', kit.t('ui.ads.pitch')), this.storeBlock()),
+        h('div', 'sk-ads-art', vista('route3'), h('b', '', kit.t('ui.ads.sheet'))),
+        h('div', 'sk-scroll sk-ads-body', h('ul', 'sk-gains', gain('noads', 'ui.ads.b1'), gain('heart', 'ui.ads.b2'), gain('once', 'ui.ads.b3')), this.storeBlock()),
       );
     });
   }
 
-  private openText(titleKey: string, bodyKey: string): void {
+  private openText(titleKey: string, sections: [string | null, string][]): void {
+    const { kit } = this;
     this.modals.push(() =>
       dialog(
-        this.kit,
-        this.kit.t(titleKey),
+        kit,
+        kit.t(titleKey),
         'sk-text',
         () => this.modals.pop(),
-        h('div', 'sk-scroll', h('p', '', this.kit.t(bodyKey))),
+        h('div', 'sk-scroll', ...sections.flatMap(([head, body]) => [head ? h('h3', '', kit.t(head)) : null, h('p', '', kit.t(body))])),
       ),
     );
   }
@@ -58,8 +63,8 @@ export class SettingsUi {
     }
     if (!money.available) {
       block.append(
-        kit.button({ action: 'remove-ads-buy', label: kit.t('ui.ads.remove'), disabled: true, className: 'sk-primary', onTap: () => {} }),
-        kit.button({ action: 'restore-purchase', label: kit.t('ui.ads.restore'), disabled: true, onTap: () => {} }),
+        kit.button({ action: 'remove-ads-buy', label: kit.t('ui.ads.remove'), disabled: true, className: 'sk-primary sk-hero', onTap: () => {} }),
+        kit.button({ action: 'restore-purchase', label: kit.t('ui.ads.restore'), disabled: true, className: 'sk-quiet', onTap: () => {} }),
         h('p', 'sk-note', kit.t('ui.ads.androidOnly')),
       );
       return block;
@@ -68,13 +73,14 @@ export class SettingsUi {
       kit.button({
         action: 'remove-ads-buy',
         label: kit.t('ui.ads.buy', { price: money.getRemoveAdsPrice() }),
-        className: 'sk-primary',
+        className: 'sk-primary sk-hero',
         disabled: this.storeBusy,
         onTap: () => void this.purchase(),
       }),
       kit.button({
         action: 'restore-purchase',
         label: kit.t('ui.ads.restore'),
+        className: 'sk-quiet',
         disabled: this.storeBusy,
         onTap: () => void this.restore(),
       }),
@@ -138,8 +144,10 @@ export class SettingsUi {
     options: [T, string][],
     current: T,
     pick: (value: T) => void,
+    hint?: string,
   ): HTMLElement {
-    const group = h('div', 'sk-seg');
+    const isSwitch = options.length === 2 && typeof options[0][0] === 'boolean' && action !== 'sprintmode';
+    const group = h('div', `sk-seg${isSwitch ? ' sk-switch' : ''}${isSwitch && current === true ? ' is-true' : ''}`);
     group.setAttribute('role', 'group');
     group.setAttribute('aria-label', label);
     for (const [value, text] of options) {
@@ -154,11 +162,13 @@ export class SettingsUi {
       button.setAttribute('aria-pressed', String(value === current));
       group.append(button);
     }
-    return h('div', 'sk-row', h('span', 'sk-row-label', label), group);
+    return h('div', 'sk-row', h('span', 'sk-row-label', label, hint ? h('small', '', hint) : null), group);
   }
 
   private slider(action: string, label: string, min: number, max: number, value: number, write: (s: Settings, v: number) => void): HTMLElement {
     const input = h('input', 'sk-range');
+    const paint = (v: number) => input.style.setProperty('--v', String((v - min) / (max - min)));
+    paint(value);
     input.type = 'range';
     input.min = String(min);
     input.max = String(max);
@@ -169,6 +179,7 @@ export class SettingsUi {
     const shown = h('output', 'sk-range-value', `${Math.round(value * 100)}%`);
     input.addEventListener('input', () => {
       const next = Number(input.value);
+      paint(next);
       shown.textContent = `${Math.round(next * 100)}%`;
       this.apply((s) => write(s, next));
     });
@@ -181,15 +192,16 @@ export class SettingsUi {
     const s = ctx.save.data.settings;
     const t = (key: string) => kit.t(key);
     const onOff: [boolean, string][] = [
-      [true, t('ui.set.on')],
       [false, t('ui.set.off')],
+      [true, t('ui.set.on')],
     ];
-    const group = (title: string, ...rows: HTMLElement[]) => h('div', 'sk-group', h('h3', '', title), ...rows);
+    const group = (icon: IconName, title: string, ...rows: HTMLElement[]) => h('section', 'sk-group', h('h3', '', iconEl(icon), title), ...rows);
 
-    const body = h(
+    const groups = h(
       'div',
-      'sk-scroll sk-settings-body',
+      'sk-groups',
       group(
+        'globe',
         t('ui.set.language'),
         this.segmented(
           'lang',
@@ -203,6 +215,7 @@ export class SettingsUi {
         ),
       ),
       group(
+        'screen',
         t('ui.set.display'),
         this.segmented(
           'quality',
@@ -232,13 +245,20 @@ export class SettingsUi {
         ),
       ),
       group(
+        'sound',
         t('ui.set.sound'),
         this.slider('volume-master', t('ui.set.master'), 0, 1, s.masterVolume, (st, v) => (st.masterVolume = v)),
         this.slider('volume-music', t('ui.set.music'), 0, 1, s.musicVolume, (st, v) => (st.musicVolume = v)),
         this.slider('volume-sfx', t('ui.set.sfx'), 0, 1, s.sfxVolume, (st, v) => (st.sfxVolume = v)),
+      ),
+      group(
+        'comfort',
+        t('ui.set.comfort'),
+        this.segmented('reducemotion', t('ui.set.reduceMotion'), onOff, s.reduceMotion, (v) => this.apply((st) => (st.reduceMotion = v)), t('ui.set.reduceMotionHint')),
         this.segmented('haptics', t('ui.set.haptics'), onOff, s.haptics, (v) => this.apply((st) => (st.haptics = v))),
       ),
       group(
+        'pad',
         t('ui.set.controls'),
         this.slider('sensitivity', t('ui.set.sensitivity'), 0.4, 2, s.sensitivity, (st, v) => (st.sensitivity = v)),
         this.segmented('invert', t('ui.set.invert'), onOff, s.invertY, (v) => this.apply((st) => (st.invertY = v))),
@@ -258,6 +278,7 @@ export class SettingsUi {
         ),
       ),
     );
+    const body = h('div', 'sk-scroll sk-settings-body', groups);
 
     const links = h('div', 'sk-links');
     links.append(
@@ -267,14 +288,20 @@ export class SettingsUi {
         disabled: !ctx.monetization.available,
         onTap: () => void ctx.monetization.openPrivacyOptions().catch(() => this.toast('ui.ads.unavailable')),
       }),
-      kit.button({ action: 'privacy-policy', label: t('ui.set.privacy'), onTap: () => this.openText('ui.set.privacy', 'ui.privacy.body') }),
-      kit.button({ action: 'credits', label: t('ui.set.credits'), onTap: () => this.openText('ui.set.credits', 'ui.credits.body') }),
+      kit.button({ action: 'privacy-policy', label: t('ui.set.privacy'), onTap: () => this.openText('ui.set.privacy', [[null, 'ui.privacy.body']]) }),
+      kit.button({ action: 'credits', label: t('ui.set.credits'), onTap: () =>
+          this.openText('ui.set.credits', [
+            [null, 'ui.credits.body'],
+            ['ui.credits.art', 'ui.credits.artBody'],
+            ['ui.credits.fonts', 'ui.credits.fontsBody'],
+            ['ui.credits.code', 'ui.credits.codeBody'],
+          ]) }),
     );
     // Never offer a wipe while an expedition is in progress.
     if (ctx.flow.state === 'menu' || ctx.flow.state === 'camp') {
       links.append(kit.button({ action: 'reset-progress', label: t('ui.set.reset'), className: 'sk-danger', onTap: () => this.confirmReset(1) }));
     }
-    body.append(group(t('ui.set.purchases'), this.storeBlock(), links));
+    body.append(group('shield', t('ui.set.purchases'), this.storeBlock(), links));
 
     return dialog(kit, t('ui.settings'), 'sk-settings', () => this.modals.pop(), body);
   }

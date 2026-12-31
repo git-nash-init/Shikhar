@@ -69,6 +69,8 @@ let i = await input();
 check('joystick forward', i.y > 0.95 && Math.abs(i.x) < 0.05, JSON.stringify(i));
 const z1 = await run(`window.__shikhar.player.position.z`);
 check('hero moved forward', z1 > z0 + 0.5, `${z0.toFixed(1)} -> ${z1.toFixed(1)}`);
+// One second of game time, which a software renderer takes longer than a second to play.
+await page.waitForFunction(() => document.querySelector('.sk-tutorial.is-on .sk-coach small')?.textContent === '2 / 8', null, { timeout: 10000 }).catch(() => {});
 check('tutorial advanced past move', (await coach()) === '2 / 8', await coach());
 
 // Second finger looks while the first walks.
