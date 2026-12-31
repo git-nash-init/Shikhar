@@ -476,6 +476,45 @@ describe('rewarded ads and the spacing between full-screen ads', () => {
   });
 });
 
+describe('changing consent through the privacy options', () => {
+  const choice = (canRequestAds: boolean): ConsentState => ({ ...openConsent, canRequestAds, privacyOptionsRequired: true });
+
+  async function choose(t: Awaited<ReturnType<typeof setup>>, allowed: boolean) {
+    t.ads.showPrivacyOptions.mockImplementationOnce(async () => void (t.ads.consent = choice(allowed)));
+    await t.money.openPrivacyOptions();
+    await vi.advanceTimersByTimeAsync(10);
+  }
+
+  it('stops ads when consent is withdrawn and starts them when it is given again', async () => {
+    const t = await setup({ consent: choice(true) });
+    await choose(t, false);
+    expect(t.money.canOfferRevive).toBe(false);
+    await choose(t, true);
+    expect(t.money.canOfferRevive).toBe(true);
+    expect(t.ads.initialize).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 3; i++) await t.finishRun();
+    expect(t.shows('interstitial')).toBe(1);
+  });
+
+  it('loads nothing for a player who removed ads', async () => {
+    const t = await setup({ consent: choice(true) });
+    await t.money.purchaseRemoveAds();
+    t.ads.load.mockClear();
+    await choose(t, false);
+    await choose(t, true);
+    expect(t.ads.load).not.toHaveBeenCalled();
+  });
+
+  it('never shows ads from the old choice when the new one cannot be read, and recovers', async () => {
+    const t = await setup({ consent: choice(true) });
+    t.ads.consentInfo.mockRejectedValueOnce(new Error('offline'));
+    await choose(t, true);
+    expect(t.money.canOfferRevive).toBe(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(t.money.canOfferRevive).toBe(true);
+  });
+});
+
 describe('configuration', () => {
   it('falls back to the test unit for a missing or wrong id', () => {
     expect(resolveAdUnitId(undefined, TEST_INTERSTITIAL_ID, 'X')).toBe(TEST_INTERSTITIAL_ID);

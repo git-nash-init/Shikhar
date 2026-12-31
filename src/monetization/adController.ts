@@ -127,15 +127,22 @@ export class AdController {
     this.consent ??= await this.port.consentInfo();
     if (!this.consent.privacyOptionsRequired) return false;
     await this.withForm(() => this.port.showPrivacyOptions());
-    this.consent = await this.port.consentInfo();
     // Ads fetched under the old choice must not be shown.
-    if (!this.consent.canRequestAds) {
-      this.slots.interstitial.disable();
-      this.slots.rewarded.disable();
-    } else if (this.initialized) {
-      this.slots.interstitial.reload();
-      this.slots.rewarded.reload();
-    } else if (this.wanted) {
+    this.slots.interstitial.disable();
+    this.slots.rewarded.disable();
+    this.consent = null;
+    try {
+      this.consent = await this.port.consentInfo();
+    } catch (error) {
+      console.warn('[ads] could not read the new choice', error);
+      this.scheduleRetry();
+      return true;
+    }
+    if (!this.wanted || !this.consent.canRequestAds) return true;
+    if (this.initialized) {
+      this.slots.interstitial.enable();
+      this.slots.rewarded.enable();
+    } else {
       await this.start();
     }
     return true;
