@@ -1,0 +1,98 @@
+import * as THREE from 'three';
+import { Rng } from '../../core/rng';
+import type { DamageSource, GameContext, HazardKind, ParticleKind } from '../../core/types';
+import { hazardDamage } from '../balance';
+import type { HazardPlacement } from '../layout';
+import type { Visuals, WarningMarks } from '../visuals';
+
+/** What an obstacle may do to the run. Implemented by the run controller. */
+export interface HazardWorld {
+  readonly ctx: GameContext;
+  readonly visuals: Visuals;
+  readonly marks: WarningMarks;
+  /** False while the hero is down, being pulled out, or the run is over: nothing may trigger. */
+  readonly heroActive: boolean;
+  /** Returns the damage that got through. */
+  hurt(amount: number, source: DamageSource, from?: THREE.Vector3): number;
+  /** Damage from falling in. A fatal one is forgiven once by the rope. The hero is then moved to `exit`. */
+  fallIn(amount: number, source: DamageSource, exit: THREE.Vector3): void;
+  chill(amount: number): void;
+  /** Costs stamina. */
+  drain(amount: number): void;
+  knock(x: number, y: number, z: number): void;
+}
+
+/**
+ * One obstacle on the map. The manager updates it only near the hero.
+ * Every obstacle calls `warn()` first; `canHurt` stays false until the
+ * warning has lasted long enough.
+ */
+export abstract class Hazard {
+  readonly group = new THREE.Group();
+  readonly position: THREE.Vector3;
+  readonly rng: Rng;
+  readonly damage: number;
+  /** For checks and tests: idle, warning, active, spent. */
+  phase: 'idle' | 'warning' | 'active' | 'spent' = 'idle';
+  protected readonly ctx: GameContext;
+  protected warnedFor = 0;
+  private readonly owned: (THREE.BufferGeometry | THREE.InstancedMesh)[] = [];
+  private static readonly tmp = new THREE.Vector3();
+
+  constructor(protected readonly world: HazardWorld, readonly place: HazardPlacement) {
+    this.ctx = world.ctx;
+    this.rng = new Rng(place.seed);
+    this.position = new THREE.Vector3(place.x, world.ctx.world.heightAt(place.x, place.z), place.z);
+    this.damage = hazardDamage(place.kind, place.difficulty);
+    this.group.position.copy(this.position);
+    this.group.name = `hazard:${place.kind}`;
+  }
+
+  get kind(): HazardKind {
+    return this.place.kind;
+  }
+
+  abstract update(dt: number): void;
+
+  /** Starts the warning: visual tell plus the event that audio listens to. */
+  protected warn(at: THREE.Vector3 = this.position): void {
+    this.phase = 'warning';
+    this.warnedFor = 0;
+    this.ctx.events.emit('hazard:triggered', { kind: this.kind, position: at.clone() });
+  }
+
+  /** Registers a geometry or instanced mesh to free with the obstacle. */
+  protected own<T extends THREE.BufferGeometry | THREE.InstancedMesh>(thing: T): T {
+    this.owned.push(thing);
+    return thing;
+  }
+
+  protected instanced(geometry: THREE.BufferGeometry, material: THREE.Material, count: number, shadow = true): THREE.InstancedMesh {
+    const mesh = this.own(new THREE.InstancedMesh(geometry, material, count));
+    mesh.castShadow = shadow;
+    mesh.receiveShadow = shadow;
+    mesh.frustumCulled = false;
+    this.group.add(mesh);
+    return mesh;
+  }
+
+  protected ground(x: number, z: number): number {
+    return this.ctx.world.heightAt(x, z);
+  }
+
+  protected puff(kind: ParticleKind, x: number, y: number, z: number, count: number, scale = 1): void {
+    this.ctx.render.spawnParticles(kind, Hazard.tmp.set(x, y, z), { count, scale });
+  }
+
+  /** Distance to the hero on the ground plane. */
+  protected heroDistance(x: number, z: number): number {
+    const p = this.ctx.player.position;
+    return Math.hypot(p.x - x, p.z - z);
+  }
+
+  dispose(): void {
+    this.group.removeFromParent();
+    for (const thing of this.owned) thing.dispose();
+    this.owned.length = 0;
+  }
+}
