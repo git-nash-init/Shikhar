@@ -206,6 +206,8 @@ export class CreatureSystem {
         c.attack = null;
         c.lift = 0;
         c.special = 0.6;
+        c.poiseLost = 0;
+        c.opener = PHASE_OPENER[phase];
         c.setState('alert', 1.4);
         this.puff(c, p.x, p.z, 20, 1.6);
         this.host.shake(0.5, p.x, p.z);
@@ -215,8 +217,10 @@ export class CreatureSystem {
     const push = c.def.poise > 0 ? 0.8 : c.kind === 'crawler' ? 5 : 3.2;
     c.pushX += dx * push;
     c.pushZ += dz * push;
-    c.poiseLost += amount;
-    if (c.staggerGuard <= 0 && c.poiseLost >= c.def.poise && c.state !== 'travel') {
+    // Nothing shakes the boss out of its bellow at a turn of the fight.
+    const turning = c.boss && c.opener !== '' && c.state === 'alert';
+    if (!turning) c.poiseLost += amount;
+    if (!turning && c.staggerGuard <= 0 && c.poiseLost >= c.def.poise && c.state !== 'travel') {
       c.poiseLost = 0;
       c.staggerGuard = c.def.staggerTime + (c.boss ? 6 : c.def.poise > 0 ? 3 : 0.7);
       c.attack = null;
@@ -1174,11 +1178,7 @@ export class CreatureSystem {
       if (c.stateTime >= c.stateSpan) {
         c.special = Math.max(c.special, 1.5);
         c.setState('chase');
-        const opener = c.boss ? PHASE_OPENER[c.phase] : '';
-        if (opener) {
-          c.special = 4.5 * c.cadence;
-          this.beginAttack(c, c.def.attacks[opener]);
-        }
+        this.open(c);
       }
       return;
     }
@@ -1186,6 +1186,7 @@ export class CreatureSystem {
     c.alerted = true;
     const facing = c.toHeroX * Math.sin(c.heading) + c.toHeroZ * Math.cos(c.heading);
     if (this.mayAttack(c)) {
+      if (this.open(c)) return;
       if (c.boss) {
         const id = chooseBossAttack({
           phase: c.phase, distance: c.distance, facing, specialReady: c.special <= 0, closing: c.stateTime, previous: c.lastAttack, roll: c.rng.next(),
@@ -1209,6 +1210,16 @@ export class CreatureSystem {
     const pace = bounding ? 2.5 : (c.boss ? 1.15 : 1) * (c.enraged ? 1.4 : 1);
     if (c.distance > 2.4) this.approach(c, c.def.run * pace);
     else c.faceHero = true;
+  }
+
+  /** Shows the attack a new phase brings, once, however the hero interrupted it before. */
+  private open(c: Creature): boolean {
+    if (!c.opener) return false;
+    const def = c.def.attacks[c.opener];
+    c.opener = '';
+    c.special = 4.5 * c.cadence;
+    this.beginAttack(c, def);
+    return true;
   }
 
   // ------------------------------------------------------------ movement

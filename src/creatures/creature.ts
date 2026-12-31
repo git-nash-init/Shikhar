@@ -98,6 +98,8 @@ export class Creature implements CreatureInfo {
 
   /** 1 right after being hit, fades quickly. */
   flash = 0;
+  /** The boss's new attack that is still to be shown after a turn of the fight. */
+  opener = '';
   distance = 999;
   toHeroX = 0;
   toHeroZ = 1;

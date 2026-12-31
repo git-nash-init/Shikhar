@@ -172,8 +172,12 @@ describe('a turn of the boss fight', () => {
       const before = boss.health;
       w.system.damageInArc(w.heroPosition, dir, 4, 3, 10);
       expect(before - boss.health).toBeCloseTo(10 * TURNING_ARMOUR);
+      // A flurry of blows, or even a flare, does not make it forget.
+      for (let i = 0; i < 12; i++) w.system.damageInArc(w.heroPosition, dir, 4, 3, 10);
+      expect(boss.state).toBe('alert');
+      if (phase === 2) w.system.scare(w.heroPosition, 20, 4);
       let next = '';
-      w.run(3, () => (next ||= boss.attack?.id ?? ''));
+      w.run(4, () => (next ||= boss.attack?.id ?? ''));
       expect(next).toBe(PHASE_OPENER[phase]);
       boss.setState('chase');
     }
