@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Shikhar</string>
+    <string name="title_activity_main">Shikhar</string>
+    <string name="package_name">com.gitnashinit.shikhar</string>
+    <string name="custom_url_scheme">com.gitnashinit.shikhar</string>
+</resources>
