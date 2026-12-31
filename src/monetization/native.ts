@@ -30,6 +30,8 @@ export function createNativeMonetization(ctx: GameContext, deps: NativeDeps): Mo
   let started = false;
   let frames = 0;
   let lastAdMonotonic: number | null = null;
+  /** An ad outlasted the wait for it: the spacing starts when it closes. */
+  let stampOnClose = false;
   let foreground = true;
   /** The run has reached its death or summit but has not been delivered to onRunEnded yet. */
   let ending = false;
@@ -48,7 +50,12 @@ export function createNativeMonetization(ctx: GameContext, deps: NativeDeps): Mo
   };
 
   const controller = new AdController(deps.ads, {
-    setAdOnScreen: (on) => gate('ad', on),
+    setAdOnScreen: (on) => {
+      gate('ad', on);
+      if (on || !stampOnClose) return;
+      stampOnClose = false;
+      stampAd();
+    },
     onLateReward: () => {
       bankedRevive = true;
     },
@@ -96,6 +103,12 @@ export function createNativeMonetization(ctx: GameContext, deps: NativeDeps): Mo
   function writePolicy(state: AdPolicyState): void {
     ctx.save.data.modules[SLOT] = { ...state };
     ctx.save.flush();
+  }
+
+  /** A full-screen ad was on screen until now. Leaves the run counters alone. */
+  function stampAd(): void {
+    lastAdMonotonic = performance.now();
+    writePolicy({ ...readPolicy(), lastAdAt: Date.now() });
   }
 
   /** Everything slow: runs once, after the first frame, and is never awaited by boot. */
@@ -202,8 +215,8 @@ export function createNativeMonetization(ctx: GameContext, deps: NativeDeps): Mo
         writePolicy(markAdShown(decision.state, Date.now()));
         const outcome = await controller.show('interstitial');
         if (outcome.shown) {
-          lastAdMonotonic = performance.now();
-          writePolicy(markAdShown(decision.state, Date.now()));
+          stampAd();
+          stampOnClose = controller.showing;
         } else {
           writePolicy(decision.state);
         }
@@ -219,7 +232,16 @@ export function createNativeMonetization(ctx: GameContext, deps: NativeDeps): Mo
           bankedRevive = false;
           return true;
         }
-        const { rewarded } = await controller.show('rewarded');
+        // Counts towards the time between full-screen ads, but not as the one ad per two runs.
+        const before = readPolicy();
+        writePolicy({ ...before, lastAdAt: Date.now() });
+        const { shown, rewarded } = await controller.show('rewarded');
+        if (shown) {
+          stampAd();
+          stampOnClose = controller.showing;
+        } else {
+          writePolicy(before);
+        }
         // Reward earned but the ad is still up: hold the run until the player returns.
         if (rewarded && controller.showing) setTimeout(() => ctx.flow.pause(), 0);
         return rewarded;

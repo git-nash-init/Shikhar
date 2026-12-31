@@ -413,6 +413,69 @@ describe('restore', () => {
   });
 });
 
+describe('rewarded ads and the spacing between full-screen ads', () => {
+  const slot = (t: Awaited<ReturnType<typeof setup>>) => t.ctx.save.data.modules.monetization;
+
+  async function watchedAfterTwoRuns(earned: boolean) {
+    const t = await setup();
+    await t.finishRun();
+    await t.finishRun();
+    if (!earned) t.ads.show.mockImplementationOnce(() => new Promise<void>(() => {}));
+    const revive = t.money.showRewardedRevive();
+    await vi.advanceTimersByTimeAsync(0);
+    t.emit('rewarded', 'dismissed');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await revive).toBe(earned);
+    return t;
+  }
+
+  it.each([true, false])('keeps 180 s after a rewarded ad (earned: %s) without resetting the run count', async (earned) => {
+    const t = await watchedAfterTwoRuns(earned);
+    expect(slot(t)).toEqual({ finishedRuns: 2, runsSinceAd: 2, lastAdAt: expect.any(Number) });
+    await vi.advanceTimersByTimeAsync(170_000);
+    await t.money.onRunEnded(died);
+    expect(t.shows('interstitial')).toBe(0);
+    await t.finishRun();
+    expect(t.shows('interstitial')).toBe(1);
+  });
+
+  it('is not fooled by the wall clock jumping forward', async () => {
+    const t = await watchedAfterTwoRuns(true);
+    vi.setSystemTime(Date.now() + 3_600_000);
+    await t.money.onRunEnded(died);
+    expect(t.shows('interstitial')).toBe(0);
+  });
+
+  it('records the ad while it is up, in case the app is closed', async () => {
+    const t = await setup();
+    void t.money.showRewardedRevive();
+    expect(slot(t)).toMatchObject({ lastAdAt: Date.now() });
+  });
+
+  it('does not record a rewarded ad that never appeared', async () => {
+    const t = await setup();
+    await t.finishRun();
+    const before = slot(t);
+    t.ads.show.mockRejectedValueOnce(new Error('expired'));
+    expect(await t.money.showRewardedRevive()).toBe(false);
+    expect(slot(t)).toEqual(before);
+  });
+
+  it('measures from the end of an ad that outlasts the wait for it', async () => {
+    const t = await setup();
+    await t.finishRun();
+    await t.finishRun();
+    t.ads.show.mockImplementationOnce(() => new Promise<void>(() => {}));
+    const revive = t.money.showRewardedRevive();
+    await vi.advanceTimersByTimeAsync(100_000);
+    expect(await revive).toBe(false);
+    t.emit('rewarded', 'dismissed');
+    await vi.advanceTimersByTimeAsync(170_000);
+    await t.money.onRunEnded(died);
+    expect(t.shows('interstitial')).toBe(0);
+  });
+});
+
 describe('configuration', () => {
   it('falls back to the test unit for a missing or wrong id', () => {
     expect(resolveAdUnitId(undefined, TEST_INTERSTITIAL_ID, 'X')).toBe(TEST_INTERSTITIAL_ID);
