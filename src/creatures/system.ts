@@ -1094,7 +1094,9 @@ export class CreatureSystem {
         return;
       }
     }
-    const pace = (c.boss ? 1.15 : 1) * (c.enraged ? 1.4 : 1);
+    // The guard of the pass bounds after anyone who tries to run past; nobody outruns it.
+    const bounding = c.boss && this.host.heroSprinting && c.distance > 4.5;
+    const pace = bounding ? 2.5 : (c.boss ? 1.15 : 1) * (c.enraged ? 1.4 : 1);
     if (c.distance > 2.4) this.approach(c, c.def.run * pace);
     else c.faceHero = true;
   }

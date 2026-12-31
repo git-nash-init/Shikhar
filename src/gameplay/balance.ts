@@ -10,7 +10,7 @@ export const CREATURE_KINDS: readonly CreatureKind[] = [
 
 /** Damage before difficulty scaling and armour, for a hero with about 100 health. */
 export const HAZARD_DAMAGE: Record<HazardKind, number> = {
-  crevasse: 30,
+  crevasse: 24,
   rockfall: 18,
   avalanche: 22,
   thinIce: 12,
@@ -46,6 +46,8 @@ export const VITALS = {
   deepWater: 1.0,
   deepWaterStamina: 13,
   deepWaterDamage: 8,
+  /** Hits from deep water before it washes the hero back to safe ground. */
+  deepWaterBlows: 3,
   campfireWarmth: 11,
   thinIceChill: 35,
   reviveHealth: 0.6,
@@ -72,7 +74,7 @@ export const BOSS_STONES = 40;
 
 export const REWARD = {
   /** Metres walked per stone paid at the end of the run. */
-  metresPerStone: 12,
+  metresPerStone: 30,
   summitStones: 60,
   summitStonesPerRoute: 40,
   scoreKill: 25,

@@ -22,9 +22,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 /** The kinds of player the balance runs imitate. */
 export const STYLES = {
   // Finds the buttons, but reacts to half of what is coming.
-  new: { fight: true, dodge: 0.35, tools: false, herbs: 5, sprint: false },
-  careful: { fight: true, dodge: 0.85, tools: true, herbs: 12, sprint: false },
-  careless: { fight: false, dodge: 0, tools: false, herbs: 0, sprint: true },
+  new: { avoid: 0.6, fight: true, dodge: 0.4, tools: true, herbs: 5, sprint: false },
+  careful: { avoid: 0.95, fight: true, dodge: 0.85, tools: true, herbs: 12, sprint: false },
+  careless: { avoid: 0.2, fight: false, dodge: 0, tools: false, herbs: 0, sprint: true },
 };
 
 export async function open({ query = 'debug=1&mute=1', size = [844, 390] } = {}) {
@@ -161,10 +161,17 @@ async function soak() {
     console.log(await measure(`run ${i + 1} ${route} under way`));
     await game.page.evaluate((kind) => {
       if (kind === 'die') __shikhar.gameplay.damagePlayer(9999, 'cold');
-      else __bot.teleport(__shikhar.gameplay.run.plan.length - 20);
+      else {
+        // The shrine is guarded; the summit itself is what matters here.
+        __shikhar.debug.god = true;
+        __bot.teleport(__shikhar.gameplay.run.plan.length - 20);
+      }
     }, end);
     await game.until(`__shikhar.flow.state === 'runOver' && __shikhar.flow.runOverPhase !== 'none'`);
-    await game.page.evaluate(() => __shikhar.flow.declineRevive());
+    await game.page.evaluate(() => {
+      __shikhar.debug.god = false;
+      __shikhar.flow.declineRevive();
+    });
     await game.until(`__shikhar.flow.runOverPhase === 'results'`);
     if (i % 2) {
       await game.page.evaluate(() => __shikhar.flow.toCamp());

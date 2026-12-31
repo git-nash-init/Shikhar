@@ -478,6 +478,8 @@ export interface MetaApi {
 export interface GameplayApi extends Module {
   readonly run: RunStatus | null;
   readonly meta: MetaApi;
+  /** i18n key of what 'interact' would do right now, or null when nothing is in reach. */
+  readonly interactHint?: string | null;
   createRunPlan(routeId: RouteId, opts?: { daily?: boolean; seed?: number }): RunPlan;
   /** Resets vitals, places obstacles, items and creatures for the plan. World is already built. */
   startRun(plan: RunPlan, characterId: CharacterId): void;

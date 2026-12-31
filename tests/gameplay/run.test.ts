@@ -163,6 +163,48 @@ describe('a run', () => {
     expect(h.creatures).toHaveLength(0);
   });
 
+  it('keeps the shrine shut while its yeti stands there', () => {
+    const shrine = { kind: 'shrine' as const, position: new THREE.Vector3(0, 0, 1187), radius: 5, stageIndex: 2 };
+    const h = harness({ features: [shrine] });
+    h.start();
+    const p = h.player.position;
+    p.set(0, 0, 1160);
+    h.step(0.5);
+    const yeti = h.creatures.find((c) => c.boss)!;
+    p.copy(shrine.position);
+    h.player.invulnerable = true;
+    h.step(1);
+    expect(h.count('run:summit')).toBe(0);
+    h.creatures.splice(h.creatures.indexOf(yeti), 1);
+    h.step(0.2);
+    expect(h.count('run:summit')).toBe(1);
+  });
+
+  it('says when a campfire can be rested at, once per fire', () => {
+    const h = harness({ features: [{ kind: 'campfire', position: new THREE.Vector3(0, 0, 40), radius: 3.2, stageIndex: 0 }] });
+    h.start();
+    expect(h.gameplay.interactHint).toBeNull();
+    h.player.position.set(0, 0, 38);
+    h.ctx.vitals.health = 50;
+    expect(h.gameplay.interactHint).toBe('interact.rest');
+    h.ctx.input.press('interact');
+    h.step(0.1);
+    expect(h.ctx.vitals.health).toBe(60);
+    expect(h.gameplay.interactHint).toBeNull();
+  });
+
+  it('is washed out of a deep river instead of drowning in it', () => {
+    const h = harness({ water: (_x, z) => (z > 50 ? 1.5 : 0) });
+    h.start();
+    h.player.position.set(0, 0, 45);
+    h.step(1);
+    h.player.position.set(0, 0, 56);
+    h.ctx.vitals.stamina = 0;
+    for (let t = 0; t < 6 && h.player.position.z > 50; t += 0.1) h.step(0.1);
+    expect(h.player.position.z).toBeLessThan(50);
+    expect(h.gameplay.run!.down).toBe(false);
+  });
+
   it('counts kills, drops stones and fills the bestiary', () => {
     const h = harness();
     h.start();

@@ -159,8 +159,8 @@ describe('score and banking', () => {
   it('banks a death', () => {
     const data = { ...defaultSave(), stones: 10 };
     const result = bankRun(data, run(), 'died', opts);
-    expect(result.stones).toBe(90);
-    expect(data.stones).toBe(100);
+    expect(result.stones).toBe(60);
+    expect(data.stones).toBe(70);
     expect(data).toMatchObject({ relics: 1, journal: ['j1'], stats: { runs: 1, deaths: 1, kills: 3 } });
     expect(result).toMatchObject({ cause: 'wolf', isBest: true, progress: 0.5, newUnlocks: [] });
     expect(bankRun(data, run({ distance: 100 }), 'died', opts).isBest).toBe(false);

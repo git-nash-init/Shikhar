@@ -76,6 +76,7 @@
    *   until   stop at this z           frames  stop after this many frames
    *   fight   strike what comes close  dodge   chance to answer a wind-up with a roll
    *   sprint  run when rested          tools   drink tea, throw flares, light the lantern
+   *   avoid   chance to notice an open crevasse, ice or falling rocks and act on it
    *   herbs   walk to pickups near the trail     sample  metres between samples
    */
   bot.play = (o = {}) => {
@@ -102,11 +103,14 @@
       const lead = Math.max(3, Math.hypot(player.velocity.x, player.velocity.z));
       let tx = world.pathCenterX(p.z + lead) - p.x;
       let tz = lead;
+      // At the shrine with its guard still up: turn and face it.
       let foe = null;
       for (const c of creatures.list()) if (!foe || c.distance < foe.distance) foe = c;
       const threat = creatures.list().find((c) => c.state === 'windup' && c.distance < 9);
       strike -= 1 / 30;
-      if (o.herbs) {
+      // Cross a bridge first; what lies on the other bank is reached from there.
+      const crossing = world.features.some((f) => f.kind === 'bridge' && Math.abs(f.position.z - p.z) < f.radius + 6);
+      if (o.herbs && !crossing) {
         const items = window.__shikharGameplay.items.items;
         let best = o.herbs;
         for (const i of items) {
@@ -122,11 +126,36 @@
         }
       }
       let moving = 1;
-      if (o.fight && foe && foe.alerted && foe.distance < 7 && foe.kind !== 'yak') {
+      if (o.avoid) {
+        for (const h of window.__shikharGameplay.hazards.list) {
+          const ahead = h.position.z - p.z;
+          if (ahead < -3 || ahead > 14 || h.phase === 'spent') continue;
+          h.spotted ??= !h.place.hidden && random() < o.avoid;
+          if (!h.spotted) continue;
+          if (h.kind === 'crevasse' || h.kind === 'thinIce') {
+            // Round the end that is nearer to the trail.
+            const c = world.pathCenterX(h.position.z);
+            const s = h.position.x > c ? -1 : 1;
+            tx = h.position.x + s * (h.place.size + 1.6) - p.x;
+            tz = Math.max(1.5, ahead);
+          } else if (h.kind === 'rockfall' && h.phase !== 'idle' && ahead > 5 && ahead < 12) moving = 0;
+        }
+      }
+      if (o.fight && !crossing && foe && foe.alerted && foe.distance < 7 && foe.kind !== 'yak') {
         tx = foe.position.x - p.x;
         tz = foe.position.z - p.z;
         if (foe.distance < 1.6) moving = 0.15;
         if (foe.distance < 2.7 && strike <= 0 && vitals.stamina > 12) {
+          input.press('attack');
+          strike = 0.5;
+        }
+      }
+      const guard = creatures.list().find((c) => c.boss);
+      if (guard && world.bounds.maxZ - p.z < 24) {
+        tx = guard.position.x - p.x;
+        tz = guard.position.z - p.z;
+        if (guard.distance < 1.9) moving = 0.15;
+        if (guard.distance < 3 && strike <= 0) {
           input.press('attack');
           strike = 0.5;
         }
