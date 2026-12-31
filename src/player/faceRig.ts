@@ -6,20 +6,21 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp } from '../core/noise';
 import type { ExpressionId } from '../core/types';
+import { Pace } from './attention';
 import { CHANNELS, ExpressionMixer, EyeLife, F, FACE_SIZE, splitGaze, talkMouth, type FaceWeights, type GazeSplit } from './expression';
 import { HEAD, drawDown, drawUp, muscle, type FaceSpec } from './faceShape';
 import { smoothNormals, type FaceData } from './meshBuilder';
 import { B, EYE_STRETCH, EYE_TALL } from './skeleton';
 
-interface Shape {
+export interface Shape {
   /** Vertices this muscle touches. */
   at: Uint16Array;
   /** Six numbers per vertex: position and normal change. */
   d: Float32Array;
 }
 
-/** Works out what each muscle does to this face. */
-export function buildShapes(spec: FaceSpec, face: FaceData): Shape[] {
+/** Works out what each muscle does to this face. Pauses now and then, like all of sculpting (see modelCache.ts). */
+export function* buildShapes(spec: FaceSpec, face: FaceData): Generator<void, Shape[]> {
   const count = face.tags.length;
   const pos = new Float32Array(face.pos.length);
   const nor = new Float32Array(face.nor.length);
@@ -27,7 +28,9 @@ export function buildShapes(spec: FaceSpec, face: FaceData): Shape[] {
   // Rest normals from the same routine, so the differences are exact.
   smoothNormals(face.pos, base, face.idx, 0, 0, face.idx.length, face.weld);
   const out: [number, number, number] = [0, 0, 0];
-  return CHANNELS.map((channel) => {
+  const made: Shape[] = [];
+  for (const channel of CHANNELS) {
+    if (made.length > 0) yield;
     for (let i = 0; i < count; i++) {
       const o = i * 3;
       const y = drawDown(face.pos[o + 1] - HEAD[1]);
@@ -46,8 +49,9 @@ export function buildShapes(spec: FaceSpec, face: FaceData): Shape[] {
         d.push(...six);
       }
     }
-    return { at: new Uint16Array(at), d: new Float32Array(d) };
-  });
+    made.push({ at: new Uint16Array(at), d: new Float32Array(d) });
+  }
+  return made;
 }
 
 export class FaceMesh {
@@ -60,6 +64,12 @@ export class FaceMesh {
     this.normal = geometry.getAttribute('normal') as THREE.BufferAttribute;
     this.position.setUsage(THREE.DynamicDrawUsage);
     this.normal.setUsage(THREE.DynamicDrawUsage);
+  }
+
+  /** Only the face's stretch of the buffer; the range object is kept and reused. */
+  private send(attribute: THREE.BufferAttribute, start: number): void {
+    if (attribute.updateRanges.length === 0) attribute.addUpdateRange(start, this.face.pos.length);
+    attribute.needsUpdate = true;
   }
 
   /** Returns true when the skin really changed. */
@@ -88,11 +98,8 @@ export class FaceMesh {
         n[v + 2] += d[q + 5] * w;
       }
     }
-    for (const attribute of [this.position, this.normal]) {
-      attribute.clearUpdateRanges();
-      attribute.addUpdateRange(o, face.pos.length);
-      attribute.needsUpdate = true;
-    }
+    this.send(this.position, o);
+    this.send(this.normal, o);
     return true;
   }
 }
@@ -125,17 +132,39 @@ export class Face {
   private eyePitch = 0;
   private time = 0;
   private spec: FaceSpec;
+  /** Updates per second; the owner sets it from what the camera sees (see attention.ts). */
+  rate = Infinity;
+  private pace = new Pace();
+  private shutShown = -1;
 
   constructor(private bones: THREE.Bone[], private skin: FaceMesh, spec: FaceSpec, seed: number) {
     this.spec = spec;
     this.eyes = new EyeLife(seed);
-    for (const socket of [B.socketL, B.socketR]) bones[socket].scale.set(EYE_STRETCH, EYE_TALL, 1);
+    for (const [socket, side] of [[B.socketL, 1], [B.socketR, -1]] as const) {
+      bones[socket].scale.set(EYE_STRETCH, EYE_TALL, 1);
+      bones[socket].quaternion.setFromEuler(e.set(0, 0, spec.slant * side));
+    }
   }
 
-  /** `yaw`/`pitch` to the thing looked at in the figure's frame, or null to look wherever the head points. */
-  update(dt: number, gaze: { yaw: number; pitch: number } | null, headShare: number): void {
-    this.time += dt;
-    const { mood, eyes, split, weights: w } = this;
+  /**
+   * `yaw`/`pitch` to the thing looked at in the figure's frame, or null to look
+   * wherever the head points. The head always turns; skin, eyes and lids follow at
+   * `rate`, because they are most of the cost and can only be seen from close by.
+   */
+  update(frame: number, gaze: { yaw: number; pitch: number } | null, headShare: number): void {
+    const { split } = this;
+    if (gaze) splitGaze(gaze.yaw, gaze.pitch, split, headShare);
+    else split.headYaw = split.headPitch = split.eyeYaw = split.eyePitch = 0;
+    this.head.yaw = damp(this.head.yaw, split.headYaw, 5.5, frame);
+    this.head.pitch = damp(this.head.pitch, split.headPitch, 5.5, frame);
+    this.time += frame;
+    // The eyes of the fallen close even when nobody is near.
+    const closing = this.shut !== this.shutShown && (this.shut === 0 || this.shut === 1);
+    const dt = this.pace.step(frame, closing ? Infinity : this.rate);
+    if (dt < 0) return;
+    if (closing) this.shutShown = this.shut;
+
+    const { mood, eyes, weights: w } = this;
     w.set(mood.update(dt));
     if (this.talk > 0.01) talkMouth(this.time, w, this.talk);
     if (this.pant > 0.01) {
@@ -148,10 +177,6 @@ export class Face {
     this.skin.apply(w);
 
     eyes.update(dt, STARE[mood.id] ?? 0, gaze ? 0.6 : 1.3);
-    if (gaze) splitGaze(gaze.yaw, gaze.pitch, split, headShare);
-    else split.headYaw = split.headPitch = split.eyeYaw = split.eyePitch = 0;
-    this.head.yaw = damp(this.head.yaw, split.headYaw, 5.5, dt);
-    this.head.pitch = damp(this.head.pitch, split.headPitch, 5.5, dt);
     // Eyes jump ahead of the head and settle back as it arrives.
     const lead = gaze ? clamp(split.headYaw - this.head.yaw, -0.4, 0.4) : 0;
     this.eyeYaw = damp(this.eyeYaw, clamp(split.eyeYaw + lead + eyes.yaw, -0.55, 0.55), 26, dt);
@@ -166,13 +191,13 @@ export class Face {
     const low = 0.38 - w[F.lidLow] * 0.24 + this.eyePitch * 0.25;
     const upper = -lerp(open, -CLOSED, blink), lower = lerp(low, CLOSED + 0.02, blink * 0.8);
     const tilt = w[F.lidTilt] * 0.2 * (1 - blink);
-    for (const side of [1, -1] as const) {
-      const [socket, ball, top, bottom] = side > 0 ? [B.socketL, B.eyeL, B.lidUpL, B.lidLowL] : [B.socketR, B.eyeR, B.lidUpR, B.lidLowR];
-      bones[socket].quaternion.setFromEuler(e.set(0, 0, spec.slant * side));
-      bones[ball].quaternion.setFromEuler(e.set(this.eyePitch, this.eyeYaw, 0, 'YXZ'));
-      e.order = 'XYZ';
-      bones[top].quaternion.setFromEuler(e.set(upper, 0, tilt * side));
-      bones[bottom].quaternion.setFromEuler(e.set(lower, 0, -tilt * 0.25 * side));
-    }
+    e.set(this.eyePitch, this.eyeYaw, 0, 'YXZ');
+    bones[B.eyeL].quaternion.setFromEuler(e);
+    bones[B.eyeR].quaternion.setFromEuler(e);
+    e.order = 'XYZ';
+    bones[B.lidUpL].quaternion.setFromEuler(e.set(upper, 0, tilt));
+    bones[B.lidUpR].quaternion.setFromEuler(e.set(upper, 0, -tilt));
+    bones[B.lidLowL].quaternion.setFromEuler(e.set(lower, 0, -tilt * 0.25));
+    bones[B.lidLowR].quaternion.setFromEuler(e.set(lower, 0, tilt * 0.25));
   }
 }

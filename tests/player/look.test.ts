@@ -150,3 +150,43 @@ describe('a large creature between camera and hero', () => {
     expect(w.rig.yaw).toBe(0);
   });
 });
+
+describe('the play view', () => {
+  const place = (w: ReturnType<typeof makeRig>, y: number) => {
+    const { camera } = w.ctx.render;
+    camera.aspect = 844 / 390;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    return new THREE.Vector3(0, y, 0).project(camera);
+  };
+
+  it('shows the whole hero from behind, in the lower half and a little left', () => {
+    const w = makeRig();
+    const feet = place(w, 0), head = place(w, 1.85);
+    expect(feet.y).toBeGreaterThan(-0.95);
+    expect(head.y).toBeLessThan(0.15);
+    expect(head.x).toBeLessThan(-0.05);
+    expect(head.x).toBeGreaterThan(-0.3);
+    expect(w.ctx.render.camera.position.z).toBeLessThan(-4);
+  });
+
+  it('comes back behind a walking hero after a look, but not one that stands', () => {
+    const w = makeRig();
+    w.ctx.input.addLook(-200, 0);
+    w.frame(1 / 30);
+    const turned = w.rig.yaw;
+    for (let i = 0; i < 150; i++) w.frame(1 / 30);
+    expect(w.rig.yaw).toBeCloseTo(turned, 3);
+    w.ctx.input.setMove(0, 1);
+    for (let i = 0; i < 150; i++) w.frame(1 / 30);
+    expect(Math.abs(w.rig.yaw)).toBeLessThan(0.1);
+  });
+
+  it('climbs over what is behind the hero instead of closing in on the back of the head', () => {
+    const w = makeRig();
+    w.ctx.world.resolveCollision = () => true;
+    for (let i = 0; i < 120; i++) w.frame(1 / 30);
+    expect(w.ctx.render.camera.position.length()).toBeGreaterThan(2.7);
+    expect(w.ctx.render.camera.position.y).toBeGreaterThan(2.6);
+  });
+});

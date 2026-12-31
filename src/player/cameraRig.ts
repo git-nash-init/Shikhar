@@ -39,15 +39,23 @@ export interface CameraSitter {
 
 const BASE_FOV = 56;
 const SPRINT_FOV = 4;
-const DISTANCE = 4.6;
+const DISTANCE = 5.4;
 const DOWN_DISTANCE = 6.4;
-const REST_PITCH = 0.24;
+const REST_PITCH = 0.2;
+/** The hero stands this far left of the middle, in metres, so the trail ahead is in the open. */
+const ASIDE = 0.55;
+/** How far above the shoulders the camera looks: puts the hero in the lower half. */
+const AIM_UP = 0.4;
+/** The camera never comes closer than this; it climbs over what is in the way instead. */
+const NEAREST = 2.7;
 /** Seconds without a look gesture before the camera drifts back behind the hero. */
-const RECENTRE_AFTER = 2.6;
+const RECENTRE_AFTER = 1.5;
+/** A mouse is let go of more often than a thumb. */
+const RECENTRE_AFTER_MOUSE = 3.5;
 /** Radians per CSS pixel at sensitivity 1: a thumb's sweep of 150 px turns about 45 degrees. */
 export const LOOK_GAIN = 0.0052;
 const PROBES = 6;
-const THREAT_DISTANCE = 4;
+const THREAT_DISTANCE = 4.8;
 /** How far the view moves over the shoulder near danger, in metres. */
 const SHOULDER = 0.3;
 const CHASE_DISTANCE = 6.6;
@@ -102,6 +110,8 @@ export class CameraRig {
   /** Extra height angle that lifts the view over a creature in the way. */
   private over = 0;
   private probeAt = 0;
+  /** How much of the way back to the camera is blocked, 0..1. */
+  private shut = 0;
   private open = new Uint8Array(PROBES + 1).fill(1);
   private follow = new THREE.Vector3();
   private blur = 0;
@@ -123,7 +133,7 @@ export class CameraRig {
     this.snap = true;
     this.scene = null;
     this.travel = 1;
-    this.bias = this.shoulder = this.over = 0;
+    this.bias = this.shoulder = this.over = this.shut = 0;
     this.free = 1;
     for (const spring of [this.dip, this.kickX, this.kickZ, this.roll]) spring.reset();
   }
@@ -222,12 +232,13 @@ export class CameraRig {
     else this.sinceLook += dt;
     this.free = smoothstep(0.15, 0.9, this.sinceLook);
     const speed = Math.hypot(input.moveX, input.moveY);
-    if (this.sinceLook > RECENTRE_AFTER && speed > 0.2) {
+    const after = input.mouseLook ? RECENTRE_AFTER_MOUSE : RECENTRE_AFTER;
+    if (this.sinceLook > after && speed > 0.2) {
       // Gentle, and never when the hero runs towards the camera.
-      const ease = smoothstep(RECENTRE_AFTER, RECENTRE_AFTER + 1.5, this.sinceLook) * Math.min(1, speed);
+      const ease = smoothstep(after, after + 1.2, this.sinceLook) * Math.min(1, speed);
       const side = 1 - smoothstep(1.7, 2.5, Math.abs(angleDelta(this.yaw, facing)));
-      this.yaw = dampAngle(this.yaw, facing, 0.8 * ease * side, dt);
-      this.pitch = damp(this.pitch, REST_PITCH, 0.6 * ease, dt);
+      this.yaw = dampAngle(this.yaw, facing, 1.3 * ease * side, dt);
+      this.pitch = damp(this.pitch, REST_PITCH, 1 * ease, dt);
     }
   }
 
@@ -388,8 +399,9 @@ export class CameraRig {
     this.bias = damp(this.bias, this.calm ? 0 : turn, 2.2, own);
     this.shoulder = damp(this.shoulder, this.calm ? 0 : close, 2.2, own);
     // Screen right is (-cos, sin).
-    pivot.x -= Math.cos(this.yaw) * SHOULDER * this.shoulder;
-    pivot.z += Math.sin(this.yaw) * SHOULDER * this.shoulder;
+    const aside = s.down ? 0 : ASIDE + SHOULDER * this.shoulder;
+    pivot.x -= Math.cos(this.yaw) * aside;
+    pivot.z += Math.sin(this.yaw) * aside;
     if (!s.down) this.uncover(own);
     const pitch = Math.min(1.25, this.pitch + this.over);
     const cp = Math.cos(pitch);
@@ -404,7 +416,7 @@ export class CameraRig {
     at.copy(pivot).addScaledVector(dir, this.distance);
     // Aim above and ahead of the hero: he or she sits slightly below the centre.
     const ahead = s.down ? 0 : 1.4;
-    this.aim.set(pivot.x + Math.sin(view) * ahead, pivot.y + (s.down ? 0 : 0.12), pivot.z + Math.cos(view) * ahead);
+    this.aim.set(pivot.x + Math.sin(view) * ahead, pivot.y + (s.down ? 0 : AIM_UP), pivot.z + Math.cos(view) * ahead);
     if (!this.calm) {
       const kx = this.kickX.update(0, dt), kz = this.kickZ.update(0, dt);
       at.x += kx;
@@ -436,7 +448,9 @@ export class CameraRig {
     avoidBlockers(this.ctx.creatures.list(), pivot, this.yaw, this.pitch + this.over, this.distance, avoid);
     // A real turn of the view, not an offset: the stick keeps meaning what the screen shows.
     this.yaw += avoid.turn * 1.5 * own;
-    this.over = damp(this.over, avoid.rise * 0.42, avoid.rise > 0 ? 3 : 1.2, own);
+    // Rock or ground behind the hero: look over it rather than into the hero's back.
+    const rise = Math.max(avoid.rise * 0.42, this.shut * 0.4);
+    this.over = damp(this.over, rise, rise > this.over ? 3 : 1.2, own);
   }
 
   /**
@@ -455,10 +469,11 @@ export class CameraRig {
     for (let i = 1; i <= PROBES; i++) {
       // One thin trunk is ignored unless the camera itself would be inside it.
       if (open[i] === OPEN || (open[i] === TRUNK && i < PROBES && open[i + 1] !== TRUNK)) continue;
-      clear = Math.max(1.3, (wanted * (i - 1)) / PROBES);
+      clear = (wanted * (i - 1)) / PROBES;
       break;
     }
-    return clear;
+    this.shut = 1 - clear / wanted;
+    return Math.max(NEAREST, clear);
   }
 
   private probeSpot(i: number, wanted: number): void {

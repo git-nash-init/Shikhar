@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CHANNELS, EXPRESSIONS, ExpressionMixer, EyeLife, F, FACE_SIZE, GAZE, blinkCurve, expressionWeights, splitGaze, talkMouth } from '../../src/player/expression';
 import { FACE, drawDown, drawUp, muscle, skinPoint } from '../../src/player/faceShape';
 import { heroMood, type Mood, type MoodInput } from '../../src/player/heroMood';
+import { GRADES } from '../../src/player/figure';
 import { sculptHuman } from '../../src/player/modelCache';
 import { FaceMesh } from '../../src/player/faceRig';
 import type { ExpressionId } from '../../src/core/types';
@@ -140,7 +141,7 @@ describe('the skin', () => {
   });
 
   it('returns to rest after an expression', () => {
-    const { geometry, face, shapes } = sculptHuman('meher', 0.36);
+    const { geometry, face, shapes } = sculptHuman('meher', GRADES.low.company);
     const position = geometry.getAttribute('position');
     const before = Float32Array.from(position.array);
     const mesh = new FaceMesh(geometry, face, shapes);

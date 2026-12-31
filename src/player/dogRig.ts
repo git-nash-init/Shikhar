@@ -3,8 +3,9 @@ import * as THREE from 'three';
 import { clamp, damp, lerp, smoothstep } from '../core/noise';
 import type { CharacterRig, ExpressionId, RigAnimation } from '../core/types';
 import { D, DOG, buildDogGeometry, dogBonePositions } from './dogModel';
+import { Pace } from './attention';
 import { ExpressionMixer, EyeLife, F, splitGaze, type GazeSplit } from './expression';
-import { FigureMaterials, assembleFigure } from './figure';
+import { FigureMaterials, assembleFigure, visibleTriangles, type Grade } from './figure';
 import type { GroundFn } from './humanRig';
 import { solveLeg } from './ik';
 import { angleDelta } from './movement';
@@ -41,6 +42,9 @@ export class DogRig implements CharacterRig {
   slope = 0;
   ground: GroundFn | null = null;
   readonly mood = new ExpressionMixer();
+  /** Face updates per second (see attention.ts). */
+  faceRate = Infinity;
+  private facePace = new Pace(0.5);
 
   private inner: THREE.Group;
   private bones: THREE.Bone[];
@@ -65,9 +69,11 @@ export class DogRig implements CharacterRig {
   private autoTime = 0;
   private last = new THREE.Vector3(NaN, 0, 0);
   private drop = 0;
+  /** What the mood does to ears and tail; reused. */
+  private signs = { ears: 0, earsFlat: 0, tail: 0, wag: -1 };
 
-  constructor(materials: FigureMaterials, detail: number) {
-    const figure = assembleFigure('rig:sheru', buildDogGeometry(detail), materials.body, this.rest, 1.2);
+  constructor(materials: FigureMaterials, grade: Grade) {
+    const figure = assembleFigure('rig:sheru', buildDogGeometry(grade.detail, grade.fit), materials.body, this.rest, 1.2);
     figure.mesh.boundingSphere!.center.y = 0.5;
     this.object = figure.object;
     this.inner = figure.inner;
@@ -80,7 +86,7 @@ export class DogRig implements CharacterRig {
   }
 
   get triangles(): number {
-    return (this.mesh.geometry.index?.count ?? 0) / 3;
+    return visibleTriangles(this.mesh);
   }
 
   setClip(clip: DogClip, fade = 0.28): void {
@@ -117,7 +123,9 @@ export class DogRig implements CharacterRig {
   }
 
   /** Ears, brows, eyes, jaw and tail say what a mouth cannot. */
-  private express(dt: number): { ears: number; earsFlat: number; tail: number; wag: number } {
+  private express(frame: number): typeof this.signs {
+    const dt = this.facePace.step(frame, this.faceRate);
+    if (dt < 0) return this.signs;
     const b = this.bones;
     const w = this.mood.update(dt);
     const id = this.mood.id, k = this.mood.weight;
@@ -134,8 +142,8 @@ export class DogRig implements CharacterRig {
     const angry = w[F.browDown] - w[F.browIn];
     const blink = Math.max(this.eyes.blink, lying);
     const open = lerp(Math.max(-0.05, 0.5 + (w[F.lidUp] > 0 ? w[F.lidUp] * 0.25 : w[F.lidUp] * 0.6) - w[F.lidLow] * 0.12), -0.62, blink);
-    for (const s of [1, -1] as const) {
-      const [brow, eye, lid] = s > 0 ? [D.browL, D.eyeL, D.lidL] : [D.browR, D.eyeR, D.lidR];
+    for (let s = 1; s >= -1; s -= 2) {
+      const brow = s > 0 ? D.browL : D.browR, eye = s > 0 ? D.eyeL : D.eyeR, lid = s > 0 ? D.lidL : D.lidR;
       const r = this.rest[brow].p, h = this.rest[D.head].p;
       b[brow].position.set(r[0] - h[0], r[1] - h[1] + inner, r[2] - h[2] + inner * 0.2);
       b[brow].quaternion.setFromEuler(e.set(0, 0, s * angry * 0.4));
@@ -145,7 +153,12 @@ export class DogRig implements CharacterRig {
     const back = Math.max(id === 'afraid' ? k : 0, id === 'hurt' ? k : 0, id === 'angry' ? 0.6 * k : 0, id === 'exhausted' ? 0.4 * k : 0, id === 'cold' ? 0.5 * k : 0);
     const alert = id === 'focused' ? k : id === 'joy' ? 0.45 * k : 0;
     const tuck = id === 'afraid' ? k : id === 'hurt' ? 0.8 * k : id === 'cold' ? 0.45 * k : id === 'exhausted' ? 0.35 * k : 0;
-    return { ears: alert * 0.2 - back * 0.1, earsFlat: back * 0.75 - alert * 0.25, tail: -tuck * 1.5, wag: id === 'joy' ? k : id === 'calm' ? 0.25 * k : -1 };
+    const { signs } = this;
+    signs.ears = alert * 0.2 - back * 0.1;
+    signs.earsFlat = back * 0.75 - alert * 0.25;
+    signs.tail = -tuck * 1.5;
+    signs.wag = id === 'joy' ? k : id === 'calm' ? 0.25 * k : -1;
+    return signs;
   }
 
   private write(p: Float32Array): void {

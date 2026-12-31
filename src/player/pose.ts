@@ -52,8 +52,9 @@ function foot(p: Pose, side: 1 | -1, x: number, y: number, z: number, pitch: num
 
 export function stand(p: Pose): void {
   p.fill(0);
-  arm(p, 1, 0.05, 0.1, 0.13, -0.28);
-  arm(p, -1, 0.05, 0.1, 0.13, -0.32, 0.95);
+  // Loose arms: elbows a little bent and behind the ribs, forearms turned in, no two alike.
+  arm(p, 1, 0.13, 0.42, 0.105, -0.5, -0.12);
+  arm(p, -1, 0.09, 0.3, 0.12, -0.4, 0.95);
   foot(p, 1, 0.115, 0, 0.01, 0, 0.16, 0.12);
   foot(p, -1, 0.115, 0, -0.03, 0, 0.2, 0.14);
   p[HIP + 1] = -0.012;
@@ -79,7 +80,16 @@ export function idle(p: Pose, t: number, cold: number): void {
   p[J.chest + 1] = look * 0.1;
   p[J.uArmL + 2] += breath * 0.012;
   p[J.uArmR + 2] -= breath * 0.012;
-  p[J.uArmL] += Math.sin(t * 0.9) * 0.03;
+  // Arms hang from the shoulders: they swing after the weight shift, late and unequally.
+  const late = Math.sin(t * 0.42 - 0.7) * (1 - cold * 0.6);
+  p[J.uArmL + 2] += late * 0.035;
+  p[J.uArmR + 2] += late * 0.028;
+  p[J.uArmL] += Math.sin(t * 0.9) * 0.03 + late * 0.05;
+  p[J.uArmR] += Math.sin(t * 0.77 + 2) * 0.025 - late * 0.05;
+  p[J.lArmL] += breath * 0.02 - Math.max(0, late) * 0.12;
+  p[J.lArmR] -= breath * 0.016 + Math.max(0, -late) * 0.1;
+  // One shoulder drops with the hip under it.
+  p[J.chest + 2] = -shift * 0.035;
   p[GRIP_L] += Math.sin(t * 0.7) * 0.05 + cold * 0.6;
   p[GRIP_R] += Math.sin(t * 0.63 + 1) * 0.05 + cold * 0.6;
   if (cold > 0) {

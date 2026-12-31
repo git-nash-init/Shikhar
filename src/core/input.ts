@@ -1,5 +1,9 @@
 import type { InputAction } from './types';
 
+/** A captured mouse moves further than a thumb: 1000 px turn about 135 degrees at sensitivity 1. */
+const MOUSE_GAIN = 0.45;
+const clampStep = (v: number): number => Math.max(-250, Math.min(250, v));
+
 /**
  * One shared input state. The UI's touch controls write into it; the hero,
  * gameplay and flow read from it. Keyboard and mouse are wired here so the
@@ -19,8 +23,27 @@ export class InputState {
   sprint = false;
   /** Which half of the screen a look finger uses; follows the left-handed setting. */
   lookOnLeft = false;
-  /** False while menus are open; movement reads as zero. */
-  enabled = true;
+  private on = true;
+  /** False while menus are open; the mouse pointer is given back then. */
+  get enabled(): boolean {
+    return this.on;
+  }
+
+  set enabled(on: boolean) {
+    if (on === this.on) return;
+    this.on = on;
+    if (!on) this.release();
+    // Back from a menu by a click: carry on with the mouse if it was in use.
+    else if (this.wanted) this.capture();
+  }
+
+  /** The page's mouse pointer is captured and turns the view directly. */
+  mouseLook = false;
+  /** The player uses the mouse to look, so take it again after a menu. */
+  private wanted = false;
+  private canCapture = false;
+  private surface: HTMLElement | null = null;
+  private lostAt = -1e9;
 
   private pressed = new Set<InputAction>();
   private keys = new Set<string>();
@@ -100,13 +123,17 @@ export class InputState {
       Space: 'jump',
       KeyJ: 'attack',
       KeyK: 'dodge',
+      KeyQ: 'dodge',
       KeyE: 'interact',
+      KeyF: 'flare',
       Digit1: 'flare',
       Digit2: 'tea',
       Digit3: 'lantern',
       Escape: 'pause',
     };
     window.addEventListener('keydown', (event) => {
+      // The page must not scroll under the game.
+      if (this.on && (event.code === 'Space' || event.code.startsWith('Arrow'))) event.preventDefault();
       if (event.repeat) return;
       this.keys.add(event.code);
       const action = keyActions[event.code];
@@ -131,16 +158,91 @@ export class InputState {
     const lifted = (event: PointerEvent) => this.touchUp(event.pointerId);
     window.addEventListener('pointerup', lifted, passive);
     window.addEventListener('pointercancel', lifted, passive);
+    this.attachMouse(target);
+  }
+
+  /**
+   * Mouse play. A click on the picture captures the pointer; from then on moving the
+   * mouse turns the view, left strikes and right dodges. Esc gives the pointer back,
+   * which pauses. Inside another page's frame the pointer is never taken: there,
+   * dragging looks around and a plain click strikes.
+   */
+  private attachMouse(target: HTMLElement): void {
+    this.surface = target;
+    const mouseFirst = typeof window.matchMedia === 'function' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+    this.canCapture = mouseFirst && window.parent === window && typeof target.requestPointerLock === 'function';
+    let downX = 0, downY = 0, downAt = -1e9;
     let dragging = false;
-    target.addEventListener('mousedown', (event) => {
-      if (event.button === 0) dragging = true;
-    });
-    window.addEventListener('mouseup', () => {
+    const onPicture = (at: EventTarget | null) => !(at instanceof Element && at.closest('button, a, input, select, textarea, [role="dialog"]'));
+    // With the pointer captured, every button counts, also while another is held.
+    window.addEventListener('mousedown', (event) => {
+      if (!this.on || !this.mouseLook) return;
+      if (event.button === 0) this.press('attack');
+      else if (event.button === 2) this.press('dodge');
+    }, true);
+    // Before that, pointer events: the touch controls cancel the mouse ones that would follow.
+    window.addEventListener('pointerdown', (event) => {
+      if (event.pointerType !== 'mouse' || !this.on || this.mouseLook || !onPicture(event.target)) return;
+      // Inside a frame the keys go to the outer page until this one is focused.
+      if (window.parent !== window) window.focus();
+      if (event.button === 2) this.press('dodge');
+      if (event.button !== 0) return;
+      dragging = event.target === target;
+      downX = event.clientX;
+      downY = event.clientY;
+      downAt = event.timeStamp;
+    }, true);
+    window.addEventListener('pointerup', (event) => {
+      const pressed = downAt > 0;
+      const click = event.timeStamp - downAt < 250 && Math.hypot(event.clientX - downX, event.clientY - downY) < 5;
       dragging = false;
-    });
+      if (event.pointerType !== 'mouse' || event.button !== 0) return;
+      downAt = -1e9;
+      if (!pressed || !this.on || this.mouseLook) return;
+      // On release, so the touch controls underneath see the end of this press.
+      if (this.canCapture) {
+        this.wanted = true;
+        this.capture();
+      } else if (click && mouseFirst) this.press('attack');
+    }, true);
     window.addEventListener('mousemove', (event) => {
-      if (dragging) this.addLook(event.movementX, event.movementY);
+      // Browsers now and then report one huge jump right after the pointer is taken.
+      if (this.mouseLook) this.addLook(clampStep(event.movementX) * MOUSE_GAIN, clampStep(event.movementY) * MOUSE_GAIN);
+      else if (dragging) this.addLook(event.movementX, event.movementY);
     });
+    window.addEventListener('contextmenu', (event) => {
+      if (this.on && onPicture(event.target)) event.preventDefault();
+    });
+    document.addEventListener('pointerlockchange', () => {
+      const had = this.mouseLook;
+      this.mouseLook = document.pointerLockElement === target;
+      if (this.mouseLook && !this.on) this.release();
+      if (had && !this.mouseLook) {
+        dragging = false;
+        this.lostAt = performance.now();
+        // Taken away by Esc or by leaving the window, not by a menu of ours.
+        if (this.on) this.press('pause');
+      }
+    });
+    // Some browsers also deliver the Esc that freed the pointer: one press, one pause.
+    window.addEventListener('keydown', (event) => {
+      if (event.code === 'Escape' && performance.now() - this.lostAt < 300) event.stopImmediatePropagation();
+    }, true);
+  }
+
+  private capture(): void {
+    if (!this.canCapture || this.mouseLook || !this.surface) return;
+    try {
+      // Refused without a click, or too soon after Esc: the next click takes it.
+      const asked = this.surface.requestPointerLock() as Promise<void> | undefined;
+      asked?.catch?.(() => {});
+    } catch {
+      /* same */
+    }
+  }
+
+  private release(): void {
+    if (this.mouseLook && typeof document !== 'undefined') document.exitPointerLock();
   }
 
   private refreshMove(): void {

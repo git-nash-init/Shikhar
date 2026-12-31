@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { clamp, damp, lerp, smoothstep } from '../core/noise';
 import type { CharacterRig, ExpressionId, RigAnimation } from '../core/types';
 import { Face, FaceMesh } from './faceRig';
-import { FigureMaterials, Spring, assembleFigure } from './figure';
+import { FigureMaterials, Spring, assembleFigure, visibleTriangles, type Grade } from './figure';
 import { B, JOINT, SHIN, THIGH, bonePositions, buildAxeGeometry, buildLanternGeometry, getHumanSpec, type HumanId } from './humanModel';
 import { solveLeg } from './ik';
 import { sculptHuman } from './modelCache';
@@ -103,8 +103,9 @@ export class HumanRig implements CharacterRig {
   private gazeAngles = { yaw: 0, pitch: 0 };
   private watching = 0;
   private breath = 0;
+  private curls = new Float32Array([-9, -9]);
 
-  constructor(id: HumanId, materials: FigureMaterials, detail: number, gear: 'none' | 'axe') {
+  constructor(id: HumanId, materials: FigureMaterials, grade: Grade, gear: 'none' | 'axe') {
     const spec = getHumanSpec(id);
     this.id = id;
     this.scale = spec.scale;
@@ -112,7 +113,7 @@ export class HumanRig implements CharacterRig {
     this.robe = spec.robe;
     this.seed = id.length * 7.3 + id.charCodeAt(0);
     this.time = this.seed;
-    const sculpt = sculptHuman(id, detail);
+    const sculpt = sculptHuman(id, grade);
     const figure = assembleFigure(`rig:${id}`, sculpt.geometry, materials.body, bonePositions(spec), 1.7);
     this.object = figure.object;
     this.anchor = figure.object;
@@ -125,8 +126,10 @@ export class HumanRig implements CharacterRig {
     this.bones[B.head].position.y -= (spec.head - 1) * 0.12 + (this.robe ? 0.006 : 0.014);
     this.face = new Face(this.bones, new FaceMesh(sculpt.geometry, sculpt.face, sculpt.shapes), spec.face, id.charCodeAt(0) * 31 + id.length);
     if (gear === 'axe') {
+      const { detail } = grade;
       this.axe = new THREE.Mesh(buildAxeGeometry(detail), materials.metal);
-      this.axe.castShadow = true;
+      // On phones the axe's shadow is a few pixels and a whole draw call.
+      this.axe.castShadow = detail >= 0.5;
       // In the palm, not through the wrist.
       this.axe.position.set(0.021, -0.013, 0.002);
       this.bones[B.handR].add(this.axe);
@@ -146,7 +149,7 @@ export class HumanRig implements CharacterRig {
   }
 
   get triangles(): number {
-    return (this.mesh.geometry.index?.count ?? 0) / 3;
+    return visibleTriangles(this.mesh);
   }
 
   setClip(clip: HumanClip, fade = 0.16): void {
@@ -359,9 +362,13 @@ export class HumanRig implements CharacterRig {
 
   private fingers(): void {
     const { pose, bones } = this;
-    for (const side of [1, -1] as const) {
+    for (let side = 1; side >= -1; side -= 2) {
       const curl = pose[side > 0 ? P.GRIP_L : P.GRIP_R];
-      const [f, t, th] = side > 0 ? [B.fingersL, B.tipsL, B.thumbL] : [B.fingersR, B.tipsR, B.thumbR];
+      // A hand that holds still costs nothing.
+      const h = side > 0 ? 0 : 1;
+      if (Math.abs(curl - this.curls[h]) < 0.012) continue;
+      this.curls[h] = curl;
+      const f = side > 0 ? B.fingersL : B.fingersR, t = side > 0 ? B.tipsL : B.tipsR, th = side > 0 ? B.thumbL : B.thumbR;
       bones[f].quaternion.setFromEuler(e.set(0, 0, -side * curl * 1.45));
       bones[t].quaternion.setFromEuler(e.set(0, 0, -side * curl * 1.7));
       bones[th].quaternion.setFromEuler(e.set(curl * 0.35, 0, -side * (0.12 + curl * 0.5)));
@@ -382,20 +389,16 @@ export class HumanRig implements CharacterRig {
     let left = 0, right = 0, tiltX = 0, tiltZ = 0;
     this.lay = damp(this.lay, this.clip === 'slide' ? 0.85 : 0, 10, dt);
     const follow = pose[P.FOLLOW] * (1 - this.lay);
-    const o = this.anchor;
     if (this.ground) {
       const g = this.ground;
-      const c = Math.cos(o.rotation.y), sn = Math.sin(o.rotation.y);
-      const base = o.position.y;
-      const at = (x: number, z: number) => clamp((g(o.position.x + (c * x + sn * z) * s, o.position.z + (c * z - sn * x) * s) - base) / s, -0.4, 0.4);
       if (follow > 0.01) {
-        left = at(pose[P.FOOT_L], pose[P.FOOT_L + 2]) * follow;
-        right = at(pose[P.FOOT_R], pose[P.FOOT_R + 2]) * follow;
+        left = this.under(g, pose[P.FOOT_L], pose[P.FOOT_L + 2]) * follow;
+        right = this.under(g, pose[P.FOOT_R], pose[P.FOOT_R + 2]) * follow;
       }
       if (this.clip === 'die' || this.clip === 'rise') {
         const k = 1 - follow;
-        tiltX = -Math.atan((at(0, 0.7) - at(0, -0.4)) / 1.1) * k;
-        tiltZ = Math.atan((at(0.35, 0.3) - at(-0.35, 0.3)) / 0.7) * k;
+        tiltX = -Math.atan((this.under(g, 0, 0.7) - this.under(g, 0, -0.4)) / 1.1) * k;
+        tiltZ = Math.atan((this.under(g, 0.35, 0.3) - this.under(g, -0.35, 0.3)) / 0.7) * k;
       }
     }
     tiltX -= Math.atan(this.slope) * this.lay;
@@ -438,6 +441,21 @@ export class HumanRig implements CharacterRig {
       }
     }
   }
+
+  /** Height of the ground at a point of the figure's own frame, against its origin. */
+  private under(g: GroundFn, x: number, z: number): number {
+    const o = this.anchor, s = this.scale;
+    if (o.rotation.y !== this.heading) {
+      this.heading = o.rotation.y;
+      this.headCos = Math.cos(this.heading);
+      this.headSin = Math.sin(this.heading);
+    }
+    const c = this.headCos, sn = this.headSin;
+    return clamp((g(o.position.x + (c * x + sn * z) * s, o.position.z + (c * z - sn * x) * s) - o.position.y) / s, -0.4, 0.4);
+  }
+  private heading = NaN;
+  private headCos = 1;
+  private headSin = 0;
 
   private leg(f: number, ground: number, side: 1 | -1, base: number, footPitch: number): void {
     const { pose, bones } = this;

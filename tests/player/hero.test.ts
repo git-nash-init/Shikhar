@@ -5,6 +5,7 @@ import { InputState } from '../../src/core/input';
 import { SaveStore } from '../../src/core/save';
 import type { GameContext, GameEvents, PlayerApi } from '../../src/core/types';
 import { createPlayer } from '../../src/player';
+import { MOVE } from '../../src/player/movement';
 
 /** Flat or sloped ground, no scenery, no renderer: just enough world to walk in. */
 function makeWorld(slope: number) {
@@ -49,14 +50,15 @@ describe('hero', () => {
     player = w.player;
   });
 
-  it('walks forward at about 4.8 m/s, the same at 30 and 60 fps', () => {
+  it('walks forward at about 6.4 m/s, the same at 30 and 60 fps', () => {
     w.ctx.input.setMove(0, 1);
-    w.step(2, 60);
+    // Short enough that the sprint has not set in by itself.
+    w.step(0.6, 60);
     const other = makeWorld(0);
     other.ctx.input.setMove(0, 1);
-    other.step(2, 30);
+    other.step(0.6, 30);
     expect(player.position.z).toBeCloseTo(other.player.position.z, 2);
-    expect(player.velocity.z).toBeCloseTo(4.8, 1);
+    expect(player.velocity.z).toBeCloseTo(MOVE.walkSpeed, 1);
     expect(player.state).toBe('walk');
   });
 
