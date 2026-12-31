@@ -33,6 +33,18 @@ if (releaseStoreFile && !(releaseStorePassword && releaseKeyAlias && releaseKeyP
     throw new GradleException('A keystore is configured but its password, key alias or key password is missing')
 }
 
+// The owner's own test build: installs beside the normal app under another name.
+// It has ads removed and everything unlocked, so it must never be built for release.
+def ownerPreview = setting('OWNER_PREVIEW', '') == '1'
+def previewMarker = file('src/main/assets/public/owner-preview.txt')
+gradle.taskGraph.whenReady { graph ->
+    def release = graph.allTasks.any { it.project == project && it.name.toLowerCase().contains('release') }
+    if (release && (ownerPreview || previewMarker.exists())) {
+        throw new GradleException('The owner preview build must never be built for release. ' +
+            'Rebuild the web app without VITE_OWNER_PREVIEW, run cap sync, and drop -POWNER_PREVIEW.')
+    }
+}
+
 android {
     namespace = "com.gitnashinit.shikhar"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -42,7 +54,11 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode setting('VERSION_CODE', '1') as Integer
         versionName setting('VERSION_NAME', '1.0.0')
-        manifestPlaceholders = [ADMOB_APP_ID: admobAppId]
+        manifestPlaceholders = [ADMOB_APP_ID: admobAppId, APP_LABEL: ownerPreview ? 'Shikhar Premium' : '@string/app_name']
+        if (ownerPreview) {
+            applicationIdSuffix ".preview"
+            versionNameSuffix "-premium-preview"
+        }
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61

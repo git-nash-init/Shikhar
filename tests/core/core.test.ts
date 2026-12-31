@@ -163,3 +163,21 @@ describe('feel: hit-stop and slow motion', () => {
     expect(feel.timeScale).toBe(1);
   });
 });
+
+import { applyOwnerPreview } from '../../src/core/ownerPreview';
+import { CHARACTERS as ALL_CHARACTERS, ROUTES as ALL_ROUTES } from '../../src/core/constants';
+
+describe('owner preview build', () => {
+  it('removes ads, opens every climber and route, and gives stones only once', () => {
+    const store = new SaveStore(null);
+    applyOwnerPreview(store);
+    expect(store.data.adsRemoved).toBe(true);
+    expect(store.data.unlockedCharacters.sort()).toEqual(ALL_CHARACTERS.map((c) => c.id).sort());
+    expect(store.data.summitedRoutes.sort()).toEqual(ALL_ROUTES.map((r) => r.id).sort());
+    const stones = store.data.stones;
+    expect(stones).toBeGreaterThan(0);
+    applyOwnerPreview(store);
+    expect(store.data.stones).toBe(stones);
+    expect(store.data.unlockedCharacters.length).toBe(ALL_CHARACTERS.length);
+  });
+});

@@ -3,6 +3,7 @@
  * web demo. The Capacitor plugins are only downloaded on a native platform.
  */
 import { Capacitor } from '@capacitor/core';
+import { OWNER_PREVIEW } from '../core/ownerPreview';
 import type { GameContext, MonetizationApi } from '../core/types';
 import { createAdmobPort } from './admobPort';
 import { createPlayStore } from './billingStore';
@@ -12,6 +13,8 @@ import { createNativeMonetization } from './native';
 import { createWebMonetization } from './web';
 
 export function createMonetization(ctx: GameContext): MonetizationApi {
+  // The owner's preview build never loads ads or the store.
+  if (OWNER_PREVIEW) return createWebMonetization(ctx, { adsRemoved: true });
   if (!Capacitor.isNativePlatform()) return createWebMonetization(ctx);
   ctx.i18n.register('en', {
     'ui.privacy.notRequired': 'No ad privacy choices are needed where you are.',

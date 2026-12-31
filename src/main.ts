@@ -7,6 +7,7 @@ import { parseDebugOptions } from './core/debug';
 import { detectTier } from './core/quality';
 import { Flow } from './core/flow';
 import { Feel } from './core/feel';
+import { OWNER_PREVIEW, applyOwnerPreview } from './core/ownerPreview';
 import { startScrollReporter } from './core/scrollReporter';
 import { REALISM_LAYERS, type GameContext, type GameEvents, type Module } from './core/types';
 import { createRender } from './render';
@@ -34,6 +35,7 @@ async function boot(): Promise<void> {
   }
 
   const save = new SaveStore(storage);
+  if (OWNER_PREVIEW) applyOwnerPreview(save);
   const i18n = new I18n();
   i18n.language = save.data.settings.language;
   const input = new InputState();
