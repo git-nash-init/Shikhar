@@ -87,7 +87,7 @@ export const KINDS: Record<CreatureKind, KindDef> = {
     walk: 1.6, run: 5.4, accel: 22, turn: 9, sense: 15, giveUp: 34,
     poise: 0, staggerTime: 0.3, deathTime: 0.55, maxAttackers: 2, attackGap: 0.4,
     attacks: {
-      leap: attack('leap', { windup: 0.48, travel: 0.28, leap: 2.8, hop: 0.7, active: 0.12, recover: 0.55, minRange: 0, maxRange: 3.2, reach: 1.15, arc: 1.0, damage: 5, lead: 0.6, marker: 'cone', cooldown: 1.9 }),
+      leap: attack('leap', { windup: 0.54, travel: 0.28, leap: 2.8, hop: 0.7, active: 0.12, recover: 0.55, minRange: 0, maxRange: 3.2, reach: 1.15, arc: 1.0, damage: 5, lead: 0.6, marker: 'cone', cooldown: 1.9 }),
     },
   },
   wolf: {
@@ -95,7 +95,7 @@ export const KINDS: Record<CreatureKind, KindDef> = {
     walk: 1.5, run: 8.3, accel: 16, turn: 6, sense: 24, giveUp: 48,
     poise: 0, staggerTime: 0.32, deathTime: 1.1, maxAttackers: 1, attackGap: 0.95,
     attacks: {
-      lunge: attack('lunge', { windup: 0.52, travel: 0.26, leap: 3.0, hop: 0.45, active: 0.14, recover: 0.4, maxRange: 3.7, reach: 1.45, arc: 0.85, damage: 8, knock: 1.5, lead: 0.7, marker: 'cone', cooldown: 3 }),
+      lunge: attack('lunge', { windup: 0.56, travel: 0.26, leap: 3.0, hop: 0.45, active: 0.14, recover: 0.4, maxRange: 3.7, reach: 1.45, arc: 0.85, damage: 8, knock: 1.5, lead: 0.7, marker: 'cone', cooldown: 3 }),
     },
   },
   wraith: {

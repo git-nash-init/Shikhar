@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { PHASE_ATTACKS, bossPhase, chooseBossAttack, INTRO_SECONDS, OPENING_BONUS, PHASE_OPENER, TURNING_ARMOUR } from '../../src/creatures/boss';
-import { MIN_HEAVY_WINDUP, PERFECT_MARGIN, PERFECT_WINDOW, isPerfectDodge } from '../../src/creatures/kinds';
+import { PHASE_ATTACKS, PHASE_HASTE, bossPhase, chooseBossAttack, INTRO_SECONDS, OPENING_BONUS, PHASE_OPENER, TURNING_ARMOUR } from '../../src/creatures/boss';
+import { KINDS, MIN_HEAVY_WINDUP, windupTime, PERFECT_MARGIN, PERFECT_WINDOW, isPerfectDodge } from '../../src/creatures/kinds';
 import type { Creature } from '../../src/creatures/creature';
 import { TestWorld } from './helpers';
 
@@ -154,6 +154,18 @@ describe('boss phases', () => {
     const before = boss.health;
     w.system.damageInArc(w.heroPosition, dir, 4, 3, 10);
     expect(before - boss.health).toBeCloseTo(plain * OPENING_BONUS);
+  });
+});
+
+describe('fair warning', () => {
+  it('gives at least 0.8 s from the start of any attack to its blow, in every phase', () => {
+    for (const kind of Object.values(KINDS)) {
+      for (const attack of Object.values(kind.attacks)) {
+        for (const haste of kind.kind === 'yeti' ? PHASE_HASTE : [1]) {
+          expect(windupTime(attack, haste) + (attack.travel ?? 0), `${kind.kind} ${attack.id}`).toBeGreaterThanOrEqual(0.8);
+        }
+      }
+    }
   });
 });
 
