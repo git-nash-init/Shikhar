@@ -45,10 +45,59 @@ export interface LoftOptions {
   /** Angular range for open sheets, in radians. */
   from?: number;
   to?: number;
-  /** Moves a finished point, for folds, tilts and asymmetry. */
-  warp?: (p: THREE.Vector3, angle: number, ring: number) => void;
+  /** Moves a finished point, for folds, tilts and asymmetry. May return a brightness for it. */
+  warp?: (p: THREE.Vector3, angle: number, ring: number) => number | void;
   /** Overrides the ring colour per vertex; return null to keep it. */
   tint?: (p: THREE.Vector3, angle: number, ring: number) => number | null;
+}
+
+export interface FaceData {
+  /** First vertex of the face inside the figure's geometry. */
+  vStart: number;
+  pos: Float32Array;
+  nor: Float32Array;
+  idx: number[];
+  tags: number[];
+  weld: Int32Array;
+}
+
+/** For each vertex the first one at the same place, so seams shade as one surface. */
+export function weldMap(pos: ArrayLike<number>, start: number, end: number, tags?: readonly number[]): Int32Array {
+  const out = new Int32Array(end - start);
+  const seen = new Map<number, number>();
+  for (let i = start; i < end; i++) {
+    const x = Math.round(pos[i * 3] * 5000) + 16384, y = Math.round(pos[i * 3 + 1] * 5000) + 16384, z = Math.round(pos[i * 3 + 2] * 5000) + 16384;
+    const key = ((x * 32768 + y) * 32768 + z) * 5 + (tags ? tags[i] + 2 : 0);
+    const first = seen.get(key);
+    if (first === undefined) {
+      seen.set(key, i - start);
+      out[i - start] = i - start;
+    } else out[i - start] = first;
+  }
+  return out;
+}
+
+export function smoothNormals(pos: ArrayLike<number>, nor: number[] | Float32Array, idx: readonly number[], vStart: number, iStart: number, iEnd: number, weld: Int32Array): void {
+  const sum = new Float64Array(weld.length * 3);
+  for (let t = iStart; t < iEnd; t += 3) {
+    const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
+    const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2];
+    const vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    for (let k = 0; k < 3; k++) {
+      const o = weld[idx[t + k] - vStart] * 3;
+      sum[o] += nx;
+      sum[o + 1] += ny;
+      sum[o + 2] += nz;
+    }
+  }
+  for (let i = 0; i < weld.length; i++) {
+    const o = weld[i] * 3, n = (i + vStart) * 3;
+    const l = Math.hypot(sum[o], sum[o + 1], sum[o + 2]) || 1;
+    nor[n] = sum[o] / l;
+    nor[n + 1] = sum[o + 1] / l;
+    nor[n + 2] = sum[o + 2] / l;
+  }
 }
 
 const color = new THREE.Color();
@@ -63,13 +112,57 @@ export class MeshBuilder {
   private si: number[] = [];
   private sw: number[] = [];
   private idx: number[] = [];
+  private sf: number[] = [];
+  private tags: number[] = [];
   private inf: Influence = { i: [0, 0, 0, 0], w: [1, 0, 0, 0] };
+  /** Vertex and index range that expressions may move. */
+  readonly face = { vStart: 0, vEnd: 0, iStart: 0, iEnd: 0 };
+  /** Side of the mouth: 1 upper lip, -1 lower lip, 2 and -2 upper and lower teeth, 0 anything else. */
+  tag = 0;
+  private rough = 0.86;
+  private flesh = 0;
+  private glow = 0;
 
   /** Off for skin: leaves UVs at zero so the cloth bump texture has no effect. */
   bump = true;
 
   /** `detail` scales every segment count. */
   constructor(readonly detail = 1) {}
+
+  /** Surface of what follows: roughness, how far light bleeds under it (skin 1), self-light. */
+  surface(rough: number, flesh = 0, glow = 0): this {
+    this.rough = rough;
+    this.flesh = flesh;
+    this.glow = glow;
+    return this;
+  }
+
+  beginFace(): void {
+    this.face.vStart = this.pos.length / 3;
+    this.face.iStart = this.idx.length;
+  }
+
+  endFace(): void {
+    this.face.vEnd = this.pos.length / 3;
+    this.face.iEnd = this.idx.length;
+  }
+
+  /** Free-form grids (heads, folds): add points, then faces, then smooth what was added. */
+  mark(): { v: number; i: number } {
+    return { v: this.pos.length / 3, i: this.idx.length };
+  }
+
+  point(p: Vec, hex: number, shade: number, skin: Skin, u = 0, v = 0): number {
+    return this.vertex(p[0], p[1], p[2], hex, shade, u, v, skin);
+  }
+
+  quad(a: number, b: number, c: number, d: number): void {
+    this.idx.push(a, b, c, c, b, d);
+  }
+
+  finish(mark: { v: number; i: number }): void {
+    this.smooth(mark.v, mark.i);
+  }
 
   segs(n: number, min = 5): number {
     return Math.max(min, Math.round(n * this.detail));
@@ -84,6 +177,8 @@ export class MeshBuilder {
     this.nor.push(0, 0, 0);
     color.set(hex);
     this.col.push(color.r * shade, color.g * shade, color.b * shade);
+    this.sf.push(this.rough, this.flesh, this.glow);
+    this.tags.push(this.tag);
     if (this.bump) this.uv.push(u, v);
     else this.uv.push(0, 0);
     const inf = this.inf;
@@ -104,35 +199,8 @@ export class MeshBuilder {
 
   /** Smooth normals across coincident vertices (colour cuts, UV seams). */
   private smooth(vStart: number, iStart: number): void {
-    const { pos, nor, idx } = this;
-    const buckets = new Map<string, [number, number, number]>();
-    const key = (i: number) => `${Math.round(pos[i * 3] * 5000)},${Math.round(pos[i * 3 + 1] * 5000)},${Math.round(pos[i * 3 + 2] * 5000)}`;
-    const keys: string[] = [];
-    const count = pos.length / 3;
-    for (let i = vStart; i < count; i++) {
-      const k = key(i);
-      keys.push(k);
-      if (!buckets.has(k)) buckets.set(k, [0, 0, 0]);
-    }
-    for (let t = iStart; t < idx.length; t += 3) {
-      const [a, b, c] = [idx[t], idx[t + 1], idx[t + 2]];
-      const ux = pos[b * 3] - pos[a * 3], uy = pos[b * 3 + 1] - pos[a * 3 + 1], uz = pos[b * 3 + 2] - pos[a * 3 + 2];
-      const vx = pos[c * 3] - pos[a * 3], vy = pos[c * 3 + 1] - pos[a * 3 + 1], vz = pos[c * 3 + 2] - pos[a * 3 + 2];
-      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-      for (const i of [a, b, c]) {
-        const n = buckets.get(keys[i - vStart])!;
-        n[0] += nx;
-        n[1] += ny;
-        n[2] += nz;
-      }
-    }
-    for (let i = vStart; i < count; i++) {
-      const n = buckets.get(keys[i - vStart])!;
-      const length = Math.hypot(n[0], n[1], n[2]) || 1;
-      nor[i * 3] = n[0] / length;
-      nor[i * 3 + 1] = n[1] / length;
-      nor[i * 3 + 2] = n[2] / length;
-    }
+    const weld = weldMap(this.pos, vStart, this.pos.length / 3, this.tags);
+    smoothNormals(this.pos, this.nor, this.idx, vStart, iStart, this.idx.length, weld);
   }
 
   loft(rings: readonly Ring[], o: LoftOptions): void {
@@ -159,9 +227,9 @@ export class MeshBuilder {
         const x = Math.sign(ca) * Math.abs(ca) ** e;
         const z = Math.sign(sa) * Math.abs(sa) ** e;
         tmp.set(r.c[0] + r.u[0] * x + r.v[0] * z, r.c[1] + r.u[1] * x + r.v[1] * z, r.c[2] + r.u[2] * x + r.v[2] * z);
-        o.warp?.(tmp, a, i);
+        const fold = o.warp?.(tmp, a, i) ?? 1;
         const hex = o.tint?.(tmp, a, i) ?? r.color;
-        this.vertex(tmp.x, tmp.y, tmp.z, hex, r.shade ?? 1, (j / segs) * wraps, along / TILE, o.skin);
+        this.vertex(tmp.x, tmp.y, tmp.z, hex, (r.shade ?? 1) * fold, (j / segs) * wraps, along / TILE, o.skin);
       }
     });
     const row = segs + 1;
@@ -302,8 +370,76 @@ export class MeshBuilder {
     this.idx.push(start, start + 3, start + 1, start + 1, start + 3, start + 2, start + 2, start + 3, start);
   }
 
+  /**
+   * A clump of long fur: a ridged strip that leaves the skin along `dir`, bows
+   * outwards and hangs. Broad at the root, so neighbours overlap into one coat.
+   */
+  clump(base: Vec, dir: Vec, normal: Vec, length: number, width: number, hex: number, skin: Skin, o: { tip?: number; droop?: number; tipHex?: number } = {}): void {
+    const d = new THREE.Vector3(...dir).normalize(), n = new THREE.Vector3(...normal).normalize();
+    const side = new THREE.Vector3().crossVectors(d, n);
+    if (side.lengthSq() < 1e-4) side.set(1, 0, 0);
+    side.normalize();
+    const p = new THREE.Vector3(...base).addScaledVector(d, -length * 0.12).addScaledVector(n, -width * 0.12);
+    const start = this.pos.length / 3;
+    const steps = [0, 0.45, 0.8, 1], wide = [0.9, 1, 0.55, 0], shade = [0.86, 0.95, 1.02, o.tip ?? 1.12];
+    const droop = o.droop ?? 0.18;
+    for (let k = 0; k < 4; k++) {
+      const t = steps[k];
+      const c = p.clone().addScaledVector(d, length * 1.12 * t).addScaledVector(n, length * 0.16 * Math.sin(t * 2.6));
+      c.y -= droop * length * t * t;
+      const tone = k > 1 && o.tipHex !== undefined ? o.tipHex : hex;
+      for (const j of k === 3 ? [0] : [-1, 0, 1]) {
+        const q = c.clone().addScaledVector(side, j * wide[k] * width).addScaledVector(n, (j === 0 ? 0.32 : -0.2) * wide[k] * width);
+        const i = this.vertex(q.x, q.y, q.z, tone, shade[k] * (j === 0 ? 1.04 : 0.95), 0, 0, skin);
+        const m = n.clone().addScaledVector(side, j * 0.22).addScaledVector(d, 0.15 * t).normalize();
+        this.nor[i * 3] = m.x;
+        this.nor[i * 3 + 1] = m.y;
+        this.nor[i * 3 + 2] = m.z;
+      }
+    }
+    for (let k = 0; k < 2; k++) for (let j = 0; j < 2; j++) {
+      const a = start + k * 3 + j;
+      this.idx.push(a, a + 1, a + 3, a + 1, a + 4, a + 3);
+    }
+    this.idx.push(start + 6, start + 7, start + 9, start + 7, start + 8, start + 9);
+  }
+
+  /**
+   * Darkens what other body parts hide from the sky: every vertex is tested against
+   * a handful of capsules standing in for limbs, trunk, head and pack.
+   */
+  occlude(capsules: readonly { a: Vec; b: Vec; r: number }[], strength = 1): void {
+    const { pos, nor, col } = this;
+    for (let i = 0; i < pos.length; i += 3) {
+      let open = 0.86 + 0.14 * nor[i + 1];
+      for (const { a, b, r } of capsules) {
+        const bx = b[0] - a[0], by = b[1] - a[1], bz = b[2] - a[2];
+        const t = Math.min(1, Math.max(0, ((pos[i] - a[0]) * bx + (pos[i + 1] - a[1]) * by + (pos[i + 2] - a[2]) * bz) / (bx * bx + by * by + bz * bz || 1)));
+        const dx = a[0] + bx * t - pos[i], dy = a[1] + by * t - pos[i + 1], dz = a[2] + bz * t - pos[i + 2];
+        const d = Math.hypot(dx, dy, dz);
+        // Inside the capsule it is the part itself, not a neighbour.
+        if (d < r * 1.04 || d > r * 4) continue;
+        const facing = (dx * nor[i] + dy * nor[i + 1] + dz * nor[i + 2]) / d;
+        if (facing > 0) open *= 1 - 0.85 * facing * (r / d) ** 2;
+      }
+      const k = 1 - (1 - Math.max(0.3, open)) * strength;
+      col[i] *= k;
+      col[i + 1] *= k;
+      col[i + 2] *= k;
+    }
+  }
+
+  /** The movable part, for the expression rig. */
+  faceData(): FaceData {
+    const { vStart, vEnd, iStart, iEnd } = this.face;
+    const pos = new Float32Array(this.pos.slice(vStart * 3, vEnd * 3));
+    const tags = this.tags.slice(vStart, vEnd);
+    return { vStart, pos, nor: new Float32Array(this.nor.slice(vStart * 3, vEnd * 3)), idx: this.idx.slice(iStart, iEnd).map((i) => i - vStart), tags, weld: weldMap(pos, 0, tags.length, tags) };
+  }
+
   build(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
+    g.setAttribute('figure', new THREE.Float32BufferAttribute(this.sf, 3));
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));

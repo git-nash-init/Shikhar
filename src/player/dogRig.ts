@@ -1,11 +1,13 @@
 /** Animates Sheru: idle, sit, walk, trot, gallop, wag, plus simple reactions. */
 import * as THREE from 'three';
 import { clamp, damp, lerp, smoothstep } from '../core/noise';
-import type { CharacterRig, RigAnimation } from '../core/types';
+import type { CharacterRig, ExpressionId, RigAnimation } from '../core/types';
 import { D, DOG, buildDogGeometry, dogBonePositions } from './dogModel';
+import { ExpressionMixer, EyeLife, F, splitGaze, type GazeSplit } from './expression';
 import { FigureMaterials, assembleFigure } from './figure';
 import type { GroundFn } from './humanRig';
 import { solveLeg } from './ik';
+import { angleDelta } from './movement';
 
 export type DogClip = 'idle' | 'gait' | 'sit' | 'lie' | 'crouch';
 
@@ -38,8 +40,7 @@ export class DogRig implements CharacterRig {
   wag = 0.35;
   slope = 0;
   ground: GroundFn | null = null;
-  /** Extra head turn towards something of interest. */
-  lookAt = 0;
+  readonly mood = new ExpressionMixer();
 
   private inner: THREE.Group;
   private bones: THREE.Bone[];
@@ -54,19 +55,26 @@ export class DogRig implements CharacterRig {
   private phase = 0;
   private wagPhase = 0;
   private wagNow = 0.3;
-  private look = 0;
+  private eyes = new EyeLife(977);
+  private gaze: THREE.Vector3 | null = null;
+  private split: GazeSplit = { headYaw: 0, headPitch: 0, eyeYaw: 0, eyePitch: 0 };
+  private lookYaw = 0;
+  private lookPitch = 0;
+  private pantPhase = 0;
   private auto: RigAnimation | null = null;
   private autoTime = 0;
   private last = new THREE.Vector3(NaN, 0, 0);
   private drop = 0;
 
   constructor(materials: FigureMaterials, detail: number) {
-    const figure = assembleFigure('rig:sheru', buildDogGeometry(detail), materials.fur, this.rest, 1.2);
+    const figure = assembleFigure('rig:sheru', buildDogGeometry(detail), materials.body, this.rest, 1.2);
     figure.mesh.boundingSphere!.center.y = 0.5;
     this.object = figure.object;
     this.inner = figure.inner;
     this.bones = figure.bones;
     this.mesh = figure.mesh;
+    // A big head on a big ruff.
+    this.bones[D.head].scale.setScalar(1.12);
     this.write(this.out);
     this.update(0);
   }
@@ -93,6 +101,51 @@ export class DogRig implements CharacterRig {
     else if (animation === 'attack' || animation === 'hurt') this.setClip('crouch', 0.12);
     else if (this.clip !== 'sit') this.setClip('idle');
     else if (animation === 'idle') this.setClip('idle', 0.45);
+  }
+
+  setExpression(id: ExpressionId, weight = 1): void {
+    this.mood.set(id, weight);
+  }
+
+  setGaze(point: THREE.Vector3 | null): void {
+    this.gaze = point;
+  }
+
+  settle(): void {
+    this.fade = 1;
+    this.mood.snap();
+  }
+
+  /** Ears, brows, eyes, jaw and tail say what a mouth cannot. */
+  private express(dt: number): { ears: number; earsFlat: number; tail: number; wag: number } {
+    const b = this.bones;
+    const w = this.mood.update(dt);
+    const id = this.mood.id, k = this.mood.weight;
+    this.eyes.update(dt, id === 'focused' || id === 'angry' ? 1 : 0, 0.8);
+    const lying = this.clip === 'lie' ? 1 : 0;
+    // A happy dog and a tired dog both pant.
+    const running = this.clip === 'gait' ? smoothstep(2, 6, this.speed) : 0;
+    const pant = Math.max(id === 'joy' ? 0.85 * k : 0, id === 'exhausted' ? k : 0, id === 'strained' ? 0.7 * k : 0, id === 'calm' ? 0.25 * k : 0, running * 0.8);
+    this.pantPhase += dt * lerp(9, 17, pant);
+    const teeth = id === 'angry' ? k : id === 'hurt' ? 0.5 * k : 0;
+    const jaw = pant * (0.3 + 0.09 * Math.sin(this.pantPhase)) + teeth * 0.16 + (id === 'hurt' ? 0.1 * k : 0) + 0.02;
+    b[D.jaw].quaternion.setFromEuler(e.set(jaw, 0, 0));
+    const inner = w[F.browIn] * 0.013 - w[F.browDown] * 0.007 + w[F.browOut] * 0.004;
+    const angry = w[F.browDown] - w[F.browIn];
+    const blink = Math.max(this.eyes.blink, lying);
+    const open = lerp(Math.max(-0.05, 0.5 + (w[F.lidUp] > 0 ? w[F.lidUp] * 0.25 : w[F.lidUp] * 0.6) - w[F.lidLow] * 0.12), -0.62, blink);
+    for (const s of [1, -1] as const) {
+      const [brow, eye, lid] = s > 0 ? [D.browL, D.eyeL, D.lidL] : [D.browR, D.eyeR, D.lidR];
+      const r = this.rest[brow].p, h = this.rest[D.head].p;
+      b[brow].position.set(r[0] - h[0], r[1] - h[1] + inner, r[2] - h[2] + inner * 0.2);
+      b[brow].quaternion.setFromEuler(e.set(0, 0, s * angry * 0.4));
+      b[eye].quaternion.setFromEuler(e.set(this.split.eyePitch + this.eyes.pitch, this.split.eyeYaw + this.eyes.yaw, 0));
+      b[lid].quaternion.setFromEuler(e.set(-open, 0, s * clamp(angry * 0.3 - w[F.browIn] * 0.2, -0.3, 0.3)));
+    }
+    const back = Math.max(id === 'afraid' ? k : 0, id === 'hurt' ? k : 0, id === 'angry' ? 0.6 * k : 0, id === 'exhausted' ? 0.4 * k : 0, id === 'cold' ? 0.5 * k : 0);
+    const alert = id === 'focused' ? k : id === 'joy' ? 0.45 * k : 0;
+    const tuck = id === 'afraid' ? k : id === 'hurt' ? 0.8 * k : id === 'cold' ? 0.45 * k : id === 'exhausted' ? 0.35 * k : 0;
+    return { ears: alert * 0.42 - back * 0.1, earsFlat: back * 0.75 - alert * 0.25, tail: -tuck * 1.5, wag: id === 'joy' ? k : id === 'calm' ? 0.25 * k : -1 };
   }
 
   private write(p: Float32Array): void {
@@ -223,10 +276,20 @@ export class DogRig implements CharacterRig {
     } else out.set(pose);
 
     const b = this.bones;
-    this.wagNow = damp(this.wagNow, this.wag, 4, dt);
+    const face = this.express(dt);
+    this.wagNow = damp(this.wagNow, face.wag >= 0 ? Math.max(this.wag, face.wag) : this.wag, 4, dt);
     this.wagPhase += dt * lerp(4, 15, this.wagNow);
     const wag = Math.sin(this.wagPhase) * this.wagNow * 0.6;
-    this.look = damp(this.look, this.lookAt, 4, dt);
+    if (this.gaze && this.clip !== 'lie') {
+      const g = this.gaze;
+      const dx = g.x - o.position.x, dz = g.z - o.position.z;
+      splitGaze(angleDelta(o.rotation.y, Math.atan2(dx, dz)), Math.atan2(o.position.y + 0.9 + out[S.y] * 0.4 - g.y, Math.max(0.4, Math.hypot(dx, dz) - 0.45)), this.split, 0.85);
+      // Being watched back replaces the idle looking about.
+      out[S.headYaw] *= 0.2;
+      out[S.neckYaw] *= 0.2;
+    } else this.split.headYaw = this.split.headPitch = this.split.eyeYaw = this.split.eyePitch = 0;
+    this.lookYaw = damp(this.lookYaw, this.split.headYaw, 5, dt);
+    this.lookPitch = damp(this.lookPitch, this.split.headPitch, 5, dt);
 
     let fl = 0;
     if (this.ground) {
@@ -239,12 +302,12 @@ export class DogRig implements CharacterRig {
     b[D.pelvis].quaternion.setFromEuler(e.set(out[S.pelvis] + tilt * 0.85, wag * -0.08, out[S.roll]));
     b[D.spine].quaternion.setFromEuler(e.set(out[S.spine], 0, 0));
     b[D.chest].quaternion.setFromEuler(e.set(out[S.chest], 0, 0));
-    b[D.neck].quaternion.setFromEuler(e.set(out[S.neck] - tilt * 0.3, out[S.neckYaw] + this.look * 0.5, 0));
-    b[D.head].quaternion.setFromEuler(e.set(out[S.head] - tilt * 0.3, out[S.headYaw] + this.look * 0.5, out[S.headRoll]));
-    b[D.earL].quaternion.setFromEuler(e.set(0, 0, out[S.ears]));
-    b[D.earR].quaternion.setFromEuler(e.set(0, 0, -out[S.ears]));
-    b[D.tail1].quaternion.setFromEuler(e.set(out[S.tail], wag * 0.5, wag * 0.75));
-    b[D.tail2].quaternion.setFromEuler(e.set(out[S.tail2], 0, wag * 0.6));
+    b[D.neck].quaternion.setFromEuler(e.set(out[S.neck] - tilt * 0.3 + this.lookPitch * 0.45, out[S.neckYaw] + this.lookYaw * 0.5, 0));
+    b[D.head].quaternion.setFromEuler(e.set(out[S.head] - tilt * 0.3 + this.lookPitch * 0.55, out[S.headYaw] + this.lookYaw * 0.5, out[S.headRoll]));
+    b[D.earL].quaternion.setFromEuler(e.set(face.earsFlat * -0.5, 0, out[S.ears] * 0.7 + face.ears - face.earsFlat * 0.12));
+    b[D.earR].quaternion.setFromEuler(e.set(face.earsFlat * -0.5, 0, -out[S.ears] * 0.7 - face.ears + face.earsFlat * 0.12));
+    b[D.tail1].quaternion.setFromEuler(e.set(out[S.tail] + face.tail, wag * 0.5, wag * 0.75));
+    b[D.tail2].quaternion.setFromEuler(e.set(out[S.tail2] + face.tail * 0.3, 0, wag * 0.6));
     b[D.tail3].quaternion.setFromEuler(e.set(out[S.tail3], wag * 0.6, wag * 0.3));
 
     for (let i = 0; i < 4; i++) this.leg(i, S.paws + i * 4, tilt);

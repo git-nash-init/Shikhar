@@ -1,23 +1,30 @@
 /**
  * Debug view, loaded only with ?rigtest in the address:
  *   ?rigtest=walk&who=tara,dorje&view=front|side|back|quarter&dist=4&t=1.2&look=1.0
+ *   ?rigtest=faces&who=tara        all ten expressions side by side
+ *   &expr=joy  one expression, &gaze=1 look at the camera, &fov=20 lens, &talk=1 speaking
  * Lines figures up on flat ground in one pose. Never part of the normal game.
  */
 import * as THREE from 'three';
-import type { GameContext, PlayerApi } from '../core/types';
+import type { ExpressionId, GameContext, PlayerApi } from '../core/types';
 import { DogRig } from './dogRig';
+import { EXPRESSIONS } from './expression';
 import { FigureMaterials, detailFor } from './figure';
 import { HumanRig, type HumanClip } from './humanRig';
 
 export function startRigTest(ctx: GameContext, player: PlayerApi, materials: FigureMaterials): void {
   const params = new URLSearchParams(location.search);
   const pose = params.get('rigtest') || 'idle';
-  const who = (params.get('who') || 'tara,dorje,kabir,meher,pema,tenzin,sheru').split(',');
+  const faces = pose === 'faces';
+  let who = (params.get('who') || 'tara,dorje,kabir,meher,pema,tenzin,sheru').split(',');
+  const some = EXPRESSIONS.filter((_, i) => !params.has('half') || (i < 5) === (params.get('half') === '0'));
+  if (faces) who = some.map(() => who[0]);
   const view = params.get('view') || 'front';
   const dist = Number(params.get('dist') || 5);
   const look = Number(params.get('look') || 0.95);
+  const eye = new THREE.Vector3(0, look, dist);
   const freeze = params.has('t') ? Number(params.get('t')) : null;
-  const detail = detailFor(ctx, who.length < 5);
+  const detail = params.has('detail') ? Number(params.get('detail')) : detailFor(ctx, faces || who.length < 5);
   const stage = new THREE.Group();
   const floor = new THREE.Mesh(new THREE.CircleGeometry(12, 32).rotateX(-Math.PI / 2), ctx.render.materials.standard({ color: 0x8d9a86, roughness: 0.96 }));
   floor.receiveShadow = true;
@@ -27,9 +34,9 @@ export function startRigTest(ctx: GameContext, player: PlayerApi, materials: Fig
   const report: Record<string, number> = {};
   const rigs = who.map((id, i) => {
     const rig = id === 'sheru' ? new DogRig(materials, detail) : new HumanRig(id as 'tara', materials, detail, params.has('gear') ? 'axe' : 'none');
-    const gap = Number(params.get('gap') || 0.95);
+    const gap = Number(params.get('gap') || (faces ? 0.42 : 0.95));
     rig.object.position.x = -(i - (who.length - 1) / 2) * gap;
-    rig.object.rotation.y = view === 'side' ? Math.PI / 2 : view === 'back' ? Math.PI : view === 'quarter' ? 0.6 : 0;
+    rig.object.rotation.y = view === 'side' ? Math.PI / 2 : view === 'back' ? Math.PI : view === 'quarter' ? 0.55 : 0;
     report[id] = rig.triangles;
     stage.add(rig.object);
     const [main, k] = pose.split(':');
@@ -51,6 +58,11 @@ export function startRigTest(ctx: GameContext, player: PlayerApi, materials: Fig
         rig.speed = Number(k ?? 4);
       }
     }
+    const expression = faces ? some[i] : (params.get('expr') as ExpressionId | null);
+    if (expression) rig.setExpression(expression);
+    if (params.has('gaze')) rig.setGaze(eye);
+    if (params.has('talk') && rig instanceof HumanRig) rig.speaking = true;
+    for (const key of ['weak', 'effort', 'brace', 'warm'] as const) if (params.has(key) && rig instanceof HumanRig) rig[key] = Number(params.get(key));
     if (freeze !== null) for (let s = 0; s < freeze; s += 1 / 60) rig.update(1 / 60);
     return rig;
   });
@@ -60,8 +72,10 @@ export function startRigTest(ctx: GameContext, player: PlayerApi, materials: Fig
   player.update = (dt) => {
     if (freeze === null) for (const rig of rigs) rig.update(dt);
     const camera = ctx.render.camera;
-    camera.fov = 40;
-    camera.position.set(0, 60 + look + dist * 0.12, -dist);
+    camera.fov = Number(params.get('fov') || 40);
+    camera.position.set(0, 60 + look + dist * Number(params.get('rise') || 0.12), -dist);
+    // Rigs measure from their own object; the stage turns them round.
+    eye.set(0, look, dist);
     camera.lookAt(0, 60 + look, 0);
     camera.updateProjectionMatrix();
   };

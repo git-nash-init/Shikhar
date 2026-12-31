@@ -49,16 +49,45 @@ function makeClothNormals(): THREE.DataTexture {
 }
 
 /**
- * The few materials all figures share. Colours live in the vertices. The odd
- * roughness values keep these apart from anyone else's if the library caches.
+ * Teaches a standard material the three numbers every figure vertex carries:
+ * roughness, how much light passes through (skin), and own light (the spark in an
+ * eye). Skin lets light creep round the edge of a shadow, red first; everything
+ * gets a faint cool rim so a figure stays readable against night and blizzard.
  */
+function teachFigures(material: THREE.MeshStandardMaterial): void {
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 figure;\nvarying vec3 vFigure;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFigure = figure;');
+    const lights = THREE.ShaderChunk.lights_physical_pars_fragment.replace(
+      'reflectedLight.directDiffuse += irradiance * diffuseBRDF * ( 1.0 - F );',
+      `reflectedLight.directDiffuse += irradiance * diffuseBRDF * ( 1.0 - F );
+	if ( vFigure.y > 0.0 ) {
+		vec3 bleed = vec3( 0.34, 0.12, 0.07 ) * vFigure.y;
+		float facing = dot( geometryNormal, directLight.direction );
+		vec3 soft = clamp( ( facing + bleed ) / ( ( 1.0 + bleed ) * ( 1.0 + bleed ) ), 0.0, 1.0 );
+		reflectedLight.directDiffuse += max( soft - vec3( dotNL ), 0.0 ) * directLight.color * diffuseBRDF;
+	}`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFigure;')
+      .replace('#include <lights_physical_pars_fragment>', lights)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vFigure.x;')
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+	float edge = 1.0 - saturate( dot( geometryNormal, geometryViewDir ) );
+	float upward = 0.5 + 0.5 * ( vec4( geometryNormal, 0.0 ) * viewMatrix ).y;
+	reflectedLight.indirectDiffuse *= 1.0 + 0.7 * edge * edge * edge * upward;
+	reflectedLight.indirectDiffuse += material.diffuseColor * vec3( 0.016, 0.017, 0.02 ) + vec3( 0.011, 0.014, 0.02 ) * edge * edge * edge * upward;
+	totalEmissiveRadiance += diffuseColor.rgb * vFigure.z * min( vec3( 1.0 ), vec3( 0.25 ) + reflectedLight.indirectDiffuse * 2.0 );`);
+  };
+  material.customProgramCacheKey = () => 'shikhar-figure';
+}
+
+/** The few materials all figures share. Colours and roughness live in the vertices. */
 export class FigureMaterials {
   readonly body: THREE.Material;
-  readonly fur: THREE.Material;
   readonly metal: THREE.Material;
   readonly glow: THREE.Material;
   private normals: THREE.DataTexture | null = null;
-  private bumpOn = true;
 
   constructor(private ctx: GameContext) {
     const lib = ctx.render.materials;
@@ -68,10 +97,10 @@ export class FigureMaterials {
       return material;
     };
     this.body = vertexColored(lib.standard({ color: 0xffffff, roughness: 0.837 }));
-    this.fur = vertexColored(lib.standard({ color: 0xffffff, roughness: 0.923 }));
     this.metal = vertexColored(lib.standard({ color: 0xffffff, roughness: 0.413, metalness: 0.55 }));
     this.glow = lib.standard({ color: 0xffd9a0, roughness: 0.61, emissive: 0xffa040, emissiveIntensity: 2.6 });
     const body = this.body as THREE.MeshStandardMaterial;
+    teachFigures(body);
     if ('normalMap' in body && !body.normalMap && ctx.render.tier !== 'low') {
       this.normals = makeClothNormals();
       body.normalMap = this.normals;
@@ -83,13 +112,12 @@ export class FigureMaterials {
   syncLayers(): void {
     if (!this.normals) return;
     const on = this.ctx.render.isLayerEnabled('normalMaps');
-    this.bumpOn = on;
-    (this.body as THREE.MeshStandardMaterial).normalScale.setScalar(this.bumpOn ? 0.3 : 0);
+    (this.body as THREE.MeshStandardMaterial).normalScale.setScalar(on ? 0.35 : 0);
   }
 
   dispose(): void {
     this.normals?.dispose();
-    for (const material of [this.body, this.fur, this.metal, this.glow]) material.dispose();
+    for (const material of [this.body, this.metal, this.glow]) material.dispose();
   }
 }
 

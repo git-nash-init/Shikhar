@@ -102,9 +102,6 @@ export class Camp {
     const turn = this.time % 26;
     this.cue(pema, turn > 5 && turn < 11 ? 'talk' : 'idle');
     this.cue(tenzin, turn > 12.5 && turn < 19 ? 'talk' : 'sit');
-    pema.lookAt = turn > 4.5 && turn < 20 ? 0.4 : 0;
-    tenzin.lookAt = turn > 5.5 && turn < 11 ? -0.55 : 0;
-    climber.lookAt = turn > 5 && turn < 11 ? -0.5 : turn > 12.5 && turn < 19 ? 0.55 : 0;
     // The wave after a new climber is picked ends on its own.
     if (this.time > 102.4 && this.time < 103) this.cue(climber, 'idle');
     sheru.wag = turn > 5 && turn < 12 ? 0.9 : 0.25;

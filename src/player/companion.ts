@@ -105,7 +105,6 @@ export class Companion {
     else if (this.still > (down ? 0.6 : 2.4)) rig.setClip('sit', 0.45);
     else if (rig.clip !== 'sit') rig.setClip('idle');
     rig.wag = down ? 0.02 : this.speed > 0.25 ? 0.3 : 0.65;
-    rig.lookAt = this.speed < 0.25 ? clamp(angleDelta(yaw, Math.atan2(dx, dz)), -0.8, 0.8) : 0;
     rig.update(dt);
   }
 }

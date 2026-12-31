@@ -1,14 +1,16 @@
 /** Animates one person: picks a clip, cross-fades, layers, then solves the legs. */
 import * as THREE from 'three';
 import { clamp, damp, lerp, smoothstep } from '../core/noise';
-import type { CharacterRig, RigAnimation } from '../core/types';
+import type { CharacterRig, ExpressionId, RigAnimation } from '../core/types';
+import { Face, FaceMesh } from './faceRig';
 import { FigureMaterials, Spring, assembleFigure } from './figure';
-import { B, JOINT, SHIN, THIGH, bonePositions, buildAxeGeometry, buildHumanGeometry, buildLanternGeometry, getHumanSpec, type HumanId } from './humanModel';
+import { B, JOINT, SHIN, THIGH, bonePositions, buildAxeGeometry, buildLanternGeometry, getHumanSpec, type HumanId } from './humanModel';
 import { solveLeg } from './ik';
-import { ATTACK, strideLength } from './movement';
+import { sculptHuman } from './modelCache';
+import { ATTACK, angleDelta, strideLength } from './movement';
 import * as P from './pose';
 
-export type HumanClip = 'idle' | 'gait' | 'scramble' | 'air' | 'slide' | 'roll' | 'die' | 'sit';
+export type HumanClip = 'idle' | 'gait' | 'scramble' | 'air' | 'slide' | 'roll' | 'die' | 'sit' | 'rise' | 'cheer';
 
 const LOOKUP: [number, number][] = [
   [B.hips, P.J.hips], [B.spine, P.J.spine], [B.chest, P.J.chest], [B.neck, P.J.neck], [B.head, P.J.head],
@@ -55,6 +57,17 @@ export class HumanRig implements CharacterRig {
   /** Visual height offset against the logical position (vaults, steps). */
   lift = 0;
   time = 0;
+  /** 0..1 out of breath: deep fast chest and shoulders. */
+  effort = 0;
+  /** 0..1 badly hurt: hunched, unsteady, one arm on the ribs. */
+  weak = 0;
+  /** 0..1 arms up against something close. */
+  brace = 0;
+  /** 0..1 palms out to a fire. */
+  warm = 0;
+  /** How much of a look the neck does; the eyes do the rest. */
+  headShare = 0.72;
+  readonly face: Face;
 
   private inner: THREE.Group;
   private bones: THREE.Bone[];
@@ -86,9 +99,10 @@ export class HumanRig implements CharacterRig {
   private scale: number;
   private stoop: number;
   private robe: boolean;
-  private lookYaw = 0;
-  /** Extra head turn, for camp characters looking at each other. */
-  lookAt = 0;
+  private gaze: THREE.Vector3 | null = null;
+  private gazeAngles = { yaw: 0, pitch: 0 };
+  private watching = 0;
+  private breath = 0;
 
   constructor(id: HumanId, materials: FigureMaterials, detail: number, gear: 'none' | 'axe') {
     const spec = getHumanSpec(id);
@@ -98,7 +112,8 @@ export class HumanRig implements CharacterRig {
     this.robe = spec.robe;
     this.seed = id.length * 7.3 + id.charCodeAt(0);
     this.time = this.seed;
-    const figure = assembleFigure(`rig:${id}`, buildHumanGeometry(id, detail), materials.body, bonePositions(spec), 1.7);
+    const sculpt = sculptHuman(id, detail);
+    const figure = assembleFigure(`rig:${id}`, sculpt.geometry, materials.body, bonePositions(spec), 1.7);
     this.object = figure.object;
     this.anchor = figure.object;
     this.inner = figure.inner;
@@ -106,11 +121,14 @@ export class HumanRig implements CharacterRig {
     this.mesh = figure.mesh;
     this.inner.scale.setScalar(this.scale);
     // Slightly large, low-set heads read better at phone size.
-    this.bones[B.head].scale.setScalar(1.09);
-    this.bones[B.head].position.y -= 0.024;
+    this.bones[B.head].scale.setScalar(spec.head);
+    this.bones[B.head].position.y -= (spec.head - 1) * 0.12 + (this.robe ? 0.006 : 0.014);
+    this.face = new Face(this.bones, new FaceMesh(sculpt.geometry, sculpt.face, sculpt.shapes), spec.face, id.charCodeAt(0) * 31 + id.length);
     if (gear === 'axe') {
       this.axe = new THREE.Mesh(buildAxeGeometry(detail), materials.metal);
       this.axe.castShadow = true;
+      // In the palm, not through the wrist.
+      this.axe.position.set(0.021, -0.013, 0.002);
       this.bones[B.handR].add(this.axe);
       this.lamp = new THREE.Group();
       const frame = new THREE.Mesh(buildLanternGeometry(detail), materials.metal);
@@ -148,6 +166,29 @@ export class HumanRig implements CharacterRig {
     this.flinchZ.v += roll;
   }
 
+  setExpression(id: ExpressionId, weight = 1): void {
+    this.face.mood.set(id, weight);
+  }
+
+  /** The point is kept by reference: move it and the eyes follow. */
+  setGaze(point: THREE.Vector3 | null): void {
+    this.gaze = point;
+  }
+
+  /** The mouth keeps talking while this is true, whatever the body does. */
+  get speaking(): boolean {
+    return this.wantTalk;
+  }
+  set speaking(on: boolean) {
+    this.wantTalk = on;
+  }
+
+  /** Jumps to the current pose and mood, for stills. */
+  settle(): void {
+    this.fade = 1;
+    this.face.mood.snap();
+  }
+
   land(impact: number): void {
     this.squash.v -= clamp(impact * 0.36, 0, 5.5);
   }
@@ -179,6 +220,7 @@ export class HumanRig implements CharacterRig {
     } else if (animation === 'hurt') {
       this.setClip('idle', 0.12);
       this.flinch(-7, 3);
+      this.face.mood.flash('hurt', 1.2, 0.8);
     } else if ((animation === 'talk' || animation === 'wave') && this.clip === 'sit') {
       // Speak or wave without getting up.
     } else this.setClip('idle', 0.3);
@@ -218,9 +260,12 @@ export class HumanRig implements CharacterRig {
       case 'roll': P.roll(pose, this.progress); break;
       case 'die': P.collapse(pose, this.progress); break;
       case 'sit': P.sit(pose, this.time, this.robe); break;
+      case 'rise': P.rise(pose, this.progress); break;
+      case 'cheer': P.cheer(pose, this.time, this.progress); break;
       default: P.idle(pose, this.time, this.cold);
     }
     if (!this.axe && this.clip !== 'sit') pose[P.J.handR] = 0.05;
+    pose[P.GRIP_R] = this.axe ? 0.98 : pose[P.GRIP_R];
 
     // Cross-fade from wherever the figure was.
     const out = this.out;
@@ -235,9 +280,17 @@ export class HumanRig implements CharacterRig {
 
     this.talk = damp(this.talk, this.wantTalk ? 1 : 0, 5, dt);
     this.wave = damp(this.wave, this.wantWave ? 1 : 0, 6, dt);
+    const breathing = 1 - (this.clip === 'die' ? this.progress : 0);
+    this.breath += dt * lerp(1.6, 6.2, Math.max(this.effort, this.cold * 0.35));
+    const awake = this.clip !== 'die' && this.clip !== 'roll' && this.clip !== 'rise';
+    if (this.weak > 0.01 && awake) P.weakOver(pose, this.time, this.weak, this.clip === 'gait' ? this.phase : -1);
+    if (this.brace > 0.01 && awake) P.braceOver(pose, this.brace);
+    if (this.warm > 0.01) P.warmOver(pose, this.time, this.warm);
+    if (this.effort > 0.01) P.pantOver(pose, this.breath, this.effort * breathing, this.clip === 'idle');
+    if (this.cold > 0.01 && this.clip !== 'idle' && awake) P.shiverOver(pose, this.time, this.cold);
     if (this.talk > 0.01) P.talkOver(pose, this.time, this.talk);
     if (this.wave > 0.01) P.waveOver(pose, this.time, this.wave);
-    if (this.lantern > 0.01) P.lanternOver(pose, Math.sin(this.time * 2.2), this.lantern * (this.clip === 'roll' || this.clip === 'die' ? 0 : 1));
+    if (this.lantern > 0.01) P.lanternOver(pose, Math.sin(this.time * 2.2), this.lantern * (awake ? 1 : 0));
     if (this.strike >= 0) P.strikeOver(pose, this.strike, ATTACK.windUp, ATTACK.activeEnd, ATTACK.duration);
 
     const upright = pose[P.FOLLOW];
@@ -250,11 +303,10 @@ export class HumanRig implements CharacterRig {
     pose[P.J.spine + 2] += this.bank * 0.4 + fz * 0.5;
     pose[P.J.chest + 2] += fz * 0.4;
     pose[P.J.head + 2] += fz * 0.5 - this.bank * 0.5;
+    if (this.lantern > 0.3) pose[P.GRIP_L] = 0.98;
     pose[P.J.uArmL + 2] += Math.abs(fx) * 0.8;
     pose[P.J.uArmR + 2] -= Math.abs(fx) * 0.8;
-    this.lookYaw = damp(this.lookYaw, this.lookAt, 3, dt);
-    pose[P.J.neck + 1] += this.lookYaw * 0.45;
-    pose[P.J.head + 1] += this.lookYaw * 0.55;
+    this.look(dt);
     const squash = clamp(this.squash.update(0, dt), -0.32, 0.05);
     pose[P.HIP + 1] += squash;
     pose[P.J.spine] -= squash * 0.9;
@@ -265,6 +317,52 @@ export class HumanRig implements CharacterRig {
     this.apply(dt, step, rise);
   }
 
+  /** Turns head and eyes to the gaze point and keeps the face alive. */
+  private look(dt: number): void {
+    const { pose, face } = this;
+    const able = this.clip !== 'die' && this.clip !== 'roll' && this.clip !== 'rise';
+    this.watching = damp(this.watching, this.gaze && able ? 1 : 0, 5, dt);
+    let to: { yaw: number; pitch: number } | null = null;
+    if (this.gaze && able) {
+      const o = this.anchor;
+      const eyes = 1.6 * this.scale + pose[P.HIP + 1];
+      const dx = this.gaze.x - o.position.x, dz = this.gaze.z - o.position.z;
+      const turn = pose[P.J.hips + 1] + pose[P.J.spine + 1] + pose[P.J.chest + 1];
+      to = this.gazeAngles;
+      to.yaw = angleDelta(o.rotation.y + turn, Math.atan2(dx, dz));
+      to.pitch = Math.atan2(o.position.y + eyes - this.gaze.y, Math.max(0.3, Math.hypot(dx, dz)));
+      const nod = pose[P.J.hips] + pose[P.J.spine] + pose[P.J.chest];
+      to.pitch -= nod;
+    }
+    // Watching something replaces the idle looking about.
+    const keep = 1 - this.watching * 0.85;
+    pose[P.J.neck + 1] *= keep;
+    pose[P.J.head + 1] *= keep;
+    face.talk = this.talk;
+    face.breath = this.breath;
+    face.pant = this.effort;
+    face.shiver = this.cold;
+    face.shut = this.clip === 'die' || this.clip === 'rise' ? smoothstep(0.55, 0.9, this.progress) : 0;
+    face.update(dt, to, this.headShare);
+    pose[P.J.neck + 1] += face.head.yaw * 0.42;
+    pose[P.J.head + 1] += face.head.yaw * 0.58;
+    pose[P.J.neck] += face.head.pitch * 0.35;
+    pose[P.J.head] += face.head.pitch * 0.65;
+    // A slight tilt keeps a look from being robotic.
+    pose[P.J.head + 2] -= face.head.yaw * 0.09;
+  }
+
+  private fingers(): void {
+    const { pose, bones } = this;
+    for (const side of [1, -1] as const) {
+      const curl = pose[side > 0 ? P.GRIP_L : P.GRIP_R];
+      const [f, t, th] = side > 0 ? [B.fingersL, B.tipsL, B.thumbL] : [B.fingersR, B.tipsR, B.thumbR];
+      bones[f].quaternion.setFromEuler(e.set(0, 0, -side * curl * 1.45));
+      bones[t].quaternion.setFromEuler(e.set(0, 0, -side * curl * 1.7));
+      bones[th].quaternion.setFromEuler(e.set(curl * 0.35, 0, -side * (0.12 + curl * 0.5)));
+    }
+  }
+
   private apply(dt: number, step: number, rise: number): void {
     const { pose, bones } = this;
     const s = this.scale;
@@ -272,6 +370,8 @@ export class HumanRig implements CharacterRig {
       const j = LOOKUP[i][1];
       bones[LOOKUP[i][0]].quaternion.setFromEuler(e.set(pose[j], pose[j + 1], pose[j + 2]));
     }
+
+    this.fingers();
 
     // Ground under each foot, relative to the figure's origin.
     let left = 0, right = 0, tiltX = 0, tiltZ = 0;
@@ -287,7 +387,7 @@ export class HumanRig implements CharacterRig {
         left = at(pose[P.FOOT_L], pose[P.FOOT_L + 2]) * follow;
         right = at(pose[P.FOOT_R], pose[P.FOOT_R + 2]) * follow;
       }
-      if (this.clip === 'die') {
+      if (this.clip === 'die' || this.clip === 'rise') {
         const k = 1 - follow;
         tiltX = -Math.atan((at(0, 0.7) - at(0, -0.4)) / 1.1) * k;
         tiltZ = Math.atan((at(0.35, 0.3) - at(-0.35, 0.3)) / 0.7) * k;
