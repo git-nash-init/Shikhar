@@ -38,4 +38,6 @@
     <!-- Permissions. Libraries merge in their own (network state, Play billing). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="com.google.android.gms.permission.AD_ID" />
+    <!-- Haptic feedback on hits (navigator.vibrate) -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 </manifest>
