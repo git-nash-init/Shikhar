@@ -237,7 +237,7 @@ describe('a run', () => {
 
 describe('obstacles', () => {
   /** Walks a hero into one obstacle and records when it warned and when it hurt. */
-  function walkInto(kind: HazardKind, speed: number, hold: boolean, hidden = false) {
+  function walkInto(kind: HazardKind, speed: number, hold: boolean, hidden = false, facing = 1) {
     const h = harness({ water: kind === 'riverCurrent' ? () => 0.7 : undefined });
     h.start();
     const stage = h.gameplay.run!.plan.stages[0];
@@ -279,7 +279,7 @@ describe('obstacles', () => {
       h.ctx.clock.now += 1 / 30;
       const there = hold && p.z >= place.z + (inner.plates ? -1.25 : 0);
       const v = there ? 0 : speed;
-      h.player.velocity.set(0, 0, v);
+      h.player.velocity.set(0, 0, there ? facing * 2 - 2 : v);
       p.z += v / 30;
       if (p.z > 130) break;
       field.update(1 / 30);
@@ -326,6 +326,12 @@ describe('obstacles', () => {
     expect(p.x).toBeLessThan(from.x - 0.5);
     expect(from.z - p.z).toBeLessThan(2 * 1.2);
     expect(current.down).toBe(false);
+  });
+
+  it('a broken rope bridge puts the hero on the far bank even if they face back', () => {
+    const r = walkInto('ropeBridge', 4, true, false, -1);
+    expect(r.hurt).toBeGreaterThan(0);
+    expect(r.exit!.z).toBeGreaterThan(r.place.z + 2);
   });
 
   it('a runner crosses the rope bridge and thin ice unharmed', () => {

@@ -356,6 +356,7 @@ export class ThinIce extends Hazard {
 
 /** Planks over a gorge that fall away behind whoever crosses. */
 export class RopeBridge extends Hazard {
+  private cameFrom = 0;
   private readonly gorge: Crack | null = null;
   private readonly planks: THREE.InstancedMesh;
   private readonly timers: Float32Array;
@@ -495,6 +496,8 @@ export class RopeBridge extends Hazard {
     const dz = hero.z - this.position.z;
     const u = dx * this.cos - dz * this.sin;
     const v = dx * this.sin + dz * this.cos;
+    // The bank they set out from, not the way they face: a dodge or a blow can turn them round.
+    if (Math.abs(v) >= this.half && Math.abs(v) < this.half + 12) this.cameFrom = Math.sign(v);
     const active = this.world.heroActive && this.ctx.player.grounded;
     const onBridge = Math.abs(u) < this.width / 2 + 0.15 && Math.abs(v) < this.half;
     if (active && onBridge) {
@@ -549,8 +552,7 @@ export class RopeBridge extends Hazard {
   private drop(): void {
     this.rest = 2.5;
     this.phase = 'active';
-    const forward = this.ctx.player.velocity.x * this.sin + this.ctx.player.velocity.z * this.cos;
-    const side = Math.abs(forward) > 0.5 ? Math.sign(forward) : Math.sign(this.cos) || 1;
+    const side = this.cameFrom ? -this.cameFrom : Math.sign(this.cos) || 1;
     const z = side * (this.half + 1.4);
     this.exit.set(this.position.x + z * this.sin, 0, this.position.z + z * this.cos);
     this.exit.y = this.ground(this.exit.x, this.exit.z);

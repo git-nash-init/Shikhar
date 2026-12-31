@@ -3,7 +3,7 @@ import { ROUTES, STAGE_LENGTH } from '../../src/core/constants';
 import { defaultSave } from '../../src/core/save';
 import type { RunStatus, Vitals } from '../../src/core/types';
 import { HAZARD_DAMAGE_MAX, HAZARD_KINDS, hazardDamage } from '../../src/gameplay/balance';
-import { CALM_OPENING, planLayout, stageBudget } from '../../src/gameplay/layout';
+import { CALM_OPENING, clearOfWorld, planLayout, settle, stageBudget, type HazardPlacement } from '../../src/gameplay/layout';
 import { buildRunPlan, dailySeed } from '../../src/gameplay/plan';
 import { bankRun, computeScore, computeStones } from '../../src/gameplay/scoring';
 import { dueForSpawn } from '../../src/gameplay/spawner';
@@ -269,5 +269,44 @@ describe('strings', () => {
     expect(Object.keys(STRING_TABLES.hi).sort()).toEqual(Object.keys(STRING_TABLES.en).sort());
     for (const def of UPGRADES) expect(STRING_TABLES.en[`upgrade.${def.id}.desc`]).toBeTruthy();
     for (const kind of HAZARD_KINDS) expect(STRING_TABLES.en[`hazard.${kind}.name`]).toBeTruthy();
+  });
+});
+
+describe('fitting obstacles and creatures to the world', () => {
+  const crack = (z: number, over: Partial<HazardPlacement> = {}): HazardPlacement => ({
+    kind: 'crevasse', stageIndex: 0, difficulty: 0, x: 0, z, heading: 0, size: 2, side: 1, hidden: false, onFeature: false, seed: 1, ...over,
+  });
+
+  it('keeps obstacles off campfires, gates, bridges and water', () => {
+    const world = {
+      ...flatWorld(),
+      features: [
+        { kind: 'campfire' as const, position: { x: 3, y: 0, z: 100 }, radius: 3.2, stageIndex: 0 },
+        { kind: 'gate' as const, position: { x: 0, y: 0, z: 200 }, radius: 4, stageIndex: 0 },
+        { kind: 'bridge' as const, position: { x: 0, y: 0, z: 300 }, radius: 8, stageIndex: 0, heading: 0 },
+      ],
+      waterDepthAt: (_x: number, z: number) => (z > 390 && z < 410 ? 0.6 : 0),
+    };
+    for (const z of [100, 200, 300, 400]) expect(clearOfWorld(world, crack(z))).toBe(false);
+    expect(clearOfWorld(world, crack(150))).toBe(true);
+    expect(clearOfWorld(world, crack(300, { onFeature: true }))).toBe(true);
+  });
+
+  it('moves a creature out of a tree and out of deep water', () => {
+    const base = flatWorld();
+    const world = {
+      ...base,
+      waterDepthAt: (x: number) => (x > 14 ? 2 : 0),
+      resolveCollision: (p: { x: number; z: number }, r: number) => {
+        const d = Math.hypot(p.x - 5, p.z - 50);
+        if (d >= 1 + r) return false;
+        p.x = 5 + (d > 0 ? (p.x - 5) / d : 1) * (1 + r);
+        p.z = 50 + (d > 0 ? (p.z - 50) / d : 0) * (1 + r);
+        return true;
+      },
+    };
+    const tree = settle(world, 5, 50, 0.6);
+    expect(Math.hypot(tree.x - 5, tree.z - 50)).toBeGreaterThanOrEqual(1.59);
+    expect(settle(world, 20, 80, 0.6).x).toBeLessThanOrEqual(14);
   });
 });
