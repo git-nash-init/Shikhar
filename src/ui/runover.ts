@@ -98,7 +98,8 @@ export class RunOverUi {
     this.setSeconds = textSetter(number);
     this.setCount = textSetter(count);
 
-    const free = kit.ctx.monetization.adsRemoved;
+    // The web demo has no ads, so the revive there is simply free.
+    const free = kit.ctx.monetization.adsRemoved || !kit.ctx.monetization.available;
     const accept = kit.button({
       action: 'revive-accept',
       label: kit.t(this.waiting ? 'ui.revive.waiting' : free ? 'ui.revive.free' : 'ui.revive.ad'),

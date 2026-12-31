@@ -455,7 +455,7 @@
 /* ------------------------------------------------ tutorial */
 .sk-tutorial { display: none; }
 .sk[data-state='run'] .sk-tutorial.is-on { display: block; }
-.sk-coach { position: absolute; left: 50%; top: calc(76px + var(--sat)); transform: translateX(-50%); width: min(330px, 52vw); display: flex; flex-direction: column; gap: 2px; padding: 8px 12px 4px; border-radius: 14px; background: rgba(240, 232, 213, 0.96); color: var(--ink); border: 1px solid var(--gold); text-align: center; animation: sk-in 200ms ease both; }
+.sk-coach { position: absolute; left: 50%; top: calc(34px + var(--sat)); transform: translateX(-50%); width: min(360px, 46vw); display: flex; flex-direction: column; gap: 0; padding: 5px 12px 2px; font-size: 13px; border-radius: 14px; background: rgba(240, 232, 213, 0.96); color: var(--ink); border: 1px solid var(--gold); text-align: center; animation: sk-in 200ms ease both; }
 .sk-coach small { color: var(--ink-soft); }
 .sk-coach p { font-weight: 600; }
 .sk-coach ul { list-style: none; text-align: left; font-size: 13px; display: flex; flex-direction: column; gap: 3px; }
