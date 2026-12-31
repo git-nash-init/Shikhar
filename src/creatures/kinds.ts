@@ -132,11 +132,11 @@ export const KINDS: Record<CreatureKind, KindDef> = {
     },
   },
   guardian: {
-    kind: 'guardian', health: 190, radius: 0.8, halfLength: 0.5, height: 2.6,
+    kind: 'guardian', health: 130, radius: 0.8, halfLength: 0.5, height: 2.6,
     walk: 1.7, run: 2.1, accel: 4, turn: 1.9, sense: 5, giveUp: 45,
     poise: 70, staggerTime: 0.4, deathTime: 1.5, maxAttackers: 2, attackGap: 0.7,
     attacks: {
-      fist: attack('fist', { windup: 1.0, travel: 0.12, leap: 0.7, active: 0.25, recover: 0.95, maxRange: 2.9, reach: 2.8, arc: 0.6, damage: 20, knock: 7, lead: 0.2, heavy: true, marker: 'cone', cooldown: 1.3 }),
+      fist: attack('fist', { windup: 1.0, travel: 0.12, leap: 0.7, active: 0.25, recover: 0.95, maxRange: 2.9, reach: 2.8, arc: 0.6, damage: 16, knock: 7, lead: 0.2, heavy: true, marker: 'cone', cooldown: 1.3 }),
     },
   },
   yeti: {
