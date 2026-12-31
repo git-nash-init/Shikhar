@@ -70,6 +70,9 @@ float cFur = smoothstep( 0.015, 0.09, vSurf.y );
 float cIce = step( 1.5, vSurf.z );
 float cGrain = 0.5;
 {
+  // A body that brushes past the lens thins out instead of filling the screen with its hair.
+  float near = 1.0 - smoothstep( 0.9, 2.2, vViewPosition.z );
+  if ( near > 0.01 && fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) < near * 1.02 ) discard;
   float dissolve = vFx.y;
   if ( dissolve > 0.002 && cNoise( vRest * 13.0 ) < dissolve * 1.08 ) discard;
   // Eyes are lit from within only, so a sleeping statue's stay dark.
@@ -191,6 +194,9 @@ totalEmissiveRadiance += vColor.rgb * vSurf.x * ( 0.2 + vFx.z * 1.3 ) + vec3( 1.
 const WRAITH_COLOR = /* glsl */ `
 #include <color_fragment>
 {
+  // A body that brushes past the lens thins out instead of filling the screen with its hair.
+  float near = 1.0 - smoothstep( 0.9, 2.2, vViewPosition.z );
+  if ( near > 0.01 && fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) < near * 1.02 ) discard;
   // aSurf.y: how torn the cloth is here; aSurf.z runs across a strip of cloth.
   float torn = cNoise( vRest * vec3( 15.0, 3.4, 15.0 ) );
   float fine = cNoise( vRest * vec3( 46.0, 13.0, 46.0 ) );

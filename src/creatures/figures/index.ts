@@ -15,7 +15,7 @@ export const SHAPES: Record<CreatureKind, FigureShape> = { yeti, guardian, wrait
 export type Detail = 'near' | 'far';
 const NEAR: Record<QualityTier, number> = { low: 1.95, medium: 1.45, high: 1.18 };
 const NEAR_HAIR: Record<QualityTier, number> = { low: 0.5, medium: 0.75, high: 1 };
-const FAR = 2.1;
+const FAR = 2.25;
 const FAR_HAIR = 0.3;
 
 /** Mesh arrays are kept between runs so only the first run pays for sculpting. */
