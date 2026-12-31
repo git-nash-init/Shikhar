@@ -7,6 +7,7 @@
  *   node scripts/playtest.mjs runs --route route1 --style new --count 6  damage, stones and pace
  *   node scripts/playtest.mjs soak                                        five runs in a row, leak check
  *   node scripts/playtest.mjs budget                                      frame cost in a fight on each tier
+ *   node scripts/playtest.mjs portraits --kinds wolf,yeti --hours 13,22 --poses idle,windup   creatures close up
  *
  * Or import { open } and write a scenario: page.evaluate(() => __bot.play({ until: 200 })).
  */
@@ -218,10 +219,60 @@ async function budget() {
   }
 }
 
-const commands = { walk, runs, soak, budget };
+/** Close-ups of single creatures, side on and three-quarter, by day and by night. */
+async function portraits() {
+  const quality = opt('quality', 'high');
+  const game = await open({ query: `debug=1&mute=1&god=1&creaturetest=1&quality=${quality}`, size: [640, 420] });
+  await game.start(opt('route', 'route1'), 7);
+  await game.hud(false);
+  await game.page.evaluate((z) => {
+    __bot.teleport(z);
+    __bot.frames(10);
+  }, Number(opt('z', '40')));
+  for (const hour of opt('hours', '13').split(',').map(Number)) {
+    for (const kind of opt('kinds', 'yeti,bear,wolf,crawler,leopard,wraith,yak,guardian').split(',')) {
+      for (const poseName of opt('poses', 'idle').split(',')) {
+        await game.page.evaluate(([k, p, h, turn, zoom]) => {
+          const { render, player, world, creatures } = __shikhar;
+          const env = { timeOfDay: h, weather: { ...world.weather, kind: h > 24 ? 'blizzard' : world.weather.kind, intensity: h > 24 ? 0.9 : world.weather.intensity }, biome: world.biomeAt(player.position.x, player.position.z) };
+          env.timeOfDay = h % 24;
+          __bot.setEnv ??= render.setEnvironment.bind(render);
+          render.setEnvironment = () => {};
+          __creatures.lineup(p);
+          const c = creatures.list().find((x) => x.kind === k);
+          for (const other of [...creatures.list()]) if (other !== c) other.position.z -= 300;
+          c.position.x = player.position.x;
+          c.position.z = player.position.z + 9;
+          c.position.y = world.heightAt(c.position.x, c.position.z);
+          c.heading = Math.PI + turn;
+          player.object.visible = false;
+          const tall = c.def.height * (c.boss ? 1.12 : 1);
+          const size = Math.max(tall, c.def.halfLength * 2.2) * zoom;
+          const eye = c.position.clone();
+          eye.y += tall * 0.62 + 0.25;
+          eye.z -= size * 1.75 + 0.3;
+          const look = c.position.clone();
+          look.y += tall * 0.5;
+          __bot.camera = () => {
+            render.camera.position.copy(eye);
+            render.camera.lookAt(look);
+            render.camera.updateMatrixWorld();
+          };
+          __bot.setEnv(env);
+          __bot.frames(14);
+        }, [kind, poseName, hour, Number(opt('turn', '0.75')), Number(opt('zoom', '1'))]);
+        console.log(await game.shot(`${opt('prefix', 'p')}-${kind}-${poseName}-${hour}`, 4));
+      }
+    }
+  }
+  if (game.problems.length) console.log('PROBLEMS', [...new Set(game.problems)].slice(0, 12));
+  await game.close();
+}
+
+const commands = { walk, runs, soak, budget, portraits };
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const command = commands[args[0]];
-  if (!command) console.log('usage: playtest.mjs walk | runs | soak | budget');
+  if (!command) console.log('usage: playtest.mjs walk | runs | soak | budget | portraits');
   else await command();
   process.exit(0);
 }

@@ -71,6 +71,13 @@ export class Creature implements CreatureInfo {
   poiseLost = 0;
   staggerGuard = 0;
   enraged = false;
+  /** Boss only: how far the fight has turned, 0..2. */
+  phase: 0 | 1 | 2 = 0;
+  /** Projectiles thrown so far in this attack. */
+  thrown = 0;
+  lastAttack = '';
+  /** How long the next bolt lasts at least, for herds driven along the trail. */
+  boltFor = 0;
   noticed = false;
   /** Free-use timer and values for the per-kind behaviour. */
   timer = 0;

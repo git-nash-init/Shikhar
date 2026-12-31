@@ -30,6 +30,8 @@
     bot.hooked = true;
     const draw = ctx.render.render.bind(ctx.render);
     ctx.render.render = (dt) => {
+      // A scenario may hold the camera where it wants it for a picture.
+      bot.camera?.();
       if (bot.draw) draw(dt);
     };
     const note = (type, data) => bot.log.push({ t: +ctx.clock.now.toFixed(2), z: +ctx.player.position.z.toFixed(1), type, ...data });

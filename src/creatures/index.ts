@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import type { CreatureKind, CreaturesApi, GameContext, QualityTier } from '../core/types';
 import type { Creature } from './creature';
 import { Figure, createGeometry, figureData, type Detail } from './figures';
+import { BOSS_NAME_KEY } from './boss';
 import { smoothNoise } from './figures/sculpt';
 import { createCreatureMaterials, type CreatureMaterials } from './figures/surface';
 import { MarkerPool } from './markers';
@@ -91,6 +92,23 @@ export function createCreatures(ctx: GameContext): CreaturesApi {
     shake(amount, x, z) {
       const near = 1 - Math.hypot(x - ctx.player.position.x, z - ctx.player.position.z) / 30;
       if (near > 0) ctx.render.addCameraShake(amount * near);
+    },
+    onBridge(x, z) {
+      for (const f of ctx.world.features) {
+        if (f.kind !== 'bridge') continue;
+        const dx = x - f.position.x;
+        const dz = z - f.position.z;
+        const s = Math.sin(f.heading ?? 0);
+        const c = Math.cos(f.heading ?? 0);
+        if (Math.abs(dx * s + dz * c) < f.radius + 1.2 && Math.abs(dx * c - dz * s) < 2.4) return true;
+      }
+      return false;
+    },
+    perfectDodge(c) {
+      ctx.events.emit('thrill:nearMiss', { source: c.kind, position: c.position.clone() });
+    },
+    bossMoment(kind, c, seconds) {
+      ctx.events.emit('thrill:cinematic', { kind, target: c.position.clone(), seconds, titleKey: BOSS_NAME_KEY });
     },
   };
   const system = new CreatureSystem(host);
@@ -224,7 +242,7 @@ export function createCreatures(ctx: GameContext): CreaturesApi {
       const progress = c.state === 'windup' ? c.stateTime / total : 1;
       const arc = def.marker === 'cone' ? def.arc : Math.PI;
       markers.show(c.id, c.aimX, c.aimZ, c.heading, def.reach, arc, Math.min(1, progress), def.heavy ? 1 : 0.55);
-    } else if (c.state === 'active' && def.id === 'slam') {
+    } else if (c.state === 'active' && (def.id === 'slam' || def.id === 'leapSlam' || def.id === 'roar')) {
       markers.show(c.id, c.aimX, c.aimZ, c.heading, def.reach, Math.PI, 1, 1, c.stateTime / def.active);
     }
   };
@@ -242,7 +260,7 @@ export function createCreatures(ctx: GameContext): CreaturesApi {
     }
     // The block still in the yeti's hands.
     for (const c of system.live) {
-      if (c.state !== 'windup' || c.attack?.id !== 'boulder') continue;
+      if (c.state !== 'windup' || (c.attack?.id !== 'boulder' && c.attack?.id !== 'volley')) continue;
       const figure = figures.get(c);
       const t = c.stateTime / c.stateSpan;
       if (!figure || t < 0.22) continue;
@@ -284,6 +302,7 @@ export function createCreatures(ctx: GameContext): CreaturesApi {
       ctx.events.on('item:collected', (item) => {
         if (item.kind === 'relic') system.relicTaken(item.position);
       });
+      ctx.events.on('player:dodge', () => system.heroDodged());
       // Development only: loaded on request, so it adds nothing to the normal game.
       if (typeof location !== 'undefined' && /[?&]creature(test|attack)=/.test(location.search)) {
         const { installCreatureTools } = await import('./debugTools');
