@@ -74,15 +74,19 @@ export function sunTransmittance(sinElevation: number, out: number[]): number[] 
   return out;
 }
 
-/** Fills `out` (SKY_WIDTH * SKY_HEIGHT * 4 floats). `sun` may be below the horizon. */
-export function computeSky(sun: Direction, out: Float32Array): void {
+/**
+ * Fills `out` (SKY_WIDTH * SKY_HEIGHT * 4 floats), or only some of its rows: a sky can be
+ * worked out over several frames, starting from row 0 with the same sun. `sun` may be
+ * below the horizon.
+ */
+export function computeSky(sun: Direction, out: Float32Array, from = 0, to = SKY_HEIGHT): void {
   const maxHeight = 60_000;
-  for (let i = 0; i < SUN_LEVELS; i++) {
+  if (from === 0) for (let i = 0; i < SUN_LEVELS; i++) {
     const h = (i / (SUN_LEVELS - 1)) ** 2 * maxHeight;
     opticalDepth(EARTH + h + 1, sun.y, depthTable, i * 3);
   }
   const sunHorizontal = Math.sqrt(Math.max(0, 1 - sun.y * sun.y));
-  for (let row = 0; row < SKY_HEIGHT; row++) {
+  for (let row = from; row < to; row++) {
     const v = row / (SKY_HEIGHT - 1);
     const mu = Math.max(0.004, v * v);
     const horizontal = Math.sqrt(1 - mu * mu);

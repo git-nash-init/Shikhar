@@ -66,6 +66,12 @@ export function skyLevelAt(elevation: number): number {
   return table[table.length - 1][1];
 }
 
+/** Rows of the computed sky worked out per frame while the sun moves; all at once costs a visible hitch. */
+const ROWS_PER_FRAME = 2;
+const NIGHT_FLOOR = [0.042, 0.068, 0.13] as const;
+const TWILIGHT = [0.09, 0.13, 0.26] as const;
+const AFTERGLOW = [0.75, 0.3, 0.1] as const;
+
 export class EnvironmentModel {
   // Smoothed inputs.
   hour = 9;
@@ -131,6 +137,11 @@ export class EnvironmentModel {
   dirty = true;
 
   private skyHour = -99;
+  /** The next sky, while it is being worked out. */
+  private readonly nextSky = new Float32Array(SKY_WIDTH * SKY_HEIGHT * 4);
+  private readonly nextSun: Direction = { x: 0, y: 1, z: 0 };
+  private nextRow = -1;
+  private nextElevation = 0;
 
   /** The next target is applied at once (new run, camp, first frame). */
   snap(): void {
@@ -182,11 +193,27 @@ export class EnvironmentModel {
       moved = moved || Math.abs(next - this.weatherMix[i]) > 1e-4;
       this.weatherMix[i] = next;
     }
-    if (moved || this.dirty) this.derive();
+    const whole = dt > 100 || this.skyHour === -99;
+    if (!whole) moved = this.continueSky() || moved;
+    if (moved || this.dirty) this.derive(whole);
     this.dirty = false;
   }
 
-  private derive(): void {
+  /** Works out a few more rows of the next sky. True when it was finished and shown. */
+  private continueSky(): boolean {
+    if (this.nextRow < 0) return false;
+    const end = Math.min(SKY_HEIGHT, this.nextRow + ROWS_PER_FRAME);
+    computeSky(this.nextSun, this.nextSky, this.nextRow, end);
+    this.nextRow = end;
+    if (end < SKY_HEIGHT) return false;
+    this.nextRow = -1;
+    this.sky.set(this.nextSky);
+    this.finishSky(this.nextElevation);
+    this.skyVersion++;
+    return true;
+  }
+
+  private derive(whole: boolean): void {
     const { hour, biomeMix, weatherMix, intensity } = this;
     const elevation = sunElevationSin(hour);
     const key = keyLightAt(hour, this.keyDirection);
@@ -194,12 +221,22 @@ export class EnvironmentModel {
     this.elevation = elevation;
     this.night = smoothstep(0.02, -0.18, elevation);
 
-    if (Math.abs(hour - this.skyHour) > 0.02) {
+    sunDirectionAt(hour, this.skySun);
+    if (whole) {
+      if (Math.abs(hour - this.skyHour) > 1e-4) {
+        this.skyHour = hour;
+        this.nextRow = -1;
+        computeSky(this.skySun, this.sky);
+        this.finishSky(elevation);
+        this.skyVersion++;
+      }
+    } else if (this.nextRow < 0 && Math.abs(hour - this.skyHour) > 0.02) {
       this.skyHour = hour;
-      sunDirectionAt(hour, this.skySun);
-      computeSky(this.skySun, this.sky);
-      this.finishSky(elevation);
-      this.skyVersion++;
+      this.nextSun.x = this.skySun.x;
+      this.nextSun.y = this.skySun.y;
+      this.nextSun.z = this.skySun.z;
+      this.nextElevation = elevation;
+      this.nextRow = 0;
     }
 
     const mist = weatherMix[1] * (0.45 + 0.55 * intensity);
@@ -227,7 +264,7 @@ export class EnvironmentModel {
     for (let i = 0; i < 3; i++) c[i] = Math.pow(c[i] / peak, 0.85);
     const lowSun = 1 - smoothstep(0.05, 0.4, elevation);
     if (key.day > 0.5) {
-      this.keyIntensity = SUN_GAIN * lerp(1, 0.78, lowSun) * key.strength * lerp(1, 0.13, dimmed);
+      this.keyIntensity = SUN_GAIN * lerp(1, 0.78, lowSun) * key.strength * lerp(1, lerp(0.42, 0.13, blizzard), dimmed);
     } else {
       c[0] = 0.55;
       c[1] = 0.72;
@@ -295,7 +332,9 @@ export class EnvironmentModel {
     const { weight } = light;
     for (let c = 0; c < 3; c++) {
       const haze = lerp(light.horizon[c], light.mean[c], this.cover * 0.65);
-      this.fogColor[c] = lerp(this.computedFog[c], haze, weight);
+      // Haze is lit by the sky above it: never plain grey by day.
+      const airy = c === 0 ? 0.93 : c === 1 ? 0.995 : 1.09;
+      this.fogColor[c] = lerp(this.computedFog[c], haze, weight) * lerp(1, airy, 1 - this.night);
       this.skyTint[c] = lerp(this.computedTint[c], light.mean[c], weight);
     }
   }
@@ -315,9 +354,9 @@ export class EnvironmentModel {
         for (let c = 0; c < 3; c++) {
           const raw = sky[o + c] * SKY_GAIN;
           const mapped = raw / (1 + raw * 0.55);
-          const floor = [0.042, 0.068, 0.13][c] * (0.55 + horizonGlow * 0.75) * night;
-          const twilight = [0.09, 0.13, 0.26][c] * Math.exp(-(((elevation + 0.02) / 0.12) ** 2)) * (0.5 + 0.5 * v);
-          sky[o + c] = mapped + floor + twilight + [0.75, 0.3, 0.1][c] * dusk * 0.9;
+          const floor = NIGHT_FLOOR[c] * (0.55 + horizonGlow * 0.75) * night;
+          const twilight = TWILIGHT[c] * Math.exp(-(((elevation + 0.02) / 0.12) ** 2)) * (0.5 + 0.5 * v);
+          sky[o + c] = mapped + floor + twilight + AFTERGLOW[c] * dusk * 0.9;
         }
         sky[o + 3] *= SKY_GAIN;
       }

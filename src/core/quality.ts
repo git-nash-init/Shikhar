@@ -15,7 +15,9 @@ export function detectTier(): QualityTier {
     // itself only after it has measured spare time (see RenderApi.setAutoQuality).
     return 'low';
   }
-  return memory >= 8 && cores >= 8 ? 'high' : 'medium';
+  // Nor do they about a desktop's: an office machine has both and draws in its processor. Desktops
+  // start in the middle, which looks good at once, and climb when they prove they can.
+  return memory < 4 || cores < 4 ? 'low' : 'medium';
 }
 
 export function isPhoneOrTablet(): boolean {

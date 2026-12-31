@@ -78,10 +78,15 @@ export function getRouteDef(id: RouteId): RouteDef {
   return ROUTES.find((r) => r.id === id) ?? ROUTES[0];
 }
 
-/** Hard limits each quality tier must stay inside. Asserted by the playtest script. */
+/**
+ * Hard limits each quality tier must stay inside. Asserted by the playtest script.
+ * They are for a run; the camp on low may draw up to 150k triangles. Draw calls matter more on a
+ * phone than triangles. `pixelRatioMax` is only a ceiling for tools: the renderer keeps to a
+ * megapixel budget instead (src/render/autoQuality.ts).
+ */
 export const PERF_BUDGET: Record<QualityTier, { drawCalls: number; triangles: number; textures: number; pixelRatioMax: number }> = {
-  low: { drawCalls: 130, triangles: 160_000, textures: 40, pixelRatioMax: 1 },
-  medium: { drawCalls: 200, triangles: 320_000, textures: 56, pixelRatioMax: 1.5 },
+  low: { drawCalls: 90, triangles: 120_000, textures: 32, pixelRatioMax: 2 },
+  medium: { drawCalls: 150, triangles: 240_000, textures: 48, pixelRatioMax: 2 },
   high: { drawCalls: 300, triangles: 550_000, textures: 72, pixelRatioMax: 2 },
 };
 
