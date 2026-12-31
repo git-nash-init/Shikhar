@@ -501,14 +501,14 @@ export const TERRAIN: SurfaceProgram = {
  * A scan wrapped around a prop. The mesh's colour is a tint of the scan: 1 is the scan
  * as photographed. Tints are kept from bleaching the scan or painting over its hue.
  */
-const WRAP = (name: PhotoName, opts: { gain: readonly [number, number, number]; relief: number; close?: number; extra?: string }) => /* glsl */ `
+const WRAP = (name: PhotoName, opts: { gain: readonly [number, number, number]; relief: number; close?: number; floor?: number; extra?: string }) => /* glsl */ `
 	SkScan s = skProjectScan( ${photoIndex(name)}.0, vObjPos * ${scale(name)}, skN );
 	#ifdef USE_INSTANCING_COLOR
 		skTint *= vColor.rgb;
 	#endif
 	vec3 wrapTint = skTint * vec3( ${opts.gain.map((v) => v.toFixed(3)).join(', ')} );
 	float wrapLuma = dot( wrapTint, vec3( 0.3, 0.6, 0.1 ) );
-	wrapTint = mix( vec3( wrapLuma ), wrapTint, 0.6 ) * min( 1.0, 1.3 / max( wrapLuma, 1e-3 ) );
+	wrapTint = mix( vec3( wrapLuma ), wrapTint, 0.6 ) * clamp( 1.0, ${(opts.floor ?? 0).toFixed(2)} / max( wrapLuma, 1e-3 ), 1.3 / max( wrapLuma, 1e-3 ) );
 	#ifndef SK_CHEAP
 		// Close up the same scan returns at grain size, so big faces never go blurry.
 		float close = ( 1.0 - smoothstep( 5.0, 15.0, vViewPosition.z ) ) * ${(opts.close ?? 0).toFixed(2)};
@@ -544,8 +544,8 @@ const STONE: SurfaceProgram = {
   key: 'stone', lite: LITE.stone,
   surface: WRAP('masonry', { gain: [1.7, 1.66, 1.6], relief: 1.1, close: 0.6 }) + 'skRough = mix( skRough, 1.0, 0.45 );',
 };
-const BARK: SurfaceProgram = { key: 'bark', lite: LITE.bark, surface: WRAP('bark', { gain: [1, 1, 1], relief: 1.2 }) };
-const WOOD: SurfaceProgram = { key: 'wood', lite: LITE.wood, surface: WRAP('planks', { gain: [1.35, 1.32, 1.28], relief: 1.0 }) + 'skRough = mix( skRough, 1.0, 0.25 );' };
+const BARK: SurfaceProgram = { key: 'bark', lite: LITE.bark, surface: WRAP('bark', { gain: [1.15, 1.15, 1.15], floor: 0.62, relief: 1.2 }) };
+const WOOD: SurfaceProgram = { key: 'wood', lite: LITE.wood, surface: WRAP('planks', { gain: [1.35, 1.32, 1.28], floor: 0.55, relief: 1.0 }) + 'skRough = mix( skRough, 1.0, 0.25 );' };
 const SNOW: SurfaceProgram = {
   key: 'snow', lite: LITE.snow,
   surface: /* glsl */ `

@@ -294,7 +294,7 @@ vec3 skSoil( vec3 scan, int soil ) {
 };
 
 /** A scan around a prop. The tint is worked out per vertex, as in WRAP in materials.ts. */
-const wrap = (name: Name, o: { gain?: number; relief: number; rough: number; extra?: string; vertex?: string }): Partial<SurfaceProgram> => ({
+const wrap = (name: Name, o: { gain?: number; relief: number; rough: number; floor?: number; extra?: string; vertex?: string }): Partial<SurfaceProgram> => ({
   vertexMain: /* glsl */ `
 	{
 		#ifdef USE_INSTANCING_COLOR
@@ -302,7 +302,7 @@ const wrap = (name: Name, o: { gain?: number; relief: number; rough: number; ext
 		#endif
 		vec3 tint = vTint.rgb * ${(o.gain ?? 1).toFixed(3)};
 		float luma = dot( tint, vec3( 0.3, 0.6, 0.1 ) );
-		vTint.rgb = mix( vec3( luma ), tint, 0.6 ) * min( 1.0, 1.3 / max( luma, 1e-3 ) );
+		vTint.rgb = mix( vec3( luma ), tint, 0.6 ) * clamp( 1.0, ${(o.floor ?? 0).toFixed(2)} / max( luma, 1e-3 ), 1.3 / max( luma, 1e-3 ) );
 		${o.vertex ?? ''}
 	}
   `,
@@ -333,8 +333,8 @@ export const LITE: Record<string, Partial<SurfaceProgram>> = {
     vertex: 'float patch_ = 0.5 + 0.5 * sin( dot( vObjPos, vec3( 2.1, 1.3, 1.7 ) ) ) * sin( vObjPos.x * 1.1 - vObjPos.z * 1.9 ); vTint.rgb *= mix( vec3( 1.0 ), mix( vec3( 1.02 ), vec3( 0.72, 0.75, 0.62 ), patch_ * smoothstep( 0.1, 0.75, skN.y ) ), skNoiseAmt );',
   }),
   stone: wrap('masonry', { gain: 1.6, relief: 1.0, rough: 0.8 }),
-  bark: wrap('bark', { relief: 1.1, rough: 0.92 }),
-  wood: wrap('planks', { gain: 1.3, relief: 0.9, rough: 0.78 }),
+  bark: wrap('bark', { gain: 1.15, floor: 0.62, relief: 1.1, rough: 0.92 }),
+  wood: wrap('planks', { gain: 1.3, floor: 0.55, relief: 0.9, rough: 0.78 }),
   snow: {
     surface: /* glsl */ `
 	vec4 c = texture( tScanColor, vec3( skFlat( vObjPos ) * ${(1 / metres('snow')).toFixed(4)}, ${at('snow')}.0 ) );
