@@ -1,145 +1,285 @@
 /**
- * PLACEHOLDER world: one strip of noisy terrain with a valley down the middle
- * and no scenery. The world owner replaces the internals (chunks, biomes,
- * props, water, weather) while keeping `createWorld` and the WorldApi contract.
+ * The world: a seeded Himalayan valley climbing to a pass, and the base camp.
+ *
+ *   sites.ts     where crossings, cliffs, ruins, lakes, fires and caves go
+ *   terrain.ts   the height table and every ground query
+ *   layout.ts    props, buildings, colliders, features and spawn points
+ *   shading.ts   albedo, snow / rock / wetness and baked occlusion
+ *   ground.ts    chunked terrain meshes with levels of detail
+ *   scenery.ts   instanced props, grass, buildings, fire
+ *   water.ts, backdrop.ts, weather.ts, collision.ts
+ *
+ * Everything up to layout.ts is plain maths and runs without WebGL.
  */
 import * as THREE from 'three';
-import { CLIMB_PER_STAGE, CORRIDOR_HALF_WIDTH, STAGE_LENGTH } from '../core/constants';
-import { Noise2D, smoothstep } from '../core/noise';
-import { Rng } from '../core/rng';
-import type { BiomeId, GameContext, RunPlan, SpawnKind, SurfaceKind, WeatherState, WorldApi, WorldFeature } from '../core/types';
+import { CORRIDOR_HALF_WIDTH } from '../core/constants';
+import { smoothstep } from '../core/noise';
+import type { EnvironmentState, GameContext, RunPlan, SpawnKind, SurfaceKind, WorldApi, WorldFeature } from '../core/types';
+import { buildBackdrop, placeBackdrop } from './backdrop';
+import { Ground } from './ground';
+import { LayoutBuilder, findSpawnPoints, type Layout } from './layout';
+import { Scenery, SceneryLibrary } from './scenery';
+import { TerrainField } from './terrain';
+import type { TerrainSpec } from './sites';
+import { buildIce, buildWater, type WaterPiece } from './water';
+import { WeatherSystem } from './weather';
+
+/** Longest stretch of work between frames while building, in milliseconds. */
+const SLICE_MS = 24;
+/** Terrain finished before `buildRun` resolves; the rest streams in. */
+const READY_AHEAD = 150;
+const CAMP_HOUR = 6.9;
+
+interface Built {
+  field: TerrainField;
+  layout: Layout;
+  ground: Ground;
+  scenery: Scenery;
+  water: WaterPiece[];
+  ice: THREE.Mesh[];
+  backdrop: THREE.Mesh | null;
+}
+
+const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 export function createWorld(ctx: GameContext): WorldApi {
   const root = new THREE.Group();
   root.name = 'world';
-  let noise = new Noise2D(1);
-  let plan: RunPlan | null = null;
-  let seed = 1;
   const features: WorldFeature[] = [];
-  const weather: WeatherState = { kind: 'clear', intensity: 0, wind: { x: 1, z: 0 }, temperature: 2, visibility: 420 };
   const bounds = { minZ: -20, maxZ: 60, halfWidth: CORRIDOR_HALF_WIDTH };
+  const weather = new WeatherSystem();
+  const origin = new THREE.Vector3();
+  const anchor = new THREE.Vector3();
+  let library: SceneryLibrary | null = null;
+  let light: THREE.PointLight | null = null;
+  let built: Built | null = null;
+  let ticket = 0;
+  let workZ = 0;
 
-  const pathCenterX = (z: number) => (plan ? Math.sin(z * 0.012) * 18 + Math.sin(z * 0.031 + 1.7) * 6 : 0);
+  // -------------------------------------------------------------- environment
 
-  const heightAt = (x: number, z: number) => {
-    if (!plan) return noise.fbm(x * 0.02, z * 0.02, 3) * 1.5;
-    const lateral = Math.abs(x - pathCenterX(z));
-    const walls = smoothstep(14, CORRIDOR_HALF_WIDTH + 30, lateral) * 70;
-    const climb = (z / STAGE_LENGTH) * CLIMB_PER_STAGE;
-    return climb + walls + noise.fbm(x * 0.015, z * 0.015, 4) * 6 * (0.3 + walls / 70);
+  const environment: EnvironmentState = { timeOfDay: 8, weather: weather.state, biome: 'camp' };
+  const sent = { hour: -1, intensity: -1, visibility: -1, windX: 0, windZ: 0, kind: '', biome: '', age: 0 };
+
+  const sendEnvironment = (force: boolean, dt = 0) => {
+    const s = weather.state;
+    sent.age += dt;
+    if (!force) {
+      if (sent.age < 0.12) return;
+      const moved =
+        Math.abs(sent.hour - weather.timeOfDay) > 0.008 ||
+        Math.abs(sent.intensity - s.intensity) > 0.008 ||
+        Math.abs(sent.visibility / s.visibility - 1) > 0.012 ||
+        Math.abs(sent.windX - s.wind.x) + Math.abs(sent.windZ - s.wind.z) > 0.35 ||
+        sent.kind !== s.kind || sent.biome !== weather.biome;
+      if (!moved) return;
+    }
+    sent.age = 0;
+    sent.hour = weather.timeOfDay;
+    sent.intensity = s.intensity;
+    sent.visibility = s.visibility;
+    sent.windX = s.wind.x;
+    sent.windZ = s.wind.z;
+    sent.kind = s.kind;
+    sent.biome = weather.biome;
+    environment.timeOfDay = weather.timeOfDay;
+    environment.biome = weather.biome;
+    ctx.render.setEnvironment(environment);
   };
 
-  const biomeAt = (_x: number, z: number): BiomeId => {
-    if (!plan) return 'camp';
-    const index = Math.min(plan.stages.length - 1, Math.max(0, Math.floor(z / STAGE_LENGTH)));
-    return plan.stages[index].biome;
-  };
+  // ----------------------------------------------------------------- building
 
   const clear = () => {
-    for (const child of [...root.children]) {
-      root.remove(child);
-      const mesh = child as THREE.Mesh;
-      mesh.geometry?.dispose();
-    }
+    ticket++;
     features.length = 0;
+    if (!built) return;
+    const { ground, scenery, water, ice, backdrop } = built;
+    ground.dispose();
+    scenery.dispose();
+    for (const piece of water) {
+      piece.object.removeFromParent();
+      piece.geometry.dispose();
+      // The renderer may have wrapped the surface or built its own copies.
+      const seen = new Set<THREE.Material>();
+      piece.object.traverse((node) => {
+        const mesh = node as THREE.Mesh;
+        mesh.geometry?.dispose();
+        for (const m of Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []) seen.add(m);
+      });
+      (piece.object as THREE.Object3D & { dispose?: () => void }).dispose?.();
+      for (const material of seen) material.dispose();
+    }
+    for (const mesh of ice) mesh.geometry.dispose();
+    backdrop?.geometry.dispose();
+    root.clear();
+    if (light) root.add(light);
+    built = null;
   };
 
-  const buildStrip = (minZ: number, maxZ: number, halfWidth: number) => {
-    const width = halfWidth * 2;
-    const depth = maxZ - minZ;
-    const segX = Math.round(width / 4);
-    const segZ = Math.round(depth / 4);
-    const geometry = new THREE.PlaneGeometry(width, depth, segX, segZ);
-    geometry.rotateX(-Math.PI / 2);
-    geometry.translate(0, 0, (minZ + maxZ) / 2);
-    const position = geometry.attributes.position as THREE.BufferAttribute;
-    const colors = new Float32Array(position.count * 3);
-    const color = new THREE.Color();
-    for (let i = 0; i < position.count; i++) {
-      const x = position.getX(i);
-      const z = position.getZ(i);
-      const y = heightAt(x, z);
-      position.setY(i, y);
-      const biome = biomeAt(x, z);
-      color.set(biome === 'glacier' ? 0xe8eef5 : biome === 'ruins' ? 0x8f8a78 : biome === 'forest' ? 0x3e5f34 : 0x5f7d42);
-      colors.set([color.r, color.g, color.b], i * 3);
+  const build = async (spec: TerrainSpec): Promise<boolean> => {
+    clear();
+    const mine = ticket;
+    let sliceEnd = performance.now() + SLICE_MS;
+    /** Gives the browser a frame when the slice is used up. False if a newer build took over. */
+    const breathe = async () => {
+      if (performance.now() < sliceEnd) return true;
+      await nextTask();
+      sliceEnd = performance.now() + SLICE_MS;
+      return mine === ticket;
+    };
+
+    library ??= new SceneryLibrary(ctx);
+    if (!light && ctx.render.tier !== 'low') {
+      // One light for whichever fire is nearest: a constant count keeps shaders from recompiling.
+      light = new THREE.PointLight(0xff8a3c, 0, 16, 1.8);
+      root.add(light);
     }
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geometry.computeVertexNormals();
-    const mesh = new THREE.Mesh(geometry, ctx.render.materials.terrain());
-    mesh.receiveShadow = true;
-    root.add(mesh);
+
+    const field = new TerrainField(spec);
+    for (let r = 0; r < field.rows; r++) {
+      field.fillRow(r);
+      if (!(await breathe())) return false;
+    }
+    field.finish();
+
+    const dresser = new LayoutBuilder(field);
+    for (const step of dresser.run()) {
+      void step;
+      if (!(await breathe())) return false;
+    }
+    const { layout } = dresser;
+
+    const scenery = new Scenery(ctx, library, field, layout, light);
+    for (const step of scenery.build()) {
+      void step;
+      if (!(await breathe())) {
+        scenery.dispose();
+        return false;
+      }
+    }
+
+    const ground = new Ground(field, layout.shade, ctx.render.materials.terrain(), () => ctx.render.tier);
+    ground.begin(0);
+    while (!ground.work(SLICE_MS, 0, READY_AHEAD)) {
+      await nextTask();
+      if (mine !== ticket) {
+        ground.dispose();
+        scenery.dispose();
+        return false;
+      }
+    }
+
+    const waters = new THREE.Group();
+    waters.name = 'water';
+    const water = buildWater(ctx, field, waters);
+    const ice = buildIce(ctx, field, waters);
+    const segments = ctx.render.tier === 'low' ? 110 : ctx.render.tier === 'medium' ? 170 : 240;
+    const backdrop = spec.flat ? null : buildBackdrop(spec.seed, library.backdrop, segments, spec.camp === true);
+    root.add(ground.group, scenery.group, waters);
+    if (backdrop) root.add(backdrop);
+    built = { field, layout, ground, scenery, water, ice, backdrop };
+    features.push(...layout.features);
+    workZ = 0;
+    return true;
   };
+
+  const isFlat = () => !ctx.render.isLayerEnabled('proceduralNoise');
 
   const api: WorldApi = {
     root,
     features,
-    weather,
+    weather: weather.state,
     bounds,
+
     init() {
       ctx.render.scene.add(root);
     },
-    async buildRun(next) {
-      clear();
-      plan = next;
-      seed = next.seed;
-      noise = new Noise2D(seed);
-      bounds.minZ = 0;
-      bounds.maxZ = next.length;
-      buildStrip(-40, next.length + 60, CORRIDOR_HALF_WIDTH + 60);
-      for (const stage of next.stages) {
-        const z = stage.zEnd - 8;
-        const x = pathCenterX(z);
-        features.push({
-          kind: stage.index === next.stages.length - 1 ? 'shrine' : 'gate',
-          position: new THREE.Vector3(x, heightAt(x, z), z),
-          radius: 6,
-          stageIndex: stage.index,
-        });
-      }
+
+    async buildRun(plan: RunPlan) {
+      const done = await build({ seed: plan.seed, stages: plan.stages, length: plan.length, flat: isFlat() });
+      if (!done) return;
+      bounds.minZ = -2;
+      bounds.maxZ = plan.length;
+      bounds.halfWidth = CORRIDOR_HALF_WIDTH;
+      weather.begin(plan.stages, plan.seed);
+      sendEnvironment(true);
+      ctx.events.emit('weather:changed', { weather: weather.state });
+      api.update(0, anchor.set(api.pathCenterX(6), api.heightAt(api.pathCenterX(6), 6), 6));
     },
+
     async buildCamp() {
-      clear();
-      plan = null;
-      noise = new Noise2D(7);
-      bounds.minZ = -40;
+      const done = await build({ seed: 20, stages: [], length: 0, camp: true, flat: isFlat() });
+      if (!done) return;
+      bounds.minZ = -30;
       bounds.maxZ = 40;
-      buildStrip(-80, 80, 80);
-      features.push({ kind: 'campfire', position: new THREE.Vector3(0, heightAt(0, 0), 0), radius: 2, stageIndex: 0 });
+      bounds.halfWidth = 30;
+      weather.begin([], 20, { hour: CAMP_HOUR });
+      sendEnvironment(true);
+      ctx.events.emit('weather:changed', { weather: weather.state });
+      api.update(0);
     },
+
     clear,
-    update() {},
-    heightAt,
+
+    update(dt, focus) {
+      if (!built) return;
+      const at = focus ?? origin;
+      const { field, ground, scenery, water, backdrop } = built;
+      const { camera } = ctx.render;
+
+      // Streaming: re-sort the queue when the hero has moved on, then spend a small slice.
+      if (Math.abs(at.z - workZ) > 40) {
+        workZ = at.z;
+        ground.begin(at.z);
+      }
+      ground.work(3, at.z);
+      ground.update(at.z, camera);
+      scenery.update(dt, at);
+      const reach = ctx.render.tier === 'low' ? 150 : 300;
+      for (let i = 0; i < water.length; i++) water[i].object.visible = water[i].z0 < at.z + reach && water[i].z1 > at.z - 90;
+      if (backdrop) {
+        // On the pass the climb is over, so the peaks sink to where a level view expects them.
+        const { camp, length } = field.spec;
+        const sink = camp ? 0 : 135 * smoothstep(length - 170, length - 20, at.z);
+        placeBackdrop(backdrop, anchor.set(at.x, field.trailAt(at.z) - sink, at.z), camera);
+      }
+
+      if (weather.update(dt, at.z)) ctx.events.emit('weather:changed', { weather: weather.state });
+      sendEnvironment(false, dt);
+    },
+
+    heightAt: (x, z) => (built ? built.field.heightAt(x, z) : 0),
+
     normalAt(x, z, out) {
+      if (!built) return out.set(0, 1, 0);
       const e = 0.5;
-      out.set(heightAt(x - e, z) - heightAt(x + e, z), 2 * e, heightAt(x, z - e) - heightAt(x, z + e));
+      const { field } = built;
+      out.set(field.heightAt(x - e, z) - field.heightAt(x + e, z), 2 * e, field.heightAt(x, z - e) - field.heightAt(x, z + e));
       return out.normalize();
     },
-    surfaceAt(x, z): SurfaceKind {
-      const biome = biomeAt(x, z);
-      return biome === 'glacier' ? 'snow' : biome === 'ruins' ? 'stone' : 'grass';
-    },
-    waterDepthAt: () => 0,
-    biomeAt,
-    pathCenterX,
-    resolveCollision: () => false,
+
+    surfaceAt: (x, z): SurfaceKind => (built ? built.field.surfaceAt(x, z) : 'grass'),
+    waterDepthAt: (x, z) => (built ? built.field.waterDepthAt(x, z) : 0),
+    biomeAt: (_x, z) => (built ? built.field.biomeAt(z) : 'camp'),
+    pathCenterX: (z) => (built ? built.field.pathCenterX(z) : 0),
+    resolveCollision: (position, radius) => (built ? built.layout.colliders.resolve(position, radius) : false),
+
     getSpawnPoints(kind: SpawnKind, stageIndex: number, count: number) {
-      const rng = new Rng(seed).fork(`${kind}:${stageIndex}`);
-      const points: THREE.Vector3[] = [];
-      const zStart = stageIndex * STAGE_LENGTH;
-      for (let i = 0; i < count; i++) {
-        const z = zStart + 30 + ((i + rng.next()) / count) * (STAGE_LENGTH - 60);
-        const spread = kind === 'onPath' ? 4 : 22;
-        const x = pathCenterX(z) + rng.range(-spread, spread);
-        points.push(new THREE.Vector3(x, heightAt(x, z), z));
-      }
-      return points;
+      return built ? findSpawnPoints(built.field, built.layout, kind, stageIndex, count) : [];
     },
+
     setWeather(kind, intensity) {
-      weather.kind = kind;
-      weather.intensity = intensity;
-      ctx.events.emit('weather:changed', { weather });
+      weather.force(kind, intensity);
+    },
+
+    dispose() {
+      clear();
+      root.removeFromParent();
+      light?.dispose();
+      library?.dispose();
+      library = null;
     },
   };
   return api;
 }
+

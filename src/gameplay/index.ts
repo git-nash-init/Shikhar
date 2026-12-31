@@ -1,84 +1,447 @@
 /**
- * PLACEHOLDER gameplay: vitals, a run plan, a few creatures on the trail and a
- * summit trigger. The gameplay owner replaces the internals (obstacles, items,
- * tools, spawn director, progression) while keeping `createGameplay` and the
- * GameplayApi contract.
+ * The rules of a run: vitals and damage, obstacles, items, tools, creatures
+ * waves, score and progression. The pure rules live in the neighbouring files
+ * (plan, vitals, layout, scoring, upgrades); this file connects them to the game.
  */
 import * as THREE from 'three';
-import { CHARACTERS, ROUTES, STAGE_LENGTH, getCharacterDef, getRouteDef } from '../core/constants';
-import { hash32, hashString } from '../core/rng';
+import { getCharacterDef } from '../core/constants';
+import { clamp } from '../core/noise';
+import { hash32 } from '../core/rng';
 import type {
   CharacterId,
   DamageSource,
   GameContext,
   GameplayApi,
-  MetaApi,
-  RouteId,
+  ItemKind,
+  JournalPageDef,
   RunOutcome,
   RunPlan,
   RunResult,
   RunStatus,
-  WeatherKind,
 } from '../core/types';
+import { BOSS_STONES, CREATURE_STONES, TOOLS, VITALS, isNatural } from './balance';
+import { HazardField } from './hazards';
+import type { HazardWorld } from './hazards/hazard';
+import { downstream, pushAlong } from './hazards/traps';
+import { ItemField } from './items';
+import { findShrine, planLayout, planTestLayout, type RunLayout } from './layout';
+import { createMeta } from './meta';
+import { buildRunPlan, dailySeed, dayKeyUtc } from './plan';
+import { bankRun } from './scoring';
+import { Spawner } from './spawner';
+import { registerStrings } from './strings';
+import { ToolEffects } from './toolEffects';
+import { upgradeEffects, type UpgradeEffects } from './upgrades';
+import { fallDamage, mercyAfter, resolveDamage, spendStamina, stepStamina, warmthLoss, type StaminaState } from './vitals';
+import { Visuals, WarningMarks } from './visuals';
 
-function dayKeyUtc(): string {
-  return new Date().toISOString().slice(0, 10);
+function emptyResult(outcome: RunOutcome, characterId: CharacterId): RunResult {
+  return {
+    outcome, routeId: 'route1', seed: 0, daily: false, characterId, elapsed: 0, distance: 0, progress: 0, stageReached: 0,
+    stones: 0, relics: 0, kills: 0, journalPages: [], score: 0, isBest: false, newUnlocks: [],
+  };
 }
 
 export function createGameplay(ctx: GameContext): GameplayApi {
+  const meta = createMeta(ctx);
   let run: RunStatus | null = null;
+  let layout: RunLayout | null = null;
+  let effects: UpgradeEffects = upgradeEffects({});
+  let perk = getCharacterDef('tara').perk;
+  let cause: DamageSource | undefined;
   let summitSent = false;
+  let ropeUsed = false;
+  let page: JournalPageDef | null = null;
+  let mercyUntil = 0;
+  let shieldUntil = 0;
+  let freezeDebt = 0;
+  let drownDebt = 0;
+  let oilLeft = 0;
+  let stoneCarry = 0;
+  let flareReady = 0;
+  let teaReady = 0;
+  let toastQuiet = 0;
+  let coldWarned = false;
+  let weatherCheck = 0;
+  let safeTimer = 0;
+  let hazardTest = false;
+  const stamina: StaminaState = { delay: 0 };
+  const usedFires = new Set<number>();
+  const shrine = { x: 0, z: 0, radius: 8, known: false };
 
-  const isRouteUnlocked = (id: RouteId) => {
-    const requires = getRouteDef(id).requires;
-    return requires === null || ctx.save.data.summitedRoutes.includes(requires);
+  const safe = new THREE.Vector3();
+  const flow = new THREE.Vector2();
+  const impulse = new THREE.Vector3();
+  /** Carries the hero out of a crack, a hole or a river over a moment instead of teleporting. */
+  const pull = { active: false, time: 0, length: 0.6, from: new THREE.Vector3(), to: new THREE.Vector3() };
+
+  let visuals: Visuals | null = null;
+  let marks: WarningMarks | null = null;
+  let hazards: HazardField | null = null;
+  let items: ItemField | null = null;
+  let tools: ToolEffects | null = null;
+  const spawner = new Spawner(ctx);
+  const root = new THREE.Group();
+  root.name = 'gameplay';
+
+  const now = () => ctx.clock.now;
+  const toast = (key: string, quiet = 2.5) => {
+    if (now() < toastQuiet) return;
+    toastQuiet = now() + quiet;
+    ctx.events.emit('ui:toast', { key });
+  };
+  const nearFire = (extra: number): number => {
+    const p = ctx.player.position;
+    for (let i = 0; i < ctx.world.features.length; i++) {
+      const f = ctx.world.features[i];
+      if (f.kind !== 'campfire' && f.kind !== 'shrine') continue;
+      if (Math.hypot(p.x - f.position.x, p.z - f.position.z) < f.radius + extra) return i;
+    }
+    return -1;
   };
 
-  const meta: MetaApi = {
-    listUpgrades: () => [],
-    buyUpgrade: () => false,
-    listRoutes: () =>
-      ROUTES.map((route) => ({
-        id: route.id,
-        unlocked: isRouteUnlocked(route.id),
-        lockKey: isRouteUnlocked(route.id) ? undefined : 'route.locked',
-        bestScore: ctx.save.data.stats.bestScore[route.id] ?? 0,
-        summits: ctx.save.data.stats.summitsByRoute[route.id] ?? 0,
-        difficulty: route.difficulty,
-        biomes: route.biomes,
-      })),
-    listCharacters: () =>
-      CHARACTERS.map((character) => ({
-        id: character.id,
-        unlocked: ctx.save.data.unlockedCharacters.includes(character.id),
-        cost: character.cost,
-        selected: ctx.save.data.selectedCharacter === character.id,
-      })),
-    unlockCharacter(id) {
-      const data = ctx.save.data;
-      const cost = getCharacterDef(id).cost;
-      if (data.unlockedCharacters.includes(id) || data.stones < cost) return false;
-      data.stones -= cost;
-      data.unlockedCharacters.push(id);
-      ctx.save.commit();
-      ctx.events.emit('meta:changed', {});
-      return true;
+  // ------------------------------------------------------------- damage
+
+  const applyDamage = (amount: number, source: DamageSource, from?: THREE.Vector3): number => {
+    const dealt = resolveDamage(amount, source, {
+      hasRun: run !== null,
+      down: run?.down ?? true,
+      god: ctx.debug.god,
+      invulnerable: ctx.player.invulnerable,
+      now: now(),
+      mercyUntil,
+      shieldUntil,
+      armour: effects.armour,
+    });
+    if (dealt <= 0 || !run) return 0;
+    const v = ctx.vitals;
+    v.health = Math.max(0, v.health - dealt);
+    if (v.health < 0.01) v.health = 0;
+    mercyUntil = mercyAfter(source, now(), mercyUntil);
+    if (source === 'wraith') v.warmth = Math.max(0, v.warmth - VITALS.wraithChill);
+    ctx.events.emit('player:damaged', { amount: dealt, source, healthAfter: v.health, from });
+    if (v.health <= 0) {
+      run.down = true;
+      cause = source;
+      setLantern(false);
+      ctx.events.emit('player:died', { cause: source });
+    }
+    return dealt;
+  };
+
+  const startPull = (to: THREE.Vector3, seconds: number) => {
+    pull.active = true;
+    pull.time = 0;
+    pull.length = seconds;
+    // Nothing may bite while the hero cannot answer.
+    shieldUntil = Math.max(shieldUntil, now() + seconds + 0.5);
+    pull.from.copy(ctx.player.position);
+    pull.to.copy(to);
+    ctx.player.velocity.set(0, 0, 0);
+    ctx.player.setControlEnabled(false);
+  };
+
+  /** Falls hurt; a fatal one is forgiven once per run when the hero carries a rope. */
+  const applyFall = (amount: number, source: DamageSource, exit: THREE.Vector3 | null): void => {
+    if (!run || run.down) return;
+    const protectedNow = ctx.debug.god || now() < shieldUntil;
+    const fatal = amount * (isNatural(source) ? 1 : 1 - effects.armour) >= ctx.vitals.health;
+    if (!protectedNow && fatal && !ropeUsed && run.tools.rope > 0) {
+      ropeUsed = true;
+      run.tools.rope = 0;
+      items?.removeKind('rope');
+      startPull(exit ?? safe, 0.9);
+      ctx.events.emit('item:used', { kind: 'rope' });
+      toastQuiet = 0;
+      toast('toast.ropeSaved', 4);
+      return;
+    }
+    applyDamage(amount, source);
+    if (exit) startPull(exit, 0.6);
+  };
+
+  // ------------------------------------------------------------- tools
+
+  const setLantern = (on: boolean) => {
+    if (!run || run.lanternOn === on) return;
+    run.lanternOn = on;
+    ctx.creatures.setLantern(on, TOOLS.lanternRadius);
+  };
+
+  const useFlare = () => {
+    if (!run || now() < flareReady) return;
+    if (run.tools.flare <= 0) return toast('toast.noFlares');
+    flareReady = now() + TOOLS.cooldown;
+    run.tools.flare--;
+    ctx.creatures.scare(ctx.player.position, TOOLS.flareRadius, TOOLS.flareSeconds);
+    tools?.igniteFlare(ctx.player.position);
+    ctx.events.emit('item:used', { kind: 'flare' });
+  };
+
+  const useTea = () => {
+    if (!run || now() < teaReady) return;
+    if (run.tools.tea <= 0) return toast('toast.noTea');
+    const v = ctx.vitals;
+    if (v.warmth > v.maxWarmth * 0.97 && v.health > v.maxHealth * 0.99) return toast('toast.teaNotNeeded');
+    teaReady = now() + TOOLS.cooldown;
+    run.tools.tea--;
+    v.warmth = Math.min(v.maxWarmth, v.warmth + TOOLS.teaWarmth);
+    api.healPlayer(TOOLS.teaHealth);
+    impulse.copy(ctx.player.position).y += 1.2;
+    ctx.render.spawnParticles('heal', impulse, { count: 12 });
+    ctx.events.emit('item:used', { kind: 'tea' });
+  };
+
+  const useLantern = () => {
+    if (!run) return;
+    if (run.lanternOn) return setLantern(false);
+    if (oilLeft <= 0) return toast('toast.noOil');
+    setLantern(true);
+    ctx.events.emit('item:used', { kind: 'lantern' });
+  };
+
+  /** Resting at a campfire: once per fire, a deep breath of warmth and a little health. */
+  const useInteract = () => {
+    const fire = nearFire(2.5);
+    if (fire < 0 || usedFires.has(fire) || ctx.world.features[fire].kind !== 'campfire') return;
+    usedFires.add(fire);
+    ctx.vitals.warmth = Math.min(ctx.vitals.maxWarmth, ctx.vitals.warmth + 35);
+    api.healPlayer(10);
+    toast('toast.rested');
+  };
+
+  const readTools = () => {
+    const { input } = ctx;
+    if (input.consume('flare')) useFlare();
+    if (input.consume('tea')) useTea();
+    if (input.consume('lantern')) useLantern();
+    if (input.consume('interact')) useInteract();
+  };
+
+  // ------------------------------------------------------------- items
+
+  const refill = (tool: 'flare' | 'tea' | 'rope', cap: number): boolean => {
+    if (!run) return false;
+    if (run.tools[tool] >= cap) {
+      toast('toast.bagFull', 4);
+      return false;
+    }
+    run.tools[tool]++;
+    return true;
+  };
+
+  const collect = (kind: ItemKind, amount: number, position: THREE.Vector3): boolean => {
+    if (!run) return false;
+    let given = amount;
+    switch (kind) {
+      case 'herb':
+        if (ctx.vitals.health >= ctx.vitals.maxHealth) return false;
+        api.healPlayer(TOOLS.herbHealth);
+        ctx.render.spawnParticles('heal', position, { count: 14 });
+        break;
+      case 'tea':
+        if (!refill('tea', effects.teaCap)) return false;
+        break;
+      case 'flare':
+        if (!refill('flare', effects.flareCap)) return false;
+        break;
+      case 'rope':
+        if (ropeUsed || !refill('rope', 1)) return false;
+        toast('toast.gotRope');
+        break;
+      case 'lanternOil':
+        if (run.tools.lantern >= effects.oilCap) {
+          toast('toast.bagFull', 4);
+          return false;
+        }
+        oilLeft += TOOLS.oilSeconds;
+        run.tools.lantern = Math.ceil(oilLeft / TOOLS.oilSeconds);
+        break;
+      case 'stone':
+        // Whole stones only; the lucky charm's fractions carry over.
+        stoneCarry += amount * effects.stoneBonus;
+        given = Math.floor(stoneCarry + 1e-6);
+        stoneCarry -= given;
+        run.stones += given;
+        break;
+      case 'relic':
+        run.relics++;
+        ctx.render.spawnParticles('sparks', position, { count: 18 });
+        toast('toast.gotRelic', 3);
+        break;
+      case 'journalPage':
+        if (page && !run.journalPages.includes(page.id)) run.journalPages.push(page.id);
+        toast('toast.gotPage', 3);
+        break;
+    }
+    ctx.events.emit('item:collected', { kind, amount: given, position: position.clone() });
+    return true;
+  };
+
+  /** The first page of this route that the player has not read yet. */
+  const nextPage = (plan: RunPlan): JournalPageDef | null => {
+    const found = ctx.save.data.journal;
+    return ctx.content.getJournalPages().find((p) => p.routeId === plan.routeId && !found.includes(p.id)) ?? null;
+  };
+
+  // ------------------------------------------------------------- obstacles
+
+  const hazardWorld: HazardWorld = {
+    ctx,
+    get visuals() {
+      return visuals!;
     },
-    selectCharacter(id) {
-      if (!ctx.save.data.unlockedCharacters.includes(id)) return;
-      ctx.save.data.selectedCharacter = id;
-      ctx.save.commit();
-      ctx.events.emit('meta:changed', {});
+    get marks() {
+      return marks!;
     },
-    getDaily() {
-      const dayKey = dayKeyUtc();
-      const seed = hashString(`daily:${dayKey}`);
-      const unlocked = ROUTES.filter((route) => isRouteUnlocked(route.id));
-      const routeId = unlocked[seed % unlocked.length].id;
-      const best = ctx.save.data.daily.dayKey === dayKey ? ctx.save.data.daily.bestScore : 0;
-      return { dayKey, seed, routeId, bestScore: best };
+    get heroActive() {
+      return run !== null && !run.down && !pull.active && ctx.flow.state === 'run';
+    },
+    hurt: applyDamage,
+    fallIn: applyFall,
+    chill(amount) {
+      if (!ctx.debug.god) ctx.vitals.warmth = Math.max(0, ctx.vitals.warmth - amount * perk.coldLoss * effects.coldLoss);
+    },
+    drain(amount) {
+      spendStamina(ctx.vitals, stamina, amount);
+    },
+    knock(x, y, z) {
+      if (ctx.debug.god) return;
+      ctx.player.applyImpulse(impulse.set(x, y, z));
     },
   };
+
+  const removeObjects = () => {
+    hazards?.clear();
+    items?.clear();
+    marks?.clear();
+    tools?.end();
+    spawner.clear();
+    layout = null;
+    pull.active = false;
+    usedFires.clear();
+  };
+
+  // ------------------------------------------------------------- per frame
+
+  const updateVitals = (dt: number) => {
+    const v = ctx.vitals;
+    const { player, world } = ctx;
+    const p = player.position;
+    const depth = world.waterDepthAt(p.x, p.z);
+    const wet = p.y < world.heightAt(p.x, p.z) + depth;
+
+    stepStamina(v, stamina, player.state, perk.staminaUse, dt);
+
+    if (wet && depth > VITALS.deepWater) {
+      downstream(ctx, p.x, p.z, flow);
+      let still = false;
+      for (const f of world.features) {
+        if (f.kind === 'lake' && Math.hypot(p.x - f.position.x, p.z - f.position.z) < f.radius + 2) still = true;
+      }
+      if (!still) pushAlong(ctx, flow, 3.2, dt);
+      spendStamina(v, stamina, VITALS.deepWaterStamina * perk.staminaUse * dt);
+      if (v.stamina <= 0) {
+        drownDebt += dt;
+        if (drownDebt >= 1) {
+          drownDebt = 0;
+          applyDamage(VITALS.deepWaterDamage, still ? 'drowning' : 'riverCurrent');
+        }
+      }
+    } else drownDebt = 0;
+
+    if (nearFire(3) >= 0) v.warmth = Math.min(v.maxWarmth, v.warmth + VITALS.campfireWarmth * dt);
+    else if (!ctx.debug.god) {
+      const loss = warmthLoss({
+        weather: world.weather, waterDepth: wet ? depth : 0, lantern: run!.lanternOn, state: player.state, coldLoss: perk.coldLoss * effects.coldLoss,
+      });
+      v.warmth = Math.max(0, v.warmth - loss * dt);
+    }
+    if (v.warmth < v.maxWarmth * 0.25) {
+      if (!coldWarned) toast('toast.freezing', 3);
+      coldWarned = true;
+    } else if (v.warmth > v.maxWarmth * 0.4) coldWarned = false;
+    if (v.warmth <= 0) {
+      // Once a second, so the hit effects do not fire every frame.
+      freezeDebt += dt;
+      if (freezeDebt >= 1 && !player.invulnerable) {
+        applyDamage(VITALS.freezeDamagePerSecond * freezeDebt, 'cold');
+        freezeDebt = 0;
+      }
+    } else freezeDebt = 0;
+
+    if (run && run.lanternOn) {
+      oilLeft = Math.max(0, oilLeft - dt);
+      run.tools.lantern = Math.ceil(oilLeft / TOOLS.oilSeconds);
+      if (oilLeft <= 0) {
+        setLantern(false);
+        toast('toast.lanternEmpty');
+      }
+    }
+  };
+
+  const updateSafeGround = (dt: number) => {
+    safeTimer -= dt;
+    if (safeTimer > 0 || !ctx.player.grounded || !hazards) return;
+    safeTimer = 0.4;
+    const p = ctx.player.position;
+    if (ctx.world.waterDepthAt(p.x, p.z) > 0.4) return;
+    for (const h of hazards.list) {
+      if (h.kind === 'avalanche' || h.kind === 'rockfall') continue;
+      if (Math.hypot(p.x - h.position.x, p.z - h.position.z) < h.place.size + 1) return;
+    }
+    safe.copy(p);
+  };
+
+  const updatePull = (dt: number) => {
+    if (!pull.active) return;
+    pull.time += dt;
+    const t = clamp(pull.time / pull.length, 0, 1);
+    const p = ctx.player.position;
+    const k = t * t * (3 - 2 * t);
+    p.lerpVectors(pull.from, pull.to, k);
+    p.y = Math.max(ctx.world.heightAt(p.x, p.z), p.y);
+    ctx.player.velocity.set(0, 0, 0);
+    if (t >= 1) {
+      pull.active = false;
+      if (run && !run.down && !summitSent && ctx.flow.state === 'run') ctx.player.setControlEnabled(true);
+    }
+  };
+
+  const updateProgress = (dt: number) => {
+    if (!run) return;
+    const { plan } = run;
+    const p = ctx.player.position;
+    run.elapsed += dt;
+    run.distance = clamp(Math.max(run.distance, p.z), 0, plan.length);
+    // Stages only move forward; walking back over the line does not repeat the checkpoint.
+    while (run.stageIndex < plan.stages.length - 1 && p.z >= plan.stages[run.stageIndex].zEnd) {
+      run.stageIndex++;
+      weatherCheck = 6;
+      ctx.events.emit('checkpoint:reached', { index: run.stageIndex });
+      ctx.events.emit('run:stageEntered', { index: run.stageIndex, biome: plan.stages[run.stageIndex].biome });
+    }
+    // The world normally follows the plan's weather by itself; this is only a safety net.
+    if (weatherCheck > 0) {
+      weatherCheck -= dt;
+      const wanted = plan.stages[run.stageIndex].weather;
+      if (weatherCheck <= 0 && ctx.world.weather.kind !== wanted) {
+        ctx.world.setWeather(wanted, wanted === 'clear' ? 0.2 : 0.45 + 0.5 * plan.stages[run.stageIndex].difficulty);
+      }
+    }
+    const reached = shrine.known
+      ? Math.hypot(p.x - shrine.x, p.z - shrine.z) <= shrine.radius || p.z >= plan.length - 1.5
+      : p.z >= plan.length - 10;
+    if (!summitSent && reached) {
+      summitSent = true;
+      run.distance = plan.length;
+      shieldUntil = Infinity;
+      setLantern(false);
+      ctx.events.emit('run:summit', {});
+    }
+  };
+
+  // ------------------------------------------------------------- API
 
   const api: GameplayApi = {
     get run() {
@@ -86,30 +449,41 @@ export function createGameplay(ctx: GameContext): GameplayApi {
     },
     meta,
     createRunPlan(routeId, opts) {
-      const route = getRouteDef(routeId);
       const daily = opts?.daily === true;
-      const seed = daily ? meta.getDaily().seed : (opts?.seed ?? hash32(Date.now() & 0xffffffff, Math.floor(Math.random() * 1e9)));
-      const weathers: WeatherKind[] = ['clear', 'mist', 'snow', 'blizzard'];
-      const stages = route.biomes.map((biome, index) => ({
-        index,
-        biome,
-        zStart: index * STAGE_LENGTH,
-        zEnd: (index + 1) * STAGE_LENGTH,
-        difficulty: Math.min(1, route.difficulty + index * 0.08),
-        weather: weathers[hash32(seed, index) % (biome === 'glacier' ? 4 : 2)],
-        timeOfDay: 8 + index * 3,
-      }));
-      const plan: RunPlan = { seed, routeId, daily, difficulty: route.difficulty, stages, length: stages.length * STAGE_LENGTH };
-      return plan;
+      const seed = daily ? dailySeed(dayKeyUtc()) : (opts?.seed ?? hash32(Date.now() | 0, Math.floor(Math.random() * 0x7fffffff)));
+      return buildRunPlan(routeId, seed >>> 0, daily);
     },
-    startRun(plan, characterId: CharacterId) {
-      const perk = getCharacterDef(characterId).perk;
-      const vitals = ctx.vitals;
-      vitals.maxHealth = perk.maxHealth;
-      vitals.health = vitals.maxHealth;
-      vitals.warmth = vitals.maxWarmth;
-      vitals.stamina = vitals.maxStamina;
+    startRun(plan, characterId) {
+      removeObjects();
+      effects = upgradeEffects(ctx.save.data.upgrades);
+      perk = getCharacterDef(characterId).perk;
+      const v = ctx.vitals;
+      v.maxHealth = perk.maxHealth + effects.bonusHealth;
+      v.maxWarmth = 100;
+      v.maxStamina = 100 + effects.bonusStamina;
+      v.health = v.maxHealth;
+      v.warmth = v.maxWarmth;
+      v.stamina = v.maxStamina;
+      cause = undefined;
       summitSent = false;
+      ropeUsed = false;
+      coldWarned = false;
+      mercyUntil = shieldUntil = flareReady = teaReady = toastQuiet = 0;
+      freezeDebt = drownDebt = stamina.delay = stoneCarry = 0;
+      weatherCheck = 6;
+      safeTimer = 0;
+      oilLeft = effects.oil * TOOLS.oilSeconds;
+      safe.copy(ctx.player.position);
+      page = nextPage(plan);
+
+      const feature = findShrine(ctx.world, plan);
+      shrine.known = feature !== null;
+      if (feature) {
+        shrine.x = feature.position.x;
+        shrine.z = feature.position.z;
+        shrine.radius = Math.max(4, feature.radius) + 1;
+      }
+
       run = {
         plan,
         characterId,
@@ -121,154 +495,153 @@ export function createGameplay(ctx: GameContext): GameplayApi {
         kills: 0,
         journalPages: [],
         revivesUsed: 0,
-        tools: { flare: 2, tea: 1, lantern: 1, rope: 1 },
+        tools: { flare: effects.flares, tea: effects.teas, lantern: effects.oil, rope: 0 },
         lanternOn: false,
         down: false,
       };
-      for (const stage of plan.stages) {
-        const points = ctx.world.getSpawnPoints('onPath', stage.index, 3);
-        for (const point of points) ctx.creatures.spawn(stage.biome === 'glacier' ? 'wraith' : 'wolf', point, { difficulty: stage.difficulty });
-      }
+      ctx.creatures.setLantern(false, TOOLS.lanternRadius);
+
+      layout = hazardTest ? planTestLayout(plan, ctx.world) : planLayout(plan, ctx.world, { hasJournalPage: page !== null });
+      hazards?.build(layout.hazards);
+      items?.build(layout.items);
+      tools?.begin();
+      spawner.begin(layout.encounters);
+
       ctx.events.emit('run:started', { plan, characterId });
       ctx.events.emit('run:stageEntered', { index: 0, biome: plan.stages[0].biome });
     },
-    damagePlayer(amount, source: DamageSource, from?: THREE.Vector3) {
-      if (!run || run.down || ctx.debug.god || ctx.player.invulnerable) return;
-      const vitals = ctx.vitals;
-      vitals.health = Math.max(0, vitals.health - amount);
-      ctx.events.emit('player:damaged', { amount, source, healthAfter: vitals.health, from });
-      if (vitals.health <= 0) {
-        run.down = true;
-        lastCause = source;
-        ctx.events.emit('player:died', { cause: source });
-      }
+    damagePlayer(amount, source, from) {
+      applyDamage(amount, source, from);
     },
     healPlayer(amount) {
-      const vitals = ctx.vitals;
-      const before = vitals.health;
-      vitals.health = Math.min(vitals.maxHealth, vitals.health + amount);
-      if (vitals.health > before) ctx.events.emit('player:healed', { amount: vitals.health - before });
+      if (!run || run.down || !(amount > 0)) return;
+      const v = ctx.vitals;
+      const before = v.health;
+      v.health = Math.min(v.maxHealth, v.health + amount * perk.healing);
+      if (v.health > before) ctx.events.emit('player:healed', { amount: v.health - before });
     },
     canRevive: () => run !== null && run.down && run.revivesUsed < 1,
     revive() {
-      if (!run) return;
+      if (!run || !api.canRevive()) return;
       run.down = false;
       run.revivesUsed++;
-      ctx.vitals.health = ctx.vitals.maxHealth * 0.6;
-      ctx.vitals.warmth = Math.max(ctx.vitals.warmth, ctx.vitals.maxWarmth * 0.6);
-      ctx.vitals.stamina = ctx.vitals.maxStamina;
-      ctx.creatures.scare(ctx.player.position, 20, 6);
+      cause = undefined;
+      const v = ctx.vitals;
+      v.health = v.maxHealth * VITALS.reviveHealth;
+      v.warmth = Math.max(v.warmth, v.maxWarmth * VITALS.reviveWarmth);
+      v.stamina = v.maxStamina;
+      freezeDebt = drownDebt = 0;
+      shieldUntil = now() + VITALS.reviveShield;
+      const p = ctx.player.position;
+      // Never back into the water that took them.
+      if (ctx.world.waterDepthAt(p.x, p.z) > 0.6) p.copy(safe);
+      ctx.creatures.scare(p, 25, 6);
       ctx.events.emit('run:revived', {});
     },
-    finalizeRun(outcome: RunOutcome): RunResult {
-      const data = ctx.save.data;
-      const status = run;
-      if (!status) {
-        return {
-          outcome,
-          routeId: 'route1',
-          seed: 0,
-          daily: false,
-          characterId: data.selectedCharacter,
-          elapsed: 0,
-          distance: 0,
-          progress: 0,
-          stageReached: 0,
-          stones: 0,
-          relics: 0,
-          kills: 0,
-          journalPages: [],
-          score: 0,
-          isBest: false,
-          newUnlocks: [],
-        };
-      }
-      const plan = status.plan;
-      const progress = Math.min(1, status.distance / plan.length);
-      const stones = status.stones + Math.floor(status.distance / 20) + (outcome === 'summit' ? 60 : 0);
-      const score = Math.floor(status.distance + status.kills * 25 + status.relics * 100 + (outcome === 'summit' ? 500 : 0));
-      const previousBest = data.stats.bestScore[plan.routeId] ?? 0;
-      const newUnlocks: string[] = [];
-      data.stones += stones;
-      data.relics += status.relics;
-      data.stats.runs++;
-      data.stats.kills += status.kills;
-      data.stats.totalDistance += status.distance;
-      if (outcome === 'summit') {
-        data.stats.summits++;
-        data.stats.summitsByRoute[plan.routeId] = (data.stats.summitsByRoute[plan.routeId] ?? 0) + 1;
-        if (!data.summitedRoutes.includes(plan.routeId)) {
-          data.summitedRoutes.push(plan.routeId);
-          const next = ROUTES.find((route) => route.requires === plan.routeId);
-          if (next) newUnlocks.push(`route.${next.id}.name`);
-        }
-      } else if (outcome === 'died') data.stats.deaths++;
-      if (score > previousBest) data.stats.bestScore[plan.routeId] = score;
-      if (plan.daily) {
-        const dayKey = dayKeyUtc();
-        if (data.daily.dayKey !== dayKey) data.daily = { dayKey, bestScore: 0 };
-        data.daily.bestScore = Math.max(data.daily.bestScore, score);
-      }
-      for (const page of status.journalPages) if (!data.journal.includes(page)) data.journal.push(page);
+    finalizeRun(outcome) {
+      if (!run) return emptyResult(outcome, ctx.save.data.selectedCharacter);
+      setLantern(false);
+      const result = bankRun(ctx.save.data, run, outcome, { cause, stoneBonus: effects.stoneBonus, dayKey: dayKeyUtc() });
       ctx.save.commit();
-      const result: RunResult = {
-        outcome,
-        cause: outcome === 'died' ? lastCause : undefined,
-        routeId: plan.routeId,
-        seed: plan.seed,
-        daily: plan.daily,
-        characterId: status.characterId,
-        elapsed: status.elapsed,
-        distance: status.distance,
-        progress,
-        stageReached: status.stageIndex,
-        stones,
-        relics: status.relics,
-        kills: status.kills,
-        journalPages: [...status.journalPages],
-        score,
-        isBest: score > previousBest,
-        newUnlocks,
-      };
       run = null;
+      removeObjects();
       ctx.events.emit('run:ended', { result });
       ctx.events.emit('meta:changed', {});
       return result;
     },
     clearRun() {
+      setLantern(false);
       run = null;
+      removeObjects();
+      ctx.creatures.clear();
     },
     init() {
-      ctx.events.on('player:attack', (attack) => {
-        ctx.creatures.damageInArc(attack.origin, attack.direction, attack.range, attack.arc, attack.damage);
+      registerStrings(ctx.i18n);
+      hazardTest = typeof location !== 'undefined' && new URLSearchParams(location.search).get('hazardtest') === '1';
+      visuals = new Visuals();
+      marks = new WarningMarks(visuals);
+      hazards = new HazardField(hazardWorld);
+      items = new ItemField(ctx, visuals, {
+        get magnet() {
+          return effects.magnet;
+        },
+        get active() {
+          return hazardWorld.heroActive;
+        },
+        collect,
       });
-      ctx.events.on('creature:died', () => {
-        if (run) run.kills++;
+      tools = new ToolEffects(ctx, visuals);
+      root.add(hazards.root, items.root, marks.mesh, tools.root);
+      ctx.render.scene.add(root);
+
+      const { events } = ctx;
+      const spend = (amount: number) => {
+        if (run && !run.down) spendStamina(ctx.vitals, stamina, amount * perk.staminaUse);
+      };
+      events.on('player:attack', (attack) => {
+        if (!run || run.down) return;
+        spend(VITALS.staminaAttack);
+        ctx.creatures.damageInArc(attack.origin, attack.direction, attack.range, attack.arc, attack.damage * effects.axeDamage);
       });
+      events.on('player:dodge', () => spend(VITALS.staminaDodge));
+      events.on('player:jump', () => spend(VITALS.staminaJump));
+      events.on('player:land', ({ impact }) => {
+        const damage = fallDamage(impact);
+        const p = ctx.player.position;
+        if (damage > 0 && !pull.active && ctx.world.waterDepthAt(p.x, p.z) < 0.8) applyFall(damage, 'fall', null);
+      });
+      events.on('creature:alert', ({ kind }) => {
+        const { bestiary } = ctx.save.data;
+        if (!run || bestiary.includes(kind)) return;
+        bestiary.push(kind);
+        ctx.save.commit();
+      });
+      events.on('creature:died', ({ kind, position }) => {
+        if (!run) return;
+        run.kills++;
+        const boss = kind === 'yeti' && layout?.encounters.some((e) => e.boss && Math.abs(e.z - position.z) < 60) === true;
+        const value = boss ? BOSS_STONES : CREATURE_STONES[kind];
+        if (!items?.drop(position, value)) run.stones += Math.floor(value * effects.stoneBonus);
+      });
+      events.on('hazard:triggered', ({ kind }) => {
+        if (kind === 'avalanche') toast('toast.avalanche', 3);
+        else if (kind === 'riverCurrent') toast('toast.current', 3);
+      });
+
+      if (ctx.debug.enabled && typeof window !== 'undefined') {
+        (window as unknown as Record<string, unknown>).__shikharGameplay = {
+          root, hazards, items, marks, pull,
+          get layout() {
+            return layout;
+          },
+        };
+      }
     },
     update(dt) {
-      if (!run || run.down || ctx.flow.state !== 'run') return;
-      const vitals = ctx.vitals;
-      const player = ctx.player;
-      run.elapsed += dt;
-      run.distance = Math.max(run.distance, player.position.z);
-      const stageIndex = Math.min(run.plan.stages.length - 1, Math.max(0, Math.floor(player.position.z / STAGE_LENGTH)));
-      if (stageIndex !== run.stageIndex) {
-        run.stageIndex = stageIndex;
-        ctx.events.emit('checkpoint:reached', { index: stageIndex });
-        ctx.events.emit('run:stageEntered', { index: stageIndex, biome: run.plan.stages[stageIndex].biome });
+      if (!layout) return;
+      const playing = run !== null && !run.down && ctx.flow.state === 'run';
+      updatePull(dt);
+      if (playing) {
+        readTools();
+        updateProgress(dt);
+        updateVitals(dt);
+        updateSafeGround(dt);
+        spawner.update(dt);
       }
-      if (player.state === 'sprint') vitals.stamina = Math.max(0, vitals.stamina - 12 * dt);
-      else vitals.stamina = Math.min(vitals.maxStamina, vitals.stamina + 9 * dt);
-      const cold = run.plan.stages[stageIndex].biome === 'glacier' ? 1.2 : 0.3;
-      vitals.warmth = Math.max(0, vitals.warmth - cold * getCharacterDef(run.characterId).perk.coldLoss * dt);
-      if (vitals.warmth <= 0) api.damagePlayer(4 * dt, 'cold');
-      if (!summitSent && player.position.z >= run.plan.length - 10) {
-        summitSent = true;
-        ctx.events.emit('run:summit', {});
-      }
+      // Rocks keep rolling and items keep turning while the hero is down.
+      hazards?.update(dt);
+      items?.update(dt);
+      marks?.update(dt);
+      tools?.update(dt, run?.lanternOn ?? false);
+    },
+    dispose() {
+      api.clearRun();
+      root.removeFromParent();
+      items?.dispose();
+      marks?.dispose();
+      tools?.dispose();
+      visuals?.dispose();
     },
   };
-  let lastCause: DamageSource | undefined;
   return api;
 }

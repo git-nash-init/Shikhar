@@ -1,0 +1,107 @@
+/** River and lake surfaces. Shapes follow the same tables as `waterDepthAt`. */
+import * as THREE from 'three';
+import type { GameContext } from '../core/types';
+import { ROW, type TerrainField } from './terrain';
+
+/** One river piece spans this many rows; each has its own mean level for reflections. */
+const PIECE = 24;
+const ACROSS = 6;
+
+export interface WaterPiece { object: THREE.Object3D; geometry: THREE.BufferGeometry; z0: number; z1: number }
+
+/**
+ * Flat across the stream, stepping gently down along it. y is baked into the
+ * vertices; `level` is the mean height of the piece.
+ */
+export function buildWater(ctx: GameContext, field: TerrainField, group: THREE.Group): WaterPiece[] {
+  const pieces: WaterPiece[] = [];
+  const { rows } = field;
+  for (let r0 = 0; r0 + 1 < rows; r0 += PIECE) {
+    const r1 = Math.min(rows - 1, r0 + PIECE);
+    let a = r0;
+    while (a < r1 && field.riverW[a] <= 0.3) a++;
+    let b = r1;
+    while (b > a && field.riverW[b] <= 0.3) b--;
+    if (b - a < 1) continue;
+    const position: number[] = [];
+    const normal: number[] = [];
+    const uv: number[] = [];
+    const index: number[] = [];
+    let level = 0;
+    for (let r = a; r <= b; r++) {
+      const z = field.z0 + r * ROW;
+      const y = field.riverLevel[r];
+      level += y;
+      // Run a little past the water's edge so the bank, not the mesh, draws the shoreline.
+      const half = (field.riverW[r] + 0.8) * field.riverSkew[r];
+      for (let k = 0; k <= ACROSS; k++) {
+        const t = k / ACROSS;
+        position.push(field.pathX[r] + field.riverU[r] + (t - 0.5) * 2 * half, y, z);
+        normal.push(0, 1, 0);
+        uv.push(t, z / 8);
+      }
+    }
+    const n = ACROSS + 1;
+    for (let r = 0; r < b - a; r++) {
+      for (let k = 0; k < ACROSS; k++) {
+        const i = r * n + k;
+        index.push(i, i + n, i + 1, i + 1, i + n, i + n + 1);
+      }
+    }
+    const geometry = toGeometry(position, normal, uv, index);
+    const dx = field.pathX[a] + field.riverU[a] - field.pathX[b] - field.riverU[b];
+    const dz = (a - b) * ROW;
+    const len = Math.hypot(dx, dz);
+    const speed = 1.6;
+    pieces.push(add(ctx, group, geometry, level / (b - a + 1), { x: (dx / len) * speed, z: (dz / len) * speed }, 'river', field.z0 + a * ROW, field.z0 + b * ROW));
+  }
+  return pieces;
+}
+
+function toGeometry(position: number[], normal: number[], uv: number[], index: number[]): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geometry.setIndex(index);
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+function add(ctx: GameContext, group: THREE.Group, geometry: THREE.BufferGeometry, level: number, flow: { x: number; z: number }, kind: 'river' | 'lake', z0: number, z1: number): WaterPiece {
+  const object = ctx.render.createWater({ geometry, level, flow, kind });
+  group.add(object);
+  return { object, geometry, z0, z1 };
+}
+
+/** The frozen lake: an ice sheet whose shoreline is drawn by the snow rising through it. */
+export function buildIce(ctx: GameContext, field: TerrainField, group: THREE.Group): THREE.Mesh[] {
+  return field.sites.lakes.map((lake, k) => {
+    const position: number[] = [];
+    const normal: number[] = [];
+    const uv: number[] = [];
+    const index: number[] = [];
+    const y = field.lakeLevels[k] + 0.03;
+    const cx = field.pathCenterX(lake.z) + lake.u;
+    const rings = 5;
+    const sides = 28;
+    for (let i = 0; i <= rings; i++) {
+      for (let j = 0; j < sides; j++) {
+        const t = (j / sides) * Math.PI * 2;
+        const x = cx + (Math.sin(t) * lake.ru * 1.22 * i) / rings;
+        const z = lake.z + (Math.cos(t) * lake.rz * 1.22 * i) / rings;
+        position.push(x, y, z);
+        normal.push(0, 1, 0);
+        uv.push(x * 0.12, z * 0.12);
+        if (i === rings) continue;
+        const a = i * sides + j;
+        const b = i * sides + ((j + 1) % sides);
+        index.push(a, a + sides, b + sides, a, b + sides, b);
+      }
+    }
+    const mesh = new THREE.Mesh(toGeometry(position, normal, uv, index), ctx.render.materials.ice());
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    return mesh;
+  });
+}

@@ -1,0 +1,324 @@
+/**
+ * Collects shaped body parts into one skinned geometry (one draw call per figure).
+ * Parts are lofts (rings swept along a path), ellipsoids and fur tufts, all with
+ * vertex colours, UVs in tile units and bone weights.
+ */
+import * as THREE from 'three';
+
+export interface Influence {
+  i: [number, number, number, number];
+  w: [number, number, number, number];
+}
+export type Skin = number | ((x: number, y: number, z: number, out: Influence) => void);
+export type Vec = readonly [number, number, number];
+
+export interface Ring {
+  /** Centre of the ring. */
+  c: Vec;
+  /** Half-axes of the ring; the part is swept through the centres. */
+  u: Vec;
+  v: Vec;
+  /** Superellipse power: 2 round, 4 boxy. */
+  p?: number;
+  color: number;
+  /** Brightness multiplier, used for baked creases and undersides. */
+  shade?: number;
+}
+
+/** Ring of a vertical part. */
+export interface RingY {
+  y: number;
+  rx: number;
+  rz: number;
+  cx?: number;
+  cz?: number;
+  p?: number;
+  color: number;
+  shade?: number;
+}
+
+export interface LoftOptions {
+  skin: Skin;
+  segs: number;
+  capStart?: boolean;
+  capEnd?: boolean;
+  /** Angular range for open sheets, in radians. */
+  from?: number;
+  to?: number;
+  /** Moves a finished point, for folds, tilts and asymmetry. */
+  warp?: (p: THREE.Vector3, angle: number, ring: number) => void;
+  /** Overrides the ring colour per vertex; return null to keep it. */
+  tint?: (p: THREE.Vector3, angle: number, ring: number) => number | null;
+}
+
+const color = new THREE.Color();
+const tmp = new THREE.Vector3();
+const TILE = 0.5;
+
+export class MeshBuilder {
+  private pos: number[] = [];
+  private nor: number[] = [];
+  private col: number[] = [];
+  private uv: number[] = [];
+  private si: number[] = [];
+  private sw: number[] = [];
+  private idx: number[] = [];
+  private inf: Influence = { i: [0, 0, 0, 0], w: [1, 0, 0, 0] };
+
+  /** Off for skin: leaves UVs at zero so the cloth bump texture has no effect. */
+  bump = true;
+
+  /** `detail` scales every segment count. */
+  constructor(readonly detail = 1) {}
+
+  segs(n: number, min = 5): number {
+    return Math.max(min, Math.round(n * this.detail));
+  }
+
+  get triangles(): number {
+    return this.idx.length / 3;
+  }
+
+  private vertex(x: number, y: number, z: number, hex: number, shade: number, u: number, v: number, skin: Skin): number {
+    this.pos.push(x, y, z);
+    this.nor.push(0, 0, 0);
+    color.set(hex);
+    this.col.push(color.r * shade, color.g * shade, color.b * shade);
+    if (this.bump) this.uv.push(u, v);
+    else this.uv.push(0, 0);
+    const inf = this.inf;
+    if (typeof skin === 'number') {
+      this.si.push(skin, 0, 0, 0);
+      this.sw.push(1, 0, 0, 0);
+    } else {
+      inf.i[0] = inf.i[1] = inf.i[2] = inf.i[3] = 0;
+      inf.w[0] = 1;
+      inf.w[1] = inf.w[2] = inf.w[3] = 0;
+      skin(x, y, z, inf);
+      const sum = inf.w[0] + inf.w[1] + inf.w[2] + inf.w[3] || 1;
+      this.si.push(...inf.i);
+      this.sw.push(inf.w[0] / sum, inf.w[1] / sum, inf.w[2] / sum, inf.w[3] / sum);
+    }
+    return this.pos.length / 3 - 1;
+  }
+
+  /** Smooth normals across coincident vertices (colour cuts, UV seams). */
+  private smooth(vStart: number, iStart: number): void {
+    const { pos, nor, idx } = this;
+    const buckets = new Map<string, [number, number, number]>();
+    const key = (i: number) => `${Math.round(pos[i * 3] * 5000)},${Math.round(pos[i * 3 + 1] * 5000)},${Math.round(pos[i * 3 + 2] * 5000)}`;
+    const keys: string[] = [];
+    const count = pos.length / 3;
+    for (let i = vStart; i < count; i++) {
+      const k = key(i);
+      keys.push(k);
+      if (!buckets.has(k)) buckets.set(k, [0, 0, 0]);
+    }
+    for (let t = iStart; t < idx.length; t += 3) {
+      const [a, b, c] = [idx[t], idx[t + 1], idx[t + 2]];
+      const ux = pos[b * 3] - pos[a * 3], uy = pos[b * 3 + 1] - pos[a * 3 + 1], uz = pos[b * 3 + 2] - pos[a * 3 + 2];
+      const vx = pos[c * 3] - pos[a * 3], vy = pos[c * 3 + 1] - pos[a * 3 + 1], vz = pos[c * 3 + 2] - pos[a * 3 + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      for (const i of [a, b, c]) {
+        const n = buckets.get(keys[i - vStart])!;
+        n[0] += nx;
+        n[1] += ny;
+        n[2] += nz;
+      }
+    }
+    for (let i = vStart; i < count; i++) {
+      const n = buckets.get(keys[i - vStart])!;
+      const length = Math.hypot(n[0], n[1], n[2]) || 1;
+      nor[i * 3] = n[0] / length;
+      nor[i * 3 + 1] = n[1] / length;
+      nor[i * 3 + 2] = n[2] / length;
+    }
+  }
+
+  loft(rings: readonly Ring[], o: LoftOptions): void {
+    const vStart = this.pos.length / 3;
+    const iStart = this.idx.length;
+    // Round tubes with 5 to 8 sides lose one or two on the low tier; boxy ones keep their corners.
+    const thin = this.detail < 0.5 && o.segs >= 5 && o.segs <= 8 && !rings.some((r) => (r.p ?? 2) > 3);
+    const segs = thin ? o.segs - (o.segs > 6 ? 2 : 1) : o.segs;
+    const from = o.from ?? 0;
+    const to = o.to ?? Math.PI * 2;
+    let widest = 0;
+    for (const r of rings) widest = Math.max(widest, Math.hypot(...r.u), Math.hypot(...r.v));
+    const wraps = Math.max(1, Math.round((widest * (to - from)) / TILE));
+    let along = 0;
+    rings.forEach((r, i) => {
+      if (i > 0) {
+        const q = rings[i - 1].c;
+        along += Math.hypot(r.c[0] - q[0], r.c[1] - q[1], r.c[2] - q[2]) + Math.abs(Math.hypot(...r.u) - Math.hypot(...rings[i - 1].u)) * 0.5;
+      }
+      const e = 2 / (r.p ?? 2);
+      for (let j = 0; j <= segs; j++) {
+        const a = j === segs && to - from > 6.28 ? from : from + ((to - from) * j) / segs;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const x = Math.sign(ca) * Math.abs(ca) ** e;
+        const z = Math.sign(sa) * Math.abs(sa) ** e;
+        tmp.set(r.c[0] + r.u[0] * x + r.v[0] * z, r.c[1] + r.u[1] * x + r.v[1] * z, r.c[2] + r.u[2] * x + r.v[2] * z);
+        o.warp?.(tmp, a, i);
+        const hex = o.tint?.(tmp, a, i) ?? r.color;
+        this.vertex(tmp.x, tmp.y, tmp.z, hex, r.shade ?? 1, (j / segs) * wraps, along / TILE, o.skin);
+      }
+    });
+    const row = segs + 1;
+    for (let i = 0; i < rings.length - 1; i++) {
+      const p = rings[i], q = rings[i + 1];
+      const same = p.color !== q.color && p.c.every((c, k) => c === q.c[k]) && p.u.every((c, k) => c === q.u[k]);
+      if (same) continue;
+      for (let j = 0; j < segs; j++) {
+        const a = vStart + i * row + j;
+        this.idx.push(a, a + row, a + 1, a + 1, a + row, a + row + 1);
+      }
+    }
+    const cap = (i: number, flip: boolean) => {
+      const r = rings[i];
+      const c = this.vertex(r.c[0], r.c[1], r.c[2], r.color, r.shade ?? 1, 0, along / TILE, o.skin);
+      for (let j = 0; j < segs; j++) {
+        const a = vStart + i * row + j;
+        if (flip) this.idx.push(c, a, a + 1);
+        else this.idx.push(c, a + 1, a);
+      }
+    };
+    if (o.capStart) cap(0, true);
+    if (o.capEnd) cap(rings.length - 1, false);
+    // Point the faces away from the ring axis, whatever way the path runs.
+    let facing = 0;
+    for (let i = 0; i < rings.length - 1; i++) {
+      for (let j = 0; j < segs; j++) {
+        const a = (vStart + i * row + j) * 3, b = a + row * 3, c = a + 3;
+        const P = this.pos;
+        const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
+        const vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+        const m = rings[i].c;
+        facing += (uy * vz - uz * vy) * (P[a] - m[0]) + (uz * vx - ux * vz) * (P[a + 1] - m[1]) + (ux * vy - uy * vx) * (P[a + 2] - m[2]);
+      }
+    }
+    if (facing < 0) this.flip(iStart);
+    this.smooth(vStart, iStart);
+  }
+
+  private flip(iStart: number): void {
+    for (let t = iStart; t < this.idx.length; t += 3) {
+      const a = this.idx[t + 1];
+      this.idx[t + 1] = this.idx[t + 2];
+      this.idx[t + 2] = a;
+    }
+  }
+
+  loftY(rings: readonly RingY[], o: LoftOptions): void {
+    this.loft(
+      rings.map((r) => ({ c: [r.cx ?? 0, r.y, r.cz ?? 0], u: [r.rx, 0, 0], v: [0, 0, r.rz], p: r.p, color: r.color, shade: r.shade })),
+      o,
+    );
+  }
+
+  /** Round or flattened tube through points. `flat` squashes it along `up`. */
+  tube(points: readonly Vec[], radius: number | readonly number[], hex: number, skin: Skin, o: { segs?: number; flat?: number; up?: Vec; caps?: boolean; shade?: number } = {}): void {
+    const up = new THREE.Vector3(...(o.up ?? [0, 1, 0]));
+    const t = new THREE.Vector3(), u = new THREE.Vector3(), v = new THREE.Vector3();
+    const n = points.length;
+    const rings: Ring[] = points.map((p, i) => {
+      const a = points[Math.max(0, i - 1)], b = points[Math.min(n - 1, i + 1)];
+      t.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
+      u.crossVectors(t, up);
+      if (u.lengthSq() < 1e-4) u.set(1, 0, 0).cross(t);
+      u.normalize();
+      v.crossVectors(u, t).normalize();
+      const r = typeof radius === 'number' ? radius : radius[i];
+      const f = r * (o.flat ?? 1);
+      return { c: p, u: [u.x * r, u.y * r, u.z * r], v: [v.x * f, v.y * f, v.z * f], color: hex, shade: o.shade };
+    });
+    this.loft(rings, { skin, segs: o.segs ?? this.segs(6, 4), capStart: o.caps !== false, capEnd: o.caps !== false });
+  }
+
+  ellipsoid(
+    c: Vec,
+    r: Vec,
+    hex: number,
+    skin: Skin,
+    o: { segs?: number; rows?: number; warp?: (p: THREE.Vector3, unit: THREE.Vector3) => void; tint?: (unit: THREE.Vector3) => number | null; rot?: Vec; shade?: number } = {},
+  ): void {
+    const vStart = this.pos.length / 3;
+    const iStart = this.idx.length;
+    // Small round details (eyes, beads, toes) get by with fewer faces on the low tier.
+    const lite = this.detail < 0.5 && (o.segs ?? 0) <= 8;
+    const segs = lite && o.segs ? Math.max(4, Math.ceil(o.segs * 0.6)) : (o.segs ?? this.segs(10, 6));
+    const rows = lite && o.rows ? Math.max(3, Math.ceil(o.rows * 0.6)) : (o.rows ?? Math.max(4, Math.round(segs * 0.7)));
+    const unit = new THREE.Vector3();
+    const rot = o.rot ? new THREE.Quaternion().setFromEuler(new THREE.Euler(...o.rot)) : null;
+    for (let i = 0; i <= rows; i++) {
+      const phi = (i / rows) * Math.PI;
+      for (let j = 0; j <= segs; j++) {
+        const a = ((j % segs) / segs) * Math.PI * 2;
+        unit.set(Math.sin(phi) * Math.cos(a), Math.cos(phi), Math.sin(phi) * Math.sin(a));
+        tmp.set(unit.x * r[0], unit.y * r[1], unit.z * r[2]);
+        o.warp?.(tmp, unit);
+        const hexHere = o.tint?.(unit) ?? hex;
+        if (rot) tmp.applyQuaternion(rot);
+        this.vertex(tmp.x + c[0], tmp.y + c[1], tmp.z + c[2], hexHere, o.shade ?? 1, j / segs, (i / rows) * 0.5, skin);
+      }
+    }
+    const row = segs + 1;
+    for (let i = 0; i < rows; i++) {
+      for (let j = 0; j < segs; j++) {
+        const a = vStart + i * row + j;
+        if (i > 0) this.idx.push(a, a + 1, a + row);
+        if (i < rows - 1) this.idx.push(a + 1, a + row + 1, a + row);
+      }
+    }
+    this.smooth(vStart, iStart);
+  }
+
+  /** A soft spike of fur. Shaded with the surface normal so a coat reads as one mass. */
+  tuft(base: Vec, dir: Vec, normal: Vec, length: number, width: number, hex: number, skin: Skin, tipShade = 1.15): void {
+    const d = new THREE.Vector3(...dir).normalize();
+    const n = new THREE.Vector3(...normal).normalize();
+    const side = new THREE.Vector3().crossVectors(d, n);
+    if (side.lengthSq() < 1e-4) side.set(1, 0, 0);
+    side.normalize();
+    const lift = new THREE.Vector3().crossVectors(side, d).normalize();
+    const start = this.pos.length / 3;
+    const put = (p: THREE.Vector3, shade: number, nx: number, ny: number, nz: number) => {
+      const i = this.vertex(p.x, p.y, p.z, hex, shade, 0, 0, skin);
+      const l = Math.hypot(nx, ny, nz) || 1;
+      this.nor[i * 3] = nx / l;
+      this.nor[i * 3 + 1] = ny / l;
+      this.nor[i * 3 + 2] = nz / l;
+    };
+    const b = new THREE.Vector3(...base);
+    const corner = new THREE.Vector3();
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * Math.PI * 2 + Math.PI / 2;
+      const cs = Math.cos(a), sn = Math.sin(a);
+      corner.copy(b).addScaledVector(side, cs * width).addScaledVector(lift, sn * width * 0.6);
+      put(corner, 0.8, n.x + side.x * cs * 0.7, n.y + side.y * cs * 0.7, n.z + side.z * cs * 0.7);
+    }
+    corner.copy(b).addScaledVector(d, length);
+    put(corner, tipShade, n.x + d.x * 0.3, n.y + d.y * 0.3, n.z + d.z * 0.3);
+    this.idx.push(start, start + 3, start + 1, start + 1, start + 3, start + 2, start + 2, start + 3, start);
+  }
+
+  build(): THREE.BufferGeometry {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(this.si, 4));
+    g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(this.sw, 4));
+    g.setIndex(this.idx);
+    return g;
+  }
+
+  /** Same, without the skinning attributes (props). */
+  buildStatic(): THREE.BufferGeometry {
+    const g = this.build();
+    g.deleteAttribute('skinIndex');
+    g.deleteAttribute('skinWeight');
+    return g;
+  }
+}
