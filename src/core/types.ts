@@ -250,6 +250,8 @@ export interface GameEvents {
   'meta:changed': Record<string, never>;
   'settings:changed': Record<string, never>;
   'ads:removed': Record<string, never>;
+  /** The renderer changed tier (by hand or by itself). */
+  'render:tierChanged': { tier: QualityTier; auto: boolean };
   'ui:toast': { key: string; params?: Record<string, string | number> };
   /** The hero avoided a hit at the last moment (a dodge through a wind-up, a rock that just missed). */
   'thrill:nearMiss': { source: DamageSource; position?: THREE.Vector3 };
@@ -283,6 +285,27 @@ export type ExpressionId =
   | 'joy'
   | 'angry'
   | 'calm';
+
+/** Where a frame's time went, averaged over about the last second. */
+export interface PerfSample {
+  /** Frames shown per second. */
+  fps: number;
+  /** Average time between two frames, in milliseconds. */
+  frameMs: number;
+  /** The longest gap between two frames in the window. */
+  worstMs: number;
+  /** Average main-thread time per frame in the game's own code (all modules together). */
+  scriptMs: number;
+  /** Average milliseconds per frame per module: gameplay, creatures, player, world, audio, ui, render... */
+  modules: Record<string, number>;
+  /** Frames in the window that took longer than 50 ms (visible stutters). */
+  longFrames: number;
+}
+
+/** Frame timing, measured by the core loop. Cheap enough to be always on. */
+export interface PerfApi {
+  readonly sample: PerfSample;
+}
 
 /** Time control for impact and drama. Acts on play time only. */
 export interface FeelApi {
@@ -367,6 +390,11 @@ export interface RenderStats {
   textures: number;
   pixelRatio: number;
   tier: QualityTier;
+  /** Internal picture size in pixels, after the pixel ratio and dynamic resolution. */
+  width?: number;
+  height?: number;
+  /** True while the renderer is choosing the tier itself. */
+  auto?: boolean;
 }
 
 export interface RenderApi extends Module {
@@ -378,6 +406,13 @@ export interface RenderApi extends Module {
   readonly sunDirection: THREE.Vector3;
   readonly tier: QualityTier;
   setQuality(tier: QualityTier): void;
+  /**
+   * Lets the renderer choose and change the tier itself from measured frame pacing:
+   * it steps down quickly when frames are late and up only after a long stretch with
+   * clear spare time, and remembers what worked on this device. `setQuality` then sets
+   * the starting point. Off when the player picks a tier by hand.
+   */
+  setAutoQuality?(on: boolean): void;
   setLayerEnabled(layer: RealismLayer, on: boolean): void;
   isLayerEnabled(layer: RealismLayer): boolean;
   setEnvironment(env: EnvironmentState): void;
@@ -708,6 +743,8 @@ export interface GameContext {
   readonly vitals: Vitals;
   /** Hit-stop and slow motion. Owned by the core loop. */
   readonly feel: FeelApi;
+  /** Frame timing per module. Owned by the core loop. */
+  readonly perf: PerfApi;
   flow: FlowApi;
   render: RenderApi;
   world: WorldApi;

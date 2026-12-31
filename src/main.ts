@@ -7,6 +7,9 @@ import { parseDebugOptions } from './core/debug';
 import { detectTier } from './core/quality';
 import { Flow } from './core/flow';
 import { Feel } from './core/feel';
+import { Perf } from './core/perf';
+import { startAutoFullscreen } from './core/fullscreen';
+import { Capacitor } from '@capacitor/core';
 import { OWNER_PREVIEW, applyOwnerPreview } from './core/ownerPreview';
 import { startScrollReporter } from './core/scrollReporter';
 import { REALISM_LAYERS, type GameContext, type GameEvents, type Module } from './core/types';
@@ -22,6 +25,7 @@ import { createContent } from './content';
 
 async function boot(): Promise<void> {
   startScrollReporter();
+  startAutoFullscreen({ native: Capacitor.isNativePlatform() });
 
   const canvas = document.getElementById('game') as HTMLCanvasElement;
   const uiRoot = document.getElementById('ui') as HTMLElement;
@@ -43,8 +47,10 @@ async function boot(): Promise<void> {
 
   const feel = new Feel();
   feel.reduced = save.data.settings.reduceMotion;
+  const perf = new Perf();
   const ctx = {
     feel,
+    perf,
     events: new EventBus<GameEvents>(),
     input,
     save,
@@ -91,6 +97,7 @@ async function boot(): Promise<void> {
 
   const settings = save.data.settings;
   ctx.render.setQuality(debug.quality ?? (settings.quality === 'auto' ? detectTier() : settings.quality));
+  ctx.render.setAutoQuality?.(!debug.quality && settings.quality === 'auto');
   if (debug.layers) {
     for (const layer of REALISM_LAYERS) ctx.render.setLayerEnabled(layer, debug.layers.includes(layer));
   }
@@ -103,7 +110,10 @@ async function boot(): Promise<void> {
     i18n.language = save.data.settings.language;
     feel.reduced = save.data.settings.reduceMotion;
     const quality = save.data.settings.quality;
-    if (!debug.quality && quality !== 'auto') ctx.render.setQuality(quality);
+    if (!debug.quality) {
+      if (quality !== 'auto') ctx.render.setQuality(quality);
+      ctx.render.setAutoQuality?.(quality === 'auto');
+    }
     ctx.audio.applySettings();
     save.commit();
   });
@@ -120,12 +130,15 @@ async function boot(): Promise<void> {
   // One part failing must not freeze the picture: skip it for the frame, report it once.
   const reported = new Set<string>();
   const step = (name: string, fn: () => void) => {
+    const started = performance.now();
     try {
       fn();
     } catch (error) {
       if (reported.has(name)) return;
       reported.add(name);
       console.error(`[loop] ${name} failed`, error);
+    } finally {
+      perf.add(name, performance.now() - started);
     }
   };
 
@@ -142,6 +155,7 @@ async function boot(): Promise<void> {
     last = now - Math.min(Math.max(sinceTick - interval, 0), interval);
     const dt = Math.min((now - lastFrame) / 1000, 0.05);
     lastFrame = now;
+    perf.beginFrame(now);
 
     const before = flow.state;
     step('flow', () => flow.update(before === 'run' ? dt : 0));

@@ -18,6 +18,13 @@ export interface Settings {
   leftHanded: boolean;
   /** Turns off slow motion, hit-stop, screen shake and large interface motion. */
   reduceMotion: boolean;
+  /**
+   * Live blur behind the glass panels. 'auto' is off on phones and tablets, where blurring
+   * over the game picture is costly, and on elsewhere. Off still looks like frosted glass.
+   */
+  glassBlur: 'auto' | 'on' | 'off';
+  /** Shows the frame-rate and timing readout. */
+  showPerf: boolean;
 }
 
 export interface SaveData {
@@ -85,6 +92,8 @@ export function defaultSave(): SaveData {
       sensitivity: 1,
       leftHanded: false,
       reduceMotion: false,
+      glassBlur: 'auto',
+      showPerf: false,
     },
     tutorialDone: false,
     adsRemoved: false,
@@ -129,7 +138,8 @@ export function migrateSave(raw: unknown): SaveData {
     settings[key] = Math.min(1, Math.max(0, num(settings[key], defaults[key])));
   }
   settings.sensitivity = Math.min(3, Math.max(0.2, num(settings.sensitivity, defaults.sensitivity)));
-  for (const key of ['haptics', 'invertY', 'leftHanded', 'reduceMotion'] as const) {
+  if (!['auto', 'on', 'off'].includes(settings.glassBlur)) settings.glassBlur = defaults.glassBlur;
+  for (const key of ['haptics', 'invertY', 'leftHanded', 'reduceMotion', 'showPerf'] as const) {
     if (typeof settings[key] !== 'boolean') settings[key] = defaults[key];
   }
   if (!out.unlockedCharacters.includes('tara')) out.unlockedCharacters.unshift('tara');

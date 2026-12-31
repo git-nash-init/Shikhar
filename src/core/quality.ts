@@ -9,9 +9,18 @@ export function detectTier(): QualityTier {
   const nav = navigator as Navigator & { deviceMemory?: number };
   const memory = nav.deviceMemory ?? 4;
   const cores = navigator.hardwareConcurrency ?? 4;
-  const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
-  if (!mobile) return memory >= 8 && cores >= 8 ? 'high' : 'medium';
-  if (memory <= 4 || cores <= 4) return 'low';
-  if (memory >= 8 && cores >= 8) return 'high';
-  return 'medium';
+  if (isPhoneOrTablet()) {
+    // Memory and core counts say nothing about a phone's graphics chip: an 8 GB, 8-core
+    // phone can have a slow one. Phones start on low; the renderer raises the quality
+    // itself only after it has measured spare time (see RenderApi.setAutoQuality).
+    return 'low';
+  }
+  return memory >= 8 && cores >= 8 ? 'high' : 'medium';
+}
+
+export function isPhoneOrTablet(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) return true;
+  // iPadOS reports itself as a Mac with a touch screen.
+  return navigator.maxTouchPoints > 1 && /Macintosh/i.test(navigator.userAgent);
 }
