@@ -9,7 +9,11 @@ export const SETTLE_BY_MS = 43_000;
 export interface AdControllerHooks {
   setAdOnScreen(on: boolean): void;
   onLateReward(): void;
-  /** Resolves when a consent form may cover the screen (never mid-run). */
+  /** A consent or privacy form was asked for / has been answered or has failed. */
+  setFormPending(on: boolean): void;
+  /** True when a consent form may cover the screen (never mid-run or while a run loads). */
+  isIdle(): boolean;
+  /** Resolves when `isIdle` becomes true. */
   whenIdle(): Promise<void>;
 }
 
@@ -122,7 +126,7 @@ export class AdController {
   async openPrivacyOptions(): Promise<boolean> {
     this.consent ??= await this.port.consentInfo();
     if (!this.consent.privacyOptionsRequired) return false;
-    await this.port.showPrivacyOptions();
+    await this.withForm(() => this.port.showPrivacyOptions());
     this.consent = await this.port.consentInfo();
     // Ads fetched under the old choice must not be shown.
     if (!this.consent.canRequestAds) {
@@ -140,9 +144,11 @@ export class AdController {
   private async prepare(): Promise<void> {
     let consent = await this.port.consentInfo();
     if (consent.formRequired) {
-      await this.hooks.whenIdle();
+      // A run may have begun loading between the wake-up and this line.
+      do await this.hooks.whenIdle();
+      while (!this.hooks.isIdle());
       if (!this.wanted) return;
-      consent = await this.port.showConsentForm();
+      consent = await this.withForm(() => this.port.showConsentForm());
     }
     this.consent = consent;
     if (!this.wanted) return;
@@ -158,6 +164,15 @@ export class AdController {
     this.failures = 0;
     this.slots.interstitial.enable();
     this.slots.rewarded.enable();
+  }
+
+  private async withForm<T>(open: () => Promise<T>): Promise<T> {
+    this.hooks.setFormPending(true);
+    try {
+      return await open();
+    } finally {
+      this.hooks.setFormPending(false);
+    }
   }
 
   private scheduleRetry(): void {

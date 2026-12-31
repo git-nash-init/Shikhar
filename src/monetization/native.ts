@@ -20,7 +20,8 @@ const SLOT = 'monetization';
 /** Longest a launch waits for the store before preparing ads anyway. */
 const STORE_WAIT_MS = 5_000;
 
-const isIdle = (state: GameState) => state === 'boot' || state === 'menu' || state === 'camp';
+/** 'boot' is not idle: it is also the loading state right before a run. */
+const isIdle = (state: GameState) => state === 'menu' || state === 'camp';
 
 export function createNativeMonetization(ctx: GameContext, deps: NativeDeps): MonetizationApi & { start(): Promise<void> } {
   const gate = createAudioGate((on) => ctx.audio.setSuspended(on));
@@ -34,6 +35,8 @@ export function createNativeMonetization(ctx: GameContext, deps: NativeDeps): Mo
   let ending = false;
   /** The app was away when, or after, the run reached its end: an ad now would greet the returning player. */
   let leftAtEnd = false;
+  /** A consent or privacy form was asked for and has not been answered: it may be loading or open. */
+  let formPending = false;
 
   const inFront = () => foreground && !(typeof document !== 'undefined' && document.hidden);
   const onLeft = () => {
@@ -49,6 +52,10 @@ export function createNativeMonetization(ctx: GameContext, deps: NativeDeps): Mo
     onLateReward: () => {
       bankedRevive = true;
     },
+    setFormPending: (on) => {
+      formPending = on;
+    },
+    isIdle: () => isIdle(ctx.flow.state),
     whenIdle: () =>
       new Promise((resolve) => {
         if (isIdle(ctx.flow.state)) return resolve();
@@ -150,6 +157,14 @@ export function createNativeMonetization(ctx: GameContext, deps: NativeDeps): Mo
       ctx.events.on('run:started', () => {
         bankedRevive = false;
         ending = leftAtEnd = false;
+      });
+      // The SDK loads and opens a form in one call, so a run can start before it appears.
+      ctx.events.on('state:changed', ({ from, to }) => {
+        // A player who resumes can reach the game, so the form is not open yet: 'blur' says when it is.
+        if (formPending && to === 'run' && from !== 'paused') setTimeout(() => ctx.flow.pause(), 0);
+      });
+      deps.target.addEventListener('blur', () => {
+        if (formPending) ctx.flow.pause();
       });
       ctx.events.on('player:died', onEnding);
       ctx.events.on('run:summit', onEnding);

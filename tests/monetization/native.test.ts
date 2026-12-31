@@ -179,6 +179,7 @@ describe('native monetization', () => {
   it('holds the consent form until the player is out of a run', async () => {
     const t = await setup({ consent: { ...openConsent, canRequestAds: false, formRequired: true }, state: 'run' });
     expect(t.ads.showConsentForm).not.toHaveBeenCalled();
+    t.flow.state = 'menu';
     t.events.emit('state:changed', { from: 'run', to: 'menu' });
     await vi.advanceTimersByTimeAsync(10);
     expect(t.ads.showConsentForm).toHaveBeenCalledTimes(1);
@@ -321,6 +322,83 @@ describe('only in front of the player', () => {
     t.events.emit('player:died', { cause: 'cold' });
     await t.finishRun();
     expect(t.shows('interstitial')).toBe(1);
+  });
+});
+
+describe('consent form and the run', () => {
+  const formNeeded = { ...openConsent, canRequestAds: false, formRequired: true };
+
+  it('does not open while the game is loading between screens', async () => {
+    const t = await setup({ consent: formNeeded, state: 'boot' });
+    expect(t.ads.showConsentForm).not.toHaveBeenCalled();
+    t.flow.state = 'camp';
+    t.events.emit('state:changed', { from: 'boot', to: 'camp' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.ads.showConsentForm).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits again when a run starts loading just before the form would open', async () => {
+    const t = await setup({ consent: formNeeded, state: 'boot' });
+    t.flow.state = 'menu';
+    t.events.emit('state:changed', { from: 'boot', to: 'menu' });
+    t.flow.state = 'boot';
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.ads.showConsentForm).not.toHaveBeenCalled();
+    t.flow.state = 'menu';
+    t.events.emit('state:changed', { from: 'boot', to: 'menu' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.ads.showConsentForm).toHaveBeenCalledTimes(1);
+  });
+
+  /** A form that was asked for in the menu and is still loading or open. */
+  async function formUp(kind: 'consent' | 'privacy') {
+    let close!: () => void;
+    const t = await setup({ consent: { ...(kind === 'consent' ? formNeeded : openConsent), privacyOptionsRequired: true }, state: 'boot' });
+    t.ads.showConsentForm.mockImplementation(() => new Promise((resolve) => (close = () => resolve(openConsent))));
+    t.ads.showPrivacyOptions.mockImplementation(() => new Promise<void>((resolve) => (close = resolve)));
+    t.flow.state = 'menu';
+    t.events.emit('state:changed', { from: 'boot', to: 'menu' });
+    if (kind === 'privacy') void t.money.openPrivacyOptions();
+    await vi.advanceTimersByTimeAsync(10);
+    const enter = async (from: GameState, to: GameState) => {
+      t.flow.state = to;
+      t.events.emit('state:changed', { from, to });
+      await vi.advanceTimersByTimeAsync(10);
+    };
+    return { ...t, enter, close: () => close() };
+  }
+
+  it.each(['consent', 'privacy'] as const)('pauses a run that starts under the %s form', async (kind) => {
+    const t = await formUp(kind);
+    await t.enter('menu', 'boot');
+    expect(t.flow.pause).not.toHaveBeenCalled();
+    await t.enter('boot', 'run');
+    expect(t.flow.pause).toHaveBeenCalledTimes(1);
+    t.close();
+    await vi.advanceTimersByTimeAsync(10);
+    await t.enter('paused', 'run');
+    await t.enter('boot', 'run');
+    t.target.dispatchEvent(new Event('blur'));
+    expect(t.flow.pause).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the player resume while a slow form loads, and pauses when it takes the focus', async () => {
+    const t = await formUp('consent');
+    await t.enter('boot', 'run');
+    await t.enter('run', 'paused');
+    await t.enter('paused', 'run');
+    expect(t.flow.pause).toHaveBeenCalledTimes(1);
+    t.target.dispatchEvent(new Event('blur'));
+    expect(t.flow.pause).toHaveBeenCalledTimes(2);
+  });
+
+  it('requests no ads until the form is answered', async () => {
+    const t = await formUp('consent');
+    expect(t.ads.initialize).not.toHaveBeenCalled();
+    expect(t.ads.load).not.toHaveBeenCalled();
+    t.close();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.ads.load).toHaveBeenCalledTimes(2);
   });
 });
 
