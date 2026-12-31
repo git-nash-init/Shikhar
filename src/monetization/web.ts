@@ -9,7 +9,7 @@ export function createWebMonetization(ctx: GameContext): MonetizationApi {
       return ctx.save.data.adsRemoved;
     },
     canOfferRevive: true,
-    async onRunEnded() {},
+    async onRunEnded(_result, _opts) {},
     async showRewardedRevive() {
       return true;
     },

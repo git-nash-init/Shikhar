@@ -2,14 +2,21 @@
 import type { AdKind, AdPort, ConsentState } from './adPort';
 import { AdSession, type AdOutcome } from './adSession';
 import { AdSlot } from './adSlot';
+import { withTimeout } from './timeout';
 
 /** The flow gives up on an ad call after 45 s, so answer it just before that. */
 export const SETTLE_BY_MS = 43_000;
+/** Longest wait for an SDK call that does not involve the player. */
+const SDK_TIMEOUT_MS = 20_000;
 
 export interface AdControllerHooks {
   setAdOnScreen(on: boolean): void;
   onLateReward(): void;
-  /** Resolves when a consent form may cover the screen (never mid-run). */
+  /** A consent or privacy form was asked for / has been answered or has failed. */
+  setFormPending(on: boolean): void;
+  /** True when a consent form may cover the screen (never mid-run or while a run loads). */
+  isIdle(): boolean;
+  /** Resolves when `isIdle` becomes true. */
   whenIdle(): Promise<void>;
 }
 
@@ -120,29 +127,38 @@ export class AdController {
 
   /** Returns false when there is no privacy options form to open. */
   async openPrivacyOptions(): Promise<boolean> {
-    this.consent ??= await this.port.consentInfo();
+    this.consent ??= await this.consentInfo();
     if (!this.consent.privacyOptionsRequired) return false;
-    await this.port.showPrivacyOptions();
-    this.consent = await this.port.consentInfo();
+    await this.withForm(() => this.port.showPrivacyOptions());
     // Ads fetched under the old choice must not be shown.
-    if (!this.consent.canRequestAds) {
-      this.slots.interstitial.disable();
-      this.slots.rewarded.disable();
-    } else if (this.initialized) {
-      this.slots.interstitial.reload();
-      this.slots.rewarded.reload();
-    } else if (this.wanted) {
+    this.slots.interstitial.disable();
+    this.slots.rewarded.disable();
+    this.consent = null;
+    try {
+      this.consent = await this.consentInfo();
+    } catch (error) {
+      console.warn('[ads] could not read the new choice', error);
+      this.scheduleRetry();
+      return true;
+    }
+    if (!this.wanted || !this.consent.canRequestAds) return true;
+    if (this.initialized) {
+      this.slots.interstitial.enable();
+      this.slots.rewarded.enable();
+    } else {
       await this.start();
     }
     return true;
   }
 
   private async prepare(): Promise<void> {
-    let consent = await this.port.consentInfo();
+    let consent = await this.consentInfo();
     if (consent.formRequired) {
-      await this.hooks.whenIdle();
+      // A run may have begun loading between the wake-up and this line.
+      do await this.hooks.whenIdle();
+      while (!this.hooks.isIdle());
       if (!this.wanted) return;
-      consent = await this.port.showConsentForm();
+      consent = await this.withForm(() => this.port.showConsentForm());
     }
     this.consent = consent;
     if (!this.wanted) return;
@@ -151,13 +167,27 @@ export class AdController {
       return;
     }
     if (!this.initialized) {
-      await this.port.initialize();
+      await withTimeout(this.port.initialize(), SDK_TIMEOUT_MS, 'the ad SDK did not start');
       this.initialized = true;
     }
-    if (!this.wanted) return;
+    // Consent may have been withdrawn while the SDK was starting.
+    if (!this.wanted || !this.consent?.canRequestAds) return;
     this.failures = 0;
     this.slots.interstitial.enable();
     this.slots.rewarded.enable();
+  }
+
+  private consentInfo(): Promise<ConsentState> {
+    return withTimeout(this.port.consentInfo(), SDK_TIMEOUT_MS, 'no consent information');
+  }
+
+  private async withForm<T>(open: () => Promise<T>): Promise<T> {
+    this.hooks.setFormPending(true);
+    try {
+      return await open();
+    } finally {
+      this.hooks.setFormPending(false);
+    }
   }
 
   private scheduleRetry(): void {
