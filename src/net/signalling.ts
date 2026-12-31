@@ -32,6 +32,30 @@ export interface Signalling {
   dispose(): void;
 }
 
+/**
+ * News may arrive between entering the room and the moment someone listens (the host is quick
+ * to make an offer). It is kept until then.
+ */
+export abstract class Announcer {
+  private listener: SignallingHandler | null = null;
+  private waiting: ((h: SignallingHandler) => void)[] = [];
+
+  get handler(): SignallingHandler | null {
+    return this.listener;
+  }
+  set handler(handler: SignallingHandler | null) {
+    this.listener = handler;
+    const kept = this.waiting;
+    this.waiting = [];
+    if (handler) for (const say of kept) say(handler);
+  }
+
+  protected say(news: (h: SignallingHandler) => void): void {
+    if (this.listener) news(this.listener);
+    else if (this.waiting.length < 200) this.waiting.push(news);
+  }
+}
+
 /** Checks a note from an untrusted player before anyone acts on it. */
 export function validSignal(kind: unknown, data: unknown): kind is SignalKind {
   return SIGNAL_KINDS.includes(kind as SignalKind) && typeof data === 'string' && data.length <= SIGNAL_MAX;
@@ -110,19 +134,20 @@ interface TabNote {
   bytes?: Uint8Array;
 }
 
-export class BroadcastChannelSignalling implements Signalling {
-  handler: SignallingHandler | null = null;
+export class BroadcastChannelSignalling extends Announcer implements Signalling {
   readonly trickle = true;
   readonly canRelay = true;
   private channel: BroadcastChannel | null = null;
   private self = '';
   private role: Role = 'guest';
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private waiting: ((host: boolean) => void) | null = null;
+  private answered: ((host: boolean) => void) | null = null;
   private readonly seen = new Set<string>();
   private readonly onHide = () => this.post({ to: '*', type: 'bye' });
 
-  constructor(private readonly waitMs = 700) {}
+  constructor(private readonly waitMs = 700) {
+    super();
+  }
 
   async open(role: Role, code: string, self: string): Promise<void> {
     if (typeof BroadcastChannel === 'undefined') throw new NetError('notSetUp');
@@ -133,10 +158,10 @@ export class BroadcastChannelSignalling implements Signalling {
     if (typeof window !== 'undefined') window.addEventListener('pagehide', this.onHide);
     this.post({ to: '*', type: 'who' });
     const host = await new Promise<boolean>((resolve) => {
-      this.waiting = resolve;
+      this.answered = resolve;
       this.timer = setTimeout(() => resolve(false), this.waitMs);
     });
-    this.waiting = null;
+    this.answered = null;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     if (role === 'host' && host) {
@@ -164,23 +189,29 @@ export class BroadcastChannelSignalling implements Signalling {
         this.meet(note.from, note.role === 'host' ? 'host' : 'guest');
         break;
       case 'bye':
-        if (this.seen.delete(note.from)) this.handler?.onPeerGone(note.from);
+        if (this.seen.delete(note.from)) this.say((h) => h.onPeerGone(note.from));
         break;
       case 'signal':
-        if (validSignal(note.kind, note.data)) this.handler?.onSignal(note.from, note.kind, note.data as string);
+        if (validSignal(note.kind, note.data)) {
+          const { from, kind, data } = note as { from: string; kind: SignalKind; data: string };
+          this.say((h) => h.onSignal(from, kind, data));
+        }
         break;
       case 'relay':
-        if (note.bytes instanceof Uint8Array) this.handler?.onRelay(note.from, note.bytes);
+        if (note.bytes instanceof Uint8Array) {
+          const { from, bytes } = note;
+          this.say((h) => h.onRelay(from, bytes));
+        }
         break;
     }
   }
 
   private meet(peer: string, role: Role): void {
-    if (role === 'host') this.waiting?.(true);
+    if (role === 'host') this.answered?.(true);
     // Two hosts never meet: the second one is about to be told that the code is taken.
     if (this.seen.has(peer) || role === this.role) return;
     this.seen.add(peer);
-    this.handler?.onPeer(peer, role);
+    this.say((h) => h.onPeer(peer, role));
   }
 
   signal(to: string, kind: SignalKind, data: string): void {
@@ -196,7 +227,7 @@ export class BroadcastChannelSignalling implements Signalling {
     if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.onHide);
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
-    this.waiting?.(false);
+    this.answered?.(false);
     this.channel?.close();
     this.channel = null;
     this.handler = null;

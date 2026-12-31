@@ -1,7 +1,7 @@
 /** The one place that touches supabase-js, and the small part of it that is used. */
 import { fromBase64, toBase64 } from './wire';
 import { FRIEND_CODE_LENGTH, ROOM_CODE_LENGTH, readCode, safeName } from './text';
-import { PEER_ID, validSignal, type Role, type Signalling, type SignallingHandler } from './signalling';
+import { Announcer, PEER_ID, validSignal, type Role, type Signalling } from './signalling';
 import type { SocialBackend, SocialSnapshot } from './social';
 import type { SignalKind } from './transport';
 import { NetError, type FriendPresence, type ReportReason } from './types';
@@ -80,8 +80,7 @@ const HOST_WAIT_MS = 4_000;
 
 export const roomTopic = (code: string) => `coop:${code}`;
 
-export class SupabaseSignalling implements Signalling {
-  handler: SignallingHandler | null = null;
+export class SupabaseSignalling extends Announcer implements Signalling {
   readonly trickle = true;
   readonly canRelay = true;
   private client: SupaClient | null = null;
@@ -94,7 +93,9 @@ export class SupabaseSignalling implements Signalling {
   private onSync: (() => void) | null = null;
   private disposed = false;
 
-  constructor(private readonly load: LoadClient) {}
+  constructor(private readonly load: LoadClient) {
+    super();
+  }
 
   async open(role: Role, code: string, self: string): Promise<void> {
     this.role = role;
@@ -181,22 +182,24 @@ export class SupabaseSignalling implements Signalling {
   private sync(): void {
     if (this.onSync) return this.onSync();
     const now = this.present();
-    for (const [id, role] of now) if (this.seen.get(id) !== role) this.handler?.onPeer(id, role);
-    for (const id of this.seen.keys()) if (!now.has(id)) this.handler?.onPeerGone(id);
+    for (const [id, role] of now) if (this.seen.get(id) !== role) this.say((h) => h.onPeer(id, role));
+    for (const id of this.seen.keys()) if (!now.has(id)) this.say((h) => h.onPeerGone(id));
     this.seen = now;
   }
 
   private onNote(payload: unknown): void {
     const p = payload as { f?: unknown; t?: unknown; k?: unknown; d?: unknown } | null;
     if (!p || p.t !== this.self || typeof p.f !== 'string' || !PEER_ID.test(p.f) || !validSignal(p.k, p.d)) return;
-    this.handler?.onSignal(p.f, p.k, p.d as string);
+    const { f, k, d } = p as { f: string; k: SignalKind; d: string };
+    this.say((h) => h.onSignal(f, k, d));
   }
 
   private onPacket(payload: unknown): void {
     const p = payload as { f?: unknown; d?: unknown } | null;
     if (!p || typeof p.f !== 'string' || typeof p.d !== 'string' || p.d.length > 40_000) return;
     const data = fromBase64(p.d);
-    if (data) this.handler?.onRelay(p.f, data);
+    const from = p.f;
+    if (data) this.say((h) => h.onRelay(from, data));
   }
 
   signal(to: string, kind: SignalKind, data: string): void {

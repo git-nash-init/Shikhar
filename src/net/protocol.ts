@@ -65,7 +65,8 @@ export const readFrac = (r: Reader) => r.u8() / 255;
 
 // ---------------------------------------------------------------- game events
 
-type Field = 'u8' | 'u16' | 'time' | 'x' | 'y' | 'z' | 'angle' | 'frac' | 'seconds' | 'bool' | 'slot' | 'ids' | readonly string[];
+/** 'fixed': 0..655 in hundredths. 'frac': 0..1. */
+type Field = 'u8' | 'u16' | 'time' | 'x' | 'y' | 'z' | 'angle' | 'frac' | 'fixed' | 'bool' | 'slot' | 'ids' | readonly string[];
 
 interface EventDef {
   readonly id: number;
@@ -89,20 +90,20 @@ export const EVENTS: { readonly [K in GameEventType]: EventDef & { readonly fiel
   ping: { id: 6, by: 'player', rate: 2, fields: { kind: PINGS, x: 'x', z: 'z' } },
   emote: { id: 7, by: 'player', rate: 2, fields: { kind: EMOTES } },
 
-  creatureSpawned: { id: 20, by: 'host', rate: 60, fields: { id: 'u16', kind: CREATURES, x: 'x', z: 'z', heading: 'angle', maxHealth: 'u16', boss: 'bool', difficulty: 'frac' } },
-  creatureHit: { id: 21, by: 'host', rate: 60, fields: { id: 'u16', damage: 'u16', by: 'slot', health: 'frac' } },
+  creatureSpawned: { id: 20, by: 'host', rate: 60, fields: { id: 'u16', kind: CREATURES, x: 'x', z: 'z', heading: 'angle', maxHealth: 'u16', boss: 'bool', difficulty: 'fixed' } },
+  creatureHit: { id: 21, by: 'host', rate: 60, fields: { id: 'u16', damage: 'u16', by: 'slot', health: 'u16' } },
   creatureDied: { id: 22, by: 'host', rate: 60, fields: { id: 'u16', kind: CREATURES, by: 'slot', x: 'x', z: 'z' } },
   creatureGone: { id: 23, by: 'host', rate: 60, fields: { id: 'u16' } },
   creatureStrike: { id: 24, by: 'host', rate: 60, fields: { id: 'u16', attack: ATTACKS, time: 'time', x: 'x', z: 'z', heading: 'angle', aimX: 'x', aimZ: 'z' } },
   projectile: {
     id: 25, by: 'host', rate: 60,
-    fields: { id: 'u16', owner: 'u16', attack: ATTACKS, time: 'time', span: 'seconds', fromX: 'x', fromY: 'y', fromZ: 'z', toX: 'x', toY: 'y', toZ: 'z' },
+    fields: { id: 'u16', owner: 'u16', attack: ATTACKS, time: 'time', span: 'fixed', fromX: 'x', fromY: 'y', fromZ: 'z', toX: 'x', toY: 'y', toZ: 'z' },
   },
   setPiece: { id: 26, by: 'host', keep: true, rate: 60, fields: { index: 'u8', kind: SET_PIECES, time: 'time', x: 'x', z: 'z' } },
   setPieceEnded: { id: 27, by: 'host', keep: true, rate: 60, fields: { index: 'u8', survived: 'bool' } },
   weather: { id: 28, by: 'host', keep: true, rate: 60, fields: { kind: WEATHERS, intensity: 'frac', time: 'time' } },
   stage: { id: 29, by: 'host', keep: true, rate: 60, fields: { index: 'u8', time: 'time' } },
-  cinematic: { id: 30, by: 'host', rate: 60, fields: { kind: CINEMATICS, time: 'time', seconds: 'seconds', x: 'x', z: 'z' } },
+  cinematic: { id: 30, by: 'host', rate: 60, fields: { kind: CINEMATICS, time: 'time', seconds: 'fixed', x: 'x', z: 'z' } },
   revived: { id: 31, by: 'host', rate: 60, fields: { slot: 'slot', by: 'slot' } },
 };
 
@@ -128,7 +129,7 @@ function writeField(w: Writer, field: Field, value: unknown): void {
     case 'z': writeZ(w, n); break;
     case 'angle': writeAngle(w, n); break;
     case 'frac': writeFrac(w, n); break;
-    case 'seconds': w.u16(n * 100); break;
+    case 'fixed': w.u16(n * 100); break;
     case 'bool': w.u8(value ? 1 : 0); break;
     case 'ids': {
       const ids = (value as readonly number[]).slice(0, MAX_TARGETS);
@@ -151,7 +152,7 @@ function readField(r: Reader, field: Field): unknown {
     case 'z': return readZ(r);
     case 'angle': return readAngle(r);
     case 'frac': return readFrac(r);
-    case 'seconds': return r.u16() / 100;
+    case 'fixed': return r.u16() / 100;
     case 'bool': return r.index(2) === 1;
     case 'ids': {
       const n = r.index(MAX_TARGETS + 1);

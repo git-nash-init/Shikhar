@@ -34,27 +34,34 @@ export class Writer {
   }
 
   u8(value: number): this {
-    this.view.setUint8(this.room(1), clampInt(value, 0, 0xff));
+    const at = this.room(1);
+    this.view.setUint8(at, clampInt(value, 0, 0xff));
     return this;
   }
   i8(value: number): this {
-    this.view.setInt8(this.room(1), clampInt(value, -128, 127));
+    const at = this.room(1);
+    this.view.setInt8(at, clampInt(value, -128, 127));
     return this;
   }
   u16(value: number): this {
-    this.view.setUint16(this.room(2), clampInt(value, 0, 0xffff));
+    const at = this.room(2);
+    this.view.setUint16(at, clampInt(value, 0, 0xffff));
     return this;
   }
   i16(value: number): this {
-    this.view.setInt16(this.room(2), clampInt(value, -32768, 32767));
+    const at = this.room(2);
+    this.view.setInt16(at, clampInt(value, -32768, 32767));
     return this;
   }
   u32(value: number): this {
-    this.view.setUint32(this.room(4), clampInt(value, 0, 0xffffffff));
+    const at = this.room(4);
+    this.view.setUint32(at, clampInt(value, 0, 0xffffffff));
     return this;
   }
   raw(data: Uint8Array): this {
-    this.bytes.set(data, this.room(data.length));
+    // Making room may replace the buffer, so it has to come first.
+    const at = this.room(data.length);
+    this.bytes.set(data, at);
     return this;
   }
   /** Length-prefixed UTF-8, at most 255 bytes. */

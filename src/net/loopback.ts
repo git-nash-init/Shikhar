@@ -142,7 +142,9 @@ export class LoopbackTransport implements DirectTransport {
   disconnect(peer: string): void {
     if (!this.open.delete(peer)) return;
     this.handler?.onClose(peer);
-    this.net.later(this.net.delay(), () => this.net.transports.get(peer)?.disconnect(this.self));
+    // In order, as a real channel closes: after everything handed over before it.
+    const last = this.lastReliable.get(peer) ?? 0;
+    this.net.later(Math.max(this.net.delay(), last - this.net.now) + 0.001, () => this.net.transports.get(peer)?.disconnect(this.self));
   }
 
   dispose(): void {

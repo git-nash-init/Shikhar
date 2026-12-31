@@ -4,7 +4,7 @@ import { ATTACKS, CREATURES, CREATURE_STATES, MOVE_STATES, readAngle, readFrac, 
 import type { CreatureSource, HeroSample, HeroView, Mover } from './types';
 import { type Reader, WireError, type Writer } from './wire';
 
-// ---------------------------------------------------------------- heroes: 17 bytes
+// ---------------------------------------------------------------- heroes: 15 bytes
 
 export function emptyHero(): HeroSample {
   return {
