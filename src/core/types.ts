@@ -215,7 +215,8 @@ export type SpawnKind = 'onPath' | 'offPath' | 'ambush' | 'ruin' | 'ice' | 'ledg
 
 export interface GameEvents {
   'state:changed': { from: GameState; to: GameState };
-  'runOver:phase': { phase: 'reviveOffer' | 'results'; result?: RunResult };
+  /** 'none' while state is 'runOver' is the quiet hold between the revive offer and the results. */
+  'runOver:phase': { phase: 'none' | 'reviveOffer' | 'results'; result?: RunResult };
   'run:started': { plan: RunPlan; characterId: CharacterId };
   'run:stageEntered': { index: number; biome: BiomeId };
   'run:summit': Record<string, never>;
@@ -556,8 +557,12 @@ export interface MonetizationApi extends Module {
   readonly adsRemoved: boolean;
   /** True when a revive can be offered: ads removed, or a rewarded ad is loaded. */
   readonly canOfferRevive: boolean;
-  /** Called by the flow when a run is finally over. May show one full-screen ad, per policy. */
-  onRunEnded(result: RunResult): Promise<void>;
+  /**
+   * Called by the flow when a run is finally over. May show one full-screen ad, per policy.
+   * With `allowAd: false` the run is still counted but no ad may be shown for it (the app
+   * was not in front, or the player backed out of the revive offer).
+   */
+  onRunEnded(result: RunResult, opts?: { allowAd?: boolean }): Promise<void>;
   /** Resolves true when the reward is earned (or ads are removed). */
   showRewardedRevive(): Promise<boolean>;
   purchaseRemoveAds(): Promise<PurchaseOutcome>;
@@ -598,8 +603,11 @@ export interface FlowApi {
   abandonRun(): Promise<void>;
   /** From the revive offer: shows the rewarded ad (if needed) and revives on success. */
   acceptRevive(): Promise<boolean>;
-  /** From the revive offer: moves on to the results. */
-  declineRevive(): Promise<void>;
+  /**
+   * From the revive offer: moves on to the results, after a short quiet hold. Say how the
+   * offer ended: no ad follows a 'back' press.
+   */
+  declineRevive(reason?: 'button' | 'timeout' | 'back'): Promise<void>;
 }
 
 export interface GameClock {

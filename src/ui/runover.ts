@@ -60,7 +60,7 @@ export class RunOverUi {
     if (this.ring) this.ring.style.strokeDashoffset = String((1 - this.remaining / REVIVE_SECONDS) * 100);
     if (this.remaining <= 0) {
       this.expired = true;
-      void flow.declineRevive();
+      void flow.declineRevive('timeout');
     }
   }
 
