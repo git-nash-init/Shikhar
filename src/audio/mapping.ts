@@ -63,7 +63,7 @@ export const TOOL_SOUNDS: Record<ToolId, Cue> = {
 
 /** Damage that trickles in over time must not grunt on every tick. */
 export function hurtInterval(source: DamageSource): number {
-  return source === 'cold' || source === 'exhaustion' || source === 'drowning' ? 4 : 0.25;
+  return source === 'cold' || source === 'exhaustion' || source === 'drowning' ? 4 : source === 'riverCurrent' ? 1.5 : 0.25;
 }
 
 /**
@@ -87,4 +87,6 @@ export const EVENT_COOLDOWN: Partial<Record<AnySfxId, number>> = {
   skitter: 0.3,
   rockfall: 0.9,
   avalanche: 4,
+  // Only the river hazard cues this id (footsteps bypass cooldowns); it may repeat every tick.
+  stepWater: 0.6,
 };
