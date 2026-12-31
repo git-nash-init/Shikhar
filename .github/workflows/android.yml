@@ -23,12 +23,12 @@ jobs:
       VITE_ADMOB_REWARDED_ID: ${{ vars.VITE_ADMOB_REWARDED_ID || secrets.VITE_ADMOB_REWARDED_ID }}
       VITE_ADMOB_TEST_DEVICES: ${{ vars.VITE_ADMOB_TEST_DEVICES }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24 # the Capacitor 9 CLI needs Node 24
           cache: npm
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: 21
@@ -39,31 +39,54 @@ jobs:
             android/gradle/wrapper/gradle-wrapper.properties
             package-lock.json
       # Accepts the SDK licences; Gradle then fetches the platform it compiles against.
-      - uses: android-actions/setup-android@v4
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
 
       - name: Check ad ids
         run: |
           if [ -z "$ADMOB_APP_ID" ] && [ -z "$VITE_ADMOB_INTERSTITIAL_ID$VITE_ADMOB_REWARDED_ID" ]; then
             echo "::warning::Building with Google's TEST ads. They earn nothing; see docs/ANDROID_RELEASE.md."
-          elif [ -z "$ADMOB_APP_ID" ] || [ -z "$VITE_ADMOB_INTERSTITIAL_ID" ] || [ -z "$VITE_ADMOB_REWARDED_ID" ]; then
+            exit 0
+          fi
+          if [ -z "$ADMOB_APP_ID" ] || [ -z "$VITE_ADMOB_INTERSTITIAL_ID" ] || [ -z "$VITE_ADMOB_REWARDED_ID" ]; then
             echo "::error::Set all of ADMOB_APP_ID, VITE_ADMOB_INTERSTITIAL_ID and VITE_ADMOB_REWARDED_ID, or none."
             exit 1
           fi
+          # A mistyped id would otherwise ship test ads without anyone noticing.
+          bad=0
+          if ! printf '%s' "$ADMOB_APP_ID" | grep -Eq '^ca-app-pub-[0-9]{16}~[0-9]{10}$'; then
+            echo "::error::ADMOB_APP_ID must be an AdMob APP id: ca-app-pub-(16 digits)~(10 digits)."; bad=1
+          fi
+          for name in VITE_ADMOB_INTERSTITIAL_ID VITE_ADMOB_REWARDED_ID; do
+            if ! printf '%s' "${!name}" | grep -Eq '^ca-app-pub-[0-9]{16}/[0-9]{10}$'; then
+              echo "::error::$name must be an ad UNIT id: ca-app-pub-(16 digits)/(10 digits)."; bad=1
+            fi
+          done
+          exit $bad
 
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      - run: npm run android:sync
+
+      # The debug APK is for trying the game on your own phone, so it always carries
+      # Google's test ads: tapping your own live ads can get an AdMob account suspended.
+      - name: Build the web app with test ads
+        env:
+          VITE_ADMOB_INTERSTITIAL_ID: ''
+          VITE_ADMOB_REWARDED_ID: ''
+        run: npm run android:sync
+
+      - name: Build the debug APK (test ads)
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon -PVERSION_CODE="$GITHUB_RUN_NUMBER"
+
+      - name: Build the web app with the release ad ids
+        run: npm run android:sync
 
       - name: Pass version and app id to Gradle
         run: |
           # Every run gets a higher versionCode, so uploads to Play are never refused as duplicates.
           echo "ORG_GRADLE_PROJECT_VERSION_CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
           if [ -n "$ADMOB_APP_ID" ]; then echo "ORG_GRADLE_PROJECT_ADMOB_APP_ID=$ADMOB_APP_ID" >> "$GITHUB_ENV"; fi
-
-      - name: Build the debug APK
-        working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
 
       - name: Restore the upload key
         env:
@@ -88,18 +111,18 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/upload.jks"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: shikhar-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: shikhar-release-aab
           path: android/app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
       # Needed to read crash reports from a minified build.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: shikhar-release-mapping
           path: android/app/build/outputs/mapping/release/mapping.txt

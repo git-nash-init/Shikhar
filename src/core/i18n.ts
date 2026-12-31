@@ -20,7 +20,7 @@ export class I18n {
   }
 
   t(key: string, params?: Record<string, string | number>): string {
-    let text = this.tables[this.language][key] ?? this.tables.en[key] ?? key;
+    let text = this.tables[this.language]?.[key] ?? this.tables.en[key] ?? key;
     if (params) {
       for (const name of Object.keys(params)) {
         text = text.split(`{${name}}`).join(String(params[name]));

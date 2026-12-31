@@ -116,6 +116,19 @@ export function migrateSave(raw: unknown): SaveData {
     adsRemoved: data.adsRemoved === true,
     modules: data.modules && typeof data.modules === 'object' ? { ...data.modules } : {},
   };
+  // A setting outside its allowed values (hand-edited or damaged save) takes the default.
+  const settings = out.settings;
+  const defaults = base.settings;
+  if (settings.language !== 'en' && settings.language !== 'hi') settings.language = defaults.language;
+  if (!['auto', 'low', 'medium', 'high'].includes(settings.quality)) settings.quality = defaults.quality;
+  settings.fpsCap = settings.fpsCap === 60 ? 60 : 30;
+  for (const key of ['masterVolume', 'musicVolume', 'sfxVolume'] as const) {
+    settings[key] = Math.min(1, Math.max(0, num(settings[key], defaults[key])));
+  }
+  settings.sensitivity = Math.min(3, Math.max(0.2, num(settings.sensitivity, defaults.sensitivity)));
+  for (const key of ['haptics', 'invertY', 'leftHanded'] as const) {
+    if (typeof settings[key] !== 'boolean') settings[key] = defaults[key];
+  }
   if (!out.unlockedCharacters.includes('tara')) out.unlockedCharacters.unshift('tara');
   if (!out.unlockedCharacters.includes(out.selectedCharacter)) out.selectedCharacter = 'tara';
   out.stats.bestScore = { ...(out.stats.bestScore ?? {}) };
@@ -139,10 +152,17 @@ export class SaveStore {
   }
 
   private read(): SaveData {
+    let text: string | null | undefined = null;
     try {
-      const text = this.storage?.getItem(STORAGE_KEY);
+      text = this.storage?.getItem(STORAGE_KEY);
       return migrateSave(text ? JSON.parse(text) : null);
     } catch {
+      // Keep the unreadable text aside before the next write replaces it.
+      try {
+        if (text) this.storage?.setItem(`${STORAGE_KEY}.unreadable`, text);
+      } catch {
+        // Storage is full or unavailable: nothing more can be done here.
+      }
       return defaultSave();
     }
   }

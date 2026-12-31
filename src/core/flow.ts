@@ -1,8 +1,11 @@
 import type { FlowApi, GameContext, GameState, RouteId, RunOutcome, RunResult } from './types';
 import * as THREE from 'three';
 
-const DEATH_DELAY_MS = 1700;
-const SUMMIT_DELAY_MS = 1400;
+/** Seconds of play between the hero falling (or reaching the shrine) and the run-over screens. */
+const DEATH_DELAY_S = 1.7;
+const SUMMIT_DELAY_S = 1.4;
+/** A quiet beat after the revive offer closes, so an ad never lands under a finger. */
+const DECLINE_SETTLE_MS = 800;
 /** A stuck ad call must never trap the player on a blank screen. */
 const AD_TIMEOUT_MS = 45_000;
 
@@ -36,24 +39,42 @@ export class Flow implements FlowApi {
 
   private busy = false;
   private lastRun: { routeId: RouteId; daily: boolean } | null = null;
-  private pendingTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * The end of the run that is on its way. It counts down in play time only, so
+   * it waits while the game is paused or the app is in the background, and the
+   * run-over screens (and any ad) can only ever open over a game in front.
+   */
+  private pendingEnd: { outcome: 'died' | 'summit'; remaining: number } | null = null;
 
   constructor(private ctx: GameContext) {
-    ctx.events.on('player:died', () => this.schedule(() => this.onHeroDown(), DEATH_DELAY_MS));
-    ctx.events.on('run:summit', () => this.schedule(() => this.onSummit(), SUMMIT_DELAY_MS));
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) {
-        if (this.state === 'run') this.pause();
-        ctx.save.flush();
-      }
-    });
+    ctx.i18n.register('en', { 'core.runFailed': 'The trail could not be prepared. Back at camp.' });
+    ctx.i18n.register('hi', { 'core.runFailed': 'रास्ता तैयार नहीं हो सका। शिविर में वापसी।' });
+    ctx.events.on('player:died', () => this.scheduleEnd('died', DEATH_DELAY_S));
+    ctx.events.on('run:summit', () => this.scheduleEnd('summit', SUMMIT_DELAY_S));
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          if (this.state === 'run') this.pause();
+          ctx.save.flush();
+        }
+      });
+    }
   }
 
-  /** Called every frame by the loop. */
-  update(): void {
+  /** Called every frame by the loop, with the frame's play time in seconds. */
+  update(dt = 0): void {
     if (this.ctx.input.consume('pause')) {
       if (this.state === 'run') this.pause();
       else if (this.state === 'paused') this.resume();
+    }
+    const pending = this.pendingEnd;
+    if (pending && this.state === 'run' && !isHidden()) {
+      pending.remaining -= dt;
+      if (pending.remaining <= 0) {
+        this.pendingEnd = null;
+        if (pending.outcome === 'summit') this.onSummit();
+        else this.onHeroDown();
+      }
     }
   }
 
@@ -67,23 +88,18 @@ export class Flow implements FlowApi {
   }
 
   private setPhase(phase: 'none' | 'reviveOffer' | 'results'): void {
+    const changed = this.runOverPhase !== phase;
     this.runOverPhase = phase;
-    if (phase !== 'none') {
+    // 'none' is only news while the run-over screens are up (the quiet hold).
+    if (phase !== 'none' || (changed && this.state === 'runOver')) {
       this.ctx.events.emit('runOver:phase', { phase, result: this.lastResult ?? undefined });
     }
   }
 
-  private schedule(fn: () => void, ms: number): void {
-    if (this.pendingTimer) clearTimeout(this.pendingTimer);
-    this.pendingTimer = setTimeout(() => {
-      this.pendingTimer = null;
-      fn();
-    }, ms);
-  }
-
-  private cancelScheduled(): void {
-    if (this.pendingTimer) clearTimeout(this.pendingTimer);
-    this.pendingTimer = null;
+  private scheduleEnd(outcome: 'died' | 'summit', seconds: number): void {
+    // A summit already on its way is never turned into a death.
+    if (this.pendingEnd?.outcome === 'summit') return;
+    this.pendingEnd = { outcome, remaining: seconds };
   }
 
   private async showCamp(state: 'menu' | 'camp'): Promise<void> {
@@ -91,8 +107,8 @@ export class Flow implements FlowApi {
     this.busy = true;
     try {
       const { ctx } = this;
-      this.cancelScheduled();
-      this.setPhase('none');
+      this.pendingEnd = null;
+      this.runOverPhase = 'none';
       const needsBuild = this.state !== 'menu' && this.state !== 'camp';
       if (needsBuild) {
         this.setState('boot');
@@ -103,6 +119,10 @@ export class Flow implements FlowApi {
       }
       ctx.player.setCameraMode('orbit', new THREE.Vector3(0, ctx.world.heightAt(0, 0) + 1.2, 0));
       this.setState(state);
+    } catch (error) {
+      // Nothing sensible is on screen: offer the one thing that always works.
+      console.error('[flow] could not show the camp', error);
+      showRestartScreen(this.ctx.i18n.language);
     } finally {
       this.busy = false;
     }
@@ -119,10 +139,11 @@ export class Flow implements FlowApi {
   async startRun(routeId: RouteId, opts?: { daily?: boolean; seed?: number }): Promise<void> {
     if (this.busy) return;
     this.busy = true;
+    let failed = false;
     try {
       const { ctx } = this;
-      this.cancelScheduled();
-      this.setPhase('none');
+      this.pendingEnd = null;
+      this.runOverPhase = 'none';
       this.setState('boot');
       const plan = ctx.gameplay.createRunPlan(routeId, {
         daily: opts?.daily,
@@ -140,8 +161,16 @@ export class Flow implements FlowApi {
       ctx.gameplay.startRun(plan, characterId);
       ctx.player.setControlEnabled(true);
       this.setState('run');
+    } catch (error) {
+      console.error('[flow] could not start the run', error);
+      failed = true;
     } finally {
       this.busy = false;
+    }
+    if (failed) {
+      // Never leave the player on the loading screen: go back to camp and say so.
+      await this.showCamp('camp');
+      this.ctx.events.emit('ui:toast', { key: 'core.runFailed' });
     }
   }
 
@@ -161,14 +190,21 @@ export class Flow implements FlowApi {
 
   async abandonRun(): Promise<void> {
     if (this.state !== 'paused' && this.state !== 'run') return;
-    // Leaving by choice is not a natural break, so no ad is requested here.
-    this.lastResult = this.ctx.gameplay.finalizeRun('abandoned');
-    this.ctx.save.flush();
+    // Leaving by choice is not a natural break, so no ad is requested here. A
+    // summit reached a moment before leaving still counts as a summit.
+    const outcome: RunOutcome = this.pendingEnd?.outcome === 'summit' ? 'summit' : 'abandoned';
+    this.pendingEnd = null;
+    try {
+      this.lastResult = this.ctx.gameplay.finalizeRun(outcome);
+      this.ctx.save.flush();
+    } catch (error) {
+      console.error('[flow] could not bank the run', error);
+    }
     await this.toCamp();
   }
 
   private onHeroDown(): void {
-    if (this.state !== 'run' && this.state !== 'paused') return;
+    if (this.state !== 'run') return;
     const { ctx } = this;
     ctx.player.setControlEnabled(false);
     this.setState('runOver');
@@ -180,25 +216,36 @@ export class Flow implements FlowApi {
   }
 
   private onSummit(): void {
-    if (this.state !== 'run' && this.state !== 'paused') return;
+    if (this.state !== 'run') return;
     this.ctx.player.setControlEnabled(false);
     this.setState('runOver');
     void this.finish('summit');
   }
 
-  /** The run is finally over: bank the result, allow at most one ad, then show results. */
-  private async finish(outcome: RunOutcome): Promise<void> {
+  /**
+   * The run is finally over: bank the result, allow at most one ad, then show
+   * results. No ad is allowed when the app is not in front or `allowAd` is false.
+   */
+  private async finish(outcome: RunOutcome, opts: { allowAd?: boolean; settleMs?: number } = {}): Promise<void> {
     if (this.busy) return;
     this.busy = true;
+    let banked = false;
     try {
       const { ctx } = this;
       this.lastResult = ctx.gameplay.finalizeRun(outcome);
       ctx.save.flush();
-      await withTimeout(ctx.monetization.onRunEnded(this.lastResult), AD_TIMEOUT_MS, undefined);
-      this.setPhase('results');
+      banked = true;
+      if (opts.settleMs) await new Promise((resolve) => setTimeout(resolve, opts.settleMs));
+      const allowAd = opts.allowAd !== false && !isHidden();
+      await withTimeout(ctx.monetization.onRunEnded(this.lastResult, { allowAd }), AD_TIMEOUT_MS, undefined);
+    } catch (error) {
+      console.error('[flow] could not finish the run', error);
     } finally {
       this.busy = false;
     }
+    // Whatever happened above, the player always gets a way forward.
+    if (banked) this.setPhase('results');
+    else await this.showCamp('camp');
   }
 
   async acceptRevive(): Promise<boolean> {
@@ -219,8 +266,28 @@ export class Flow implements FlowApi {
     }
   }
 
-  async declineRevive(): Promise<void> {
-    if (this.state !== 'runOver' || this.runOverPhase !== 'reviveOffer') return;
-    await this.finish('died');
+  async declineRevive(reason: 'button' | 'timeout' | 'back' = 'button'): Promise<void> {
+    if (this.state !== 'runOver' || this.runOverPhase !== 'reviveOffer' || this.busy) return;
+    // Close the offer first and hold for a beat: the ad, if any, must never open
+    // straight from a tap, and never from the back button at all.
+    this.setPhase('none');
+    await this.finish('died', { allowAd: reason !== 'back', settleMs: DECLINE_SETTLE_MS });
   }
+}
+
+function isHidden(): boolean {
+  return typeof document !== 'undefined' && document.hidden === true;
+}
+
+/** Last resort when no screen could be built: a plain message that restarts the game on tap. */
+function showRestartScreen(language: string): void {
+  if (typeof document === 'undefined' || document.getElementById('restart-screen')) return;
+  const el = document.createElement('button');
+  el.id = 'restart-screen';
+  el.textContent =
+    language === 'hi' ? 'कुछ गड़बड़ हो गई। दोबारा शुरू करने के लिए टैप करें।' : 'Something went wrong. Tap to restart.';
+  el.style.cssText =
+    'position:fixed;inset:0;z-index:9999;border:0;background:#0b1016;color:#e8e2d0;font:600 18px system-ui,sans-serif;padding:24px';
+  el.addEventListener('click', () => location.reload());
+  document.body.append(el);
 }
