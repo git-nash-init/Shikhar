@@ -322,7 +322,8 @@ export class TerrainField {
         h -= Math.max(0, a - crestU) * 0.75;
         // Water has cut gullies straight down the walls, with ribs of rock between them.
         const down = smoothstep(floor + 4, floor + 46, a) * (1 - smoothstep(118, 168, a));
-        const cut = Math.abs(noise.get((z + warpZ * 0.7) * 0.026 + side * 13 + 0.5 * noise.get(x * 0.013, z * 0.013), a * 0.013));
+        // They wander and fork on the way, or the wall would hang in pleats like a curtain.
+        const cut = Math.abs(noise.get((z + warpZ * 1.2) * 0.026 + side * 13 + 1.1 * noise.get(x * 0.021, z * 0.021), (a + warpX) * 0.024));
         h -= down * 4.2 * (0.5 + 0.6 * noise.get(z * 0.019 + 5, side * 9)) * (1 - smoothstep(0, 0.34, cut));
         // Harder beds stand out as ledges.
         const bed = (h - trail) / 13 + 0.35 * noise.get(x * 0.012 + 60, z * 0.012);

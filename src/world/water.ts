@@ -99,7 +99,7 @@ export function buildIce(ctx: GameContext, field: TerrainField, group: THREE.Gro
         uv.push(x * 0.12, z * 0.12);
         // Clear black ice in the middle, clouded and dusted with snow in drifts and at the shore.
         const cloud = smoothstep(-0.25, 0.45, noise.fbm(x * 0.07 + 5, z * 0.05, 3) + 0.55 * smoothstep(0.45, 0.85, i / rings) - 0.1);
-        color.push(lerp(0.34, 1.9, cloud), lerp(0.42, 1.42, cloud), lerp(0.5, 1.22, cloud));
+        color.push(lerp(0.13, 1.5, cloud), lerp(0.15, 1.02, cloud), lerp(0.17, 0.86, cloud));
         if (i === rings) continue;
         const a = i * sides + j;
         const b = i * sides + ((j + 1) % sides);
@@ -119,7 +119,7 @@ export function buildIce(ctx: GameContext, field: TerrainField, group: THREE.Gro
         position.push(x - nx, y + 0.012, z - nz, x + nx, y + 0.012, z + nz);
         normal.push(0, 1, 0, 0, 1, 0);
         uv.push(x * 0.12, z * 0.12, x * 0.12, z * 0.12);
-        color.push(2, 1.6, 1.35, 2, 1.6, 1.35);
+        color.push(1.7, 1.2, 1, 1.7, 1.2, 1);
         if (last) index.push(last[0], at, last[1], last[1], at, at + 1);
         last = [at, at + 1];
         x += Math.sin(heading) * 1.3;

@@ -81,7 +81,18 @@ export class Scenery {
   *build(): Generator<void> {
     for (const structure of this.layout.structures) {
       const meshes: THREE.Mesh[] = [];
-      for (const [material, builder] of structure.kit.parts) {
+      const { parts } = structure.kit;
+      if (this.ctx.render.tier === 'low') {
+        // One draw call per kind of surface is a luxury here: near relations share one.
+        for (const [from, to] of [['bark', 'wood'], ['rock', 'stone']] as const) {
+          const a = parts.get(from);
+          const b = parts.get(to);
+          if (!a || !b) continue;
+          b.append(a, 0, 0, 0);
+          parts.delete(from);
+        }
+      }
+      for (const [material, builder] of parts) {
         if (builder.empty) continue;
         const mesh = new THREE.Mesh(builder.build(), this.library.material(material));
         if (structure.name) mesh.name = structure.name;
@@ -124,7 +135,8 @@ export class Scenery {
     const scale = range.far / TIERS.medium.far;
     for (const building of this.buildings) {
       const seen = building.position.distanceTo(cam) < building.view * (0.4 + 0.6 * scale);
-      for (const mesh of building.meshes) mesh.visible = seen;
+      // Lamp flames are specks beyond a few steps.
+      for (const mesh of building.meshes) mesh.visible = seen && (mesh.material !== this.library.glow || building.position.distanceTo(cam) < 45);
     }
     this.cover.cull(cam, focus, this.frustum, tier);
   }

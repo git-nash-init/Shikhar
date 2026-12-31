@@ -13,7 +13,7 @@ import { DEODAR, SPRUCE, birch, coniferCrown, coniferMid, coniferTrunk, crossed,
 import { boulder, cairn, cobbles, crevasse, iceBlock, icicles, sastrugi, scree, serac, snowCap, snowDrift, type BOULDERS } from './models/stones';
 import { chorten, type KitMaterial } from './models/structures';
 
-export type Material = KitMaterial | 'plant' | 'flagBlue' | 'flagWhite' | 'flagRed' | 'flagGreen' | 'flagYellow';
+export type Material = KitMaterial | 'plant' | 'flag';
 
 export interface Part { geometry: THREE.BufferGeometry; material: Material; cast: boolean }
 export interface Level { parts: Part[]; cap: number }
@@ -30,10 +30,6 @@ export interface Model {
 export const COVER_KINDS = ['grass', 'seedGrass', 'tussock', 'fern', 'blue', 'yellow', 'pink', 'reeds', 'litter', 'pebbles', 'crust', 'chips'] as const;
 export type CoverKind = (typeof COVER_KINDS)[number];
 
-const FLAG_TINTS: Record<string, number> = {
-  flagBlue: 0x2b5aa6, flagWhite: 0xe6e1d3, flagRed: 0xb5332a, flagGreen: 0x2f7f4a, flagYellow: 0xd9a531,
-};
-
 export class SceneryLibrary {
   readonly models: Record<PropKind, Model>;
   readonly cover: Record<CoverKind, { geometry: THREE.BufferGeometry; material: Material; cap: number }>;
@@ -47,6 +43,7 @@ export class SceneryLibrary {
   private atlas: THREE.DataTexture;
 
   constructor(private ctx: GameContext) {
+    const low = ctx.render.tier === 'low';
     const g = (mb: MeshBuilder) => {
       const geometry = mb.build();
       this.geometries.push(geometry);
@@ -54,9 +51,13 @@ export class SceneryLibrary {
     };
     const part = (mb: MeshBuilder, material: Material, cast = true): Part => ({ geometry: g(mb), material, cast });
     /** The same thing in up to three finenesses. */
-    const prop = (reach: readonly number[], levels: Part[][], tinted = false, caps: readonly number[] = [160, 420, 900]): Model => ({
-      levels: levels.map((parts, i) => ({ parts, cap: levels.length === 1 ? 700 : caps[i] })), reach, tree: false, tinted,
-    });
+    const prop = (ends: readonly number[], all: Part[][], tinted = false, caps: readonly number[] = [160, 420, 900]): Model => {
+      // Weak phones never load the finest version: fewer triangles and one draw call less.
+      const skip = low && all.length > 1 ? 1 : 0;
+      const levels = all.slice(skip);
+      const reach = ends.slice(skip);
+      return { levels: levels.map((parts, i) => ({ parts, cap: levels.length === 1 ? 900 : caps[i + skip] })), reach, tree: false, tinted };
+    };
     const conifer = (shape: ConiferShape, seed: number, near: number, mid: number): Model => ({
       levels: [
         { parts: [part(coniferCrown(shape, seed, near, 2, shape.tiered ? 0.5 : 0.85, 1.12), 'plant'), part(coniferTrunk(shape, seed), 'bark')], cap: 90 },
@@ -72,7 +73,6 @@ export class SceneryLibrary {
     );
     const flagGeometry = buildFlag();
     this.geometries.push(flagGeometry);
-    const flag = (kind: Material): Model => prop([2.6], [[{ geometry: flagGeometry, material: kind, cast: false }]]);
     const rope = new MeshBuilder().paint(0x9b8a66).tube([0, 0, 0], [0, 0, 1], 0.012, 0.012, 3);
     const pole = new MeshBuilder(WOOD_GAIN).paint(0xb3946f).tube([0, -0.15, 0], [0.012, 0.5, 0.01], 0.058, 0.05, 7).tube([0.012, 0.5, 0.01], [0, 1, 0], 0.05, 0.036, 7, true);
     const ice = serac(31, 4);
@@ -97,7 +97,7 @@ export class SceneryLibrary {
         reach: [0.7, 1.9], tree: true, tinted: true,
       },
       rhododendron: {
-        levels: [{ parts: [part(rhododendron(5, 74, 0.62), 'plant')], cap: 60 }, { parts: [part(rhododendron(5, 16, 1.2), 'plant')], cap: 420 }],
+        levels: [{ parts: [part(rhododendron(5, 88, 0.5), 'plant')], cap: 60 }, { parts: [part(rhododendron(5, 18, 1.05), 'plant')], cap: 420 }],
         reach: [0.7, 2], tree: true, tinted: true,
       },
       snag: prop([1.2, 5], [[part(snag(4), 'wood')], [part(snag(4), 'wood', false)]]),
@@ -116,7 +116,7 @@ export class SceneryLibrary {
       chorten: prop([6], [[part(chortenModel, 'painted')]]),
       pole: prop([4], [[part(pole, 'wood')]]),
       rope: prop([2.6], [[part(rope, 'painted', false)]]),
-      flagBlue: flag('flagBlue'), flagWhite: flag('flagWhite'), flagRed: flag('flagRed'), flagGreen: flag('flagGreen'), flagYellow: flag('flagYellow'),
+      flag: prop([2.6], [[{ geometry: flagGeometry, material: 'flag', cast: false }]], true, [900]),
       serac: prop([1.1, 7], [[part(ice.ice, 'ice'), part(ice.snow, 'snow', false)], [part(iceFar.ice, 'ice'), part(iceFar.snow, 'snow', false)]]),
       iceBlock: prop([0.5, 4], [[part(iceBlock(12, 4), 'ice')], [part(iceBlock(12, 1), 'ice', false)]]),
       icicles: prop([1.4], [[part(icicles(3), 'ice', false)]]),
@@ -125,7 +125,6 @@ export class SceneryLibrary {
       sastrugi: prop([1.5], [[part(sastrugi(4), 'snow', false)]]),
     };
 
-    const low = ctx.render.tier === 'low';
     const planes = low ? 2 : 3;
     this.cover = {
       grass: { geometry: g(tuft('grass', 0.42, 0.95, planes)), material: 'plant', cap: 5200 },
@@ -169,7 +168,7 @@ export class SceneryLibrary {
       case 'plant': return this.plant;
       case 'painted': return this.painted;
       case 'glow': return this.glow;
-      default: return materials.cloth(FLAG_TINTS[name]);
+      case 'flag': return materials.cloth(0xffffff);
     }
   }
 

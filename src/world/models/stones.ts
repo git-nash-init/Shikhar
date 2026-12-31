@@ -120,7 +120,7 @@ export function sastrugi(seed: number, cols = 12, rows = 14): MeshBuilder {
     const s = i / cols;
     const t = j / rows;
     // An oval that dives under the snow at its hem, so no outline shows.
-    const edge = Math.max(0, 1 - (2 * s - 1) ** 2 - (2 * t - 1) ** 2);
+    const edge = Math.max(0, 1 - ((2 * s - 1) ** 2 + (2 * t - 1) ** 2) * (1.25 + 0.55 * Math.sin(Math.atan2(t - 0.5, s - 0.5) * 3 + phase) + 0.35 * Math.sin(Math.atan2(t - 0.5, s - 0.5) * 7)));
     const w = t * 4.4 + 0.35 * Math.sin(s * 5 + phase) + 0.2 * Math.sin(s * 13);
     const f = w - Math.floor(w);
     const ridge = f < 0.7 ? Math.pow(f / 0.7, 1.6) : (1 - f) / 0.3;

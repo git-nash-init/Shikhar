@@ -462,7 +462,12 @@ export function ropeBridge(bridge: Bridge, seed: number): { frame: Kit; planks: 
     const t = (i + 0.5) / planks;
     const slope = Math.atan((deck(t + 0.02) - deck(t - 0.02)) / (0.04 * L));
     boards.at(rng.range(-0.05, 0.05), deck(t) - 0.09, t * L, rng.range(-0.025, 0.025), 1, -slope, rng.range(-0.012, 0.012));
-    boards.paint([0x7a5a3c, 0x6b4d33, 0x86684a][i % 3], rng.range(0.82, 1.08)).box(0, 0, 0, w * 2 + rng.range(-0.12, 0.12), 0.085, 0.3, rng, 0.012, true);
+    // Now and then a board has snapped short on one side or been replaced with new wood.
+    const mood = rng.next();
+    const snapped = mood < 0.07 && i > 2 && i < planks - 3 ? rng.range(0.18, 0.34) : 0;
+    const hand = rng.next() < 0.5 ? -1 : 1;
+    boards.paint(mood > 0.93 ? 0xa88a62 : [0x7a5a3c, 0x6b4d33, 0x86684a, 0x74624f][i % 4], rng.range(0.74, 1.1));
+    boards.box(hand * snapped * w * 0.5, 0, 0, w * (2 - snapped) + rng.range(-0.16, 0.16), rng.range(0.07, 0.095), rng.range(0.25, 0.31), rng, 0.014, true);
   }
   const hand = (t: number) => rise * t + 1.35 - 0.55 * 4 * t * (1 - t);
   rope.at(0, 0, 0);
@@ -478,11 +483,21 @@ export function ropeBridge(bridge: Bridge, seed: number): { frame: Kit; planks: 
       rope.paint(0x8d7852).tube([x, deck(t0) - 0.08, t0 * L], [x, deck(t1) - 0.08, t1 * L], 0.045, 0.045, 3);
       rope.paint(0x9a845c).tube([x, deck(t1) - 0.06, t1 * L], b, 0.018, 0.018, 3);
       rope.tube([x, deck(t1) - 0.06, t1 * L], a, 0.015, 0.015, 3);
+      // Lashings where the hangers meet the hand rope, some with a frayed tail in the wind.
+      rope.paint(0x7f6a46).tube([x, hand(t1) - 0.05, t1 * L], [x, hand(t1) + 0.05, t1 * L], 0.055, 0.055, 5);
+      if (i < spans - 1 && rng.next() < 0.4) {
+        const long = rng.range(0.16, 0.42);
+        for (let s = 0; s < 3; s++) {
+          const from: P3 = [x + side * 0.04, hand(t1), t1 * L];
+          rope.paint(0xb8a176, rng.range(0.8, 1.1)).tube(from, [x + side * rng.range(0.05, 0.16), hand(t1) - long * rng.range(0.7, 1.1), t1 * L + rng.range(-0.08, 0.08)], 0.012, 0.003, 3);
+        }
+      }
     }
     for (const end of [0, 1]) {
       const z = end * L + (end ? 0.25 : -0.25);
       const y = deck(end);
       wood.at(x + side * 0.12, y, z, 0, 1, 0, side * -0.04).paint(0x5b402a).tube([0, -1.2, 0], [0, 1.85, 0], 0.16, 0.13, 7, true);
+      for (const at of [1.27, 1.35, 1.43]) rope.at(x + side * 0.12, y + at, z, 0, 1, 0, side * -0.04).paint(0xa38c62, rng.range(0.8, 1)).tube([0, -0.036, 0], [0, 0.036, 0], 0.165, 0.165, 8);
       rope.at(0, 0, 0).paint(0xa38c62).tube([x, y + 1.35, z], [x + side * 0.5, y - 0.1, z + (end ? 2.4 : -2.4)], 0.035, 0.035, 3);
     }
   }

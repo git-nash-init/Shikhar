@@ -9,6 +9,7 @@ import { clamp, smoothstep } from '../core/noise';
 import { Rng, hash32 } from '../core/rng';
 import type { SpawnKind, WorldFeature } from '../core/types';
 import { Colliders } from './collision';
+import { linear } from './shading';
 import { COLS, COLUMN_U, HALF_COLS, ROW, type TerrainField } from './terrain';
 import { BENCH, TERRACE, stageIndexAt, type Cliff, type Shelter } from './sites';
 import { Kit, campfire, caveMouth, chorten, domeTent, gate, maniWall, portal, ridgeTent, ropeBridge, ruin, shrine, stairs, supplies, woodpile, backpack, iceAxe, lantern, type LocalColliders, type TentLook, type Tread } from './models/structures';
@@ -16,12 +17,13 @@ import { Kit, campfire, caveMouth, chorten, domeTent, gate, maniWall, portal, ri
 export const PROP_KINDS = [
   'deodar', 'spruce', 'birch', 'juniper', 'rhododendron', 'snag', 'stump', 'log',
   'boulderA', 'boulderB', 'slab', 'outcrop', 'snowBoulderA', 'snowBoulderB', 'snowSlab', 'snowOutcrop', 'scree',
-  'cairn', 'chorten', 'pole', 'rope', 'flagBlue', 'flagWhite', 'flagRed', 'flagGreen', 'flagYellow',
+  'cairn', 'chorten', 'pole', 'rope', 'flag',
   'serac', 'iceBlock', 'icicles', 'crevasse', 'drift', 'sastrugi',
 ] as const;
 export type PropKind = (typeof PROP_KINDS)[number];
 
-const FLAG_ORDER: PropKind[] = ['flagBlue', 'flagWhite', 'flagRed', 'flagGreen', 'flagYellow'];
+/** Sky, cloud, fire, water and earth, always in this order. */
+const FLAG_ORDER = [0x2b5aa6, 0xe6e1d3, 0xb5332a, 0x2f7f4a, 0xd9a531].map(linear);
 
 /** Instances of one prop, sorted along Z once `seal` has run. */
 export class PropList {
@@ -215,7 +217,9 @@ export class LayoutBuilder {
       // Slope of the line tilts each flag with it.
       point(Math.min(1, t + 0.01), to);
       const tilt = Math.atan2(to.y - from.y, Math.hypot(to.x - from.x, to.z - from.z) || 1);
-      this.prop(FLAG_ORDER[(start + i) % 5], from.x, from.y, from.z, yaw, this.rng.range(0.9, 1.1), 0.5, [1, 1, 1], this.rng.range(-0.18, 0.18), tilt);
+      // Sun and wind fade some more than others.
+      const fade = this.rng.range(0.75, 1.1);
+      this.prop('flag', from.x, from.y, from.z, yaw, this.rng.range(0.9, 1.1), 0.5, FLAG_ORDER[(start + i) % 5].map((v) => v * fade), this.rng.range(-0.18, 0.18), tilt);
     }
   }
 
@@ -448,6 +452,7 @@ export class LayoutBuilder {
   /** Bedrock standing out of the ground. */
   private outcrop(x: number, z: number, size: number, solid: boolean): void {
     const { rng, field, layout } = this;
+    if (!solid && field.slopeAt(x, z) > 1.05) return;
     const y = field.groundAt(x, z);
     const s: [number, number, number] = [size * rng.range(0.9, 1.25), size * rng.range(0.85, 1.15), size * rng.range(0.9, 1.3)];
     this.prop(this.snowy(x, z) ? 'snowOutcrop' : 'outcrop', x, y - size * (0.06 + 0.4 * Math.min(1, field.slopeAt(x, z))), z, rng.range(0, 6.28), s, size * 1.35, this.stoneTint(), rng.range(-0.1, 0.1), rng.range(-0.1, 0.1));
@@ -467,7 +472,10 @@ export class LayoutBuilder {
 
   private boulder(x: number, z: number, size: number, tint: readonly number[] = this.stoneTint()): void {
     const { rng, field, layout } = this;
-    const y = field.groundAt(x, z);
+    const steep = field.slopeAt(x, z);
+    // Nothing rests on a wall; on a slope stones lie bedded in.
+    if (steep > 1.05) return;
+    const y = field.groundAt(x, z) - size * 0.32 * steep;
     const s: [number, number, number] = [size * rng.range(0.85, 1.25), size * rng.range(0.75, 1.1), size * rng.range(0.85, 1.2)];
     const pick = rng.int(0, 2);
     const kind = (this.snowy(x, z) ? (['snowBoulderA', 'snowBoulderB', 'snowSlab'] as const) : (['boulderA', 'boulderB', 'slab'] as const))[pick];

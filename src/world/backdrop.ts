@@ -22,7 +22,10 @@ const ROCK_WARM = linear(0x6d655f);
 const FOREST = linear(0x36473a);
 const HEATH = linear(0x6b6749);
 
-interface Range { crest: number; width: number; height: number; rough: number; seed: number; snow: number }
+interface Range { crest: number; height: number; peaks: number; snow: number }
+
+/** One mountain: a cone with a few sharp aretes, as ice carves them. */
+interface Peak { x: number; z: number; rise: number; reach: number; arms: number; turn: number }
 
 export interface Backdrop { mesh: THREE.Mesh; plume: THREE.Mesh }
 
@@ -30,44 +33,52 @@ export function buildBackdrop(seed: number, material: THREE.Material, plumeMater
   const noise = new Noise2D(seed ^ 0x51ab);
   const k = camp ? 0.78 : 1;
   const ranges: Range[] = [
-    { crest: 540, width: 190, height: 105 * k, rough: 0.24, seed: 3, snow: 140 },
-    { crest: 730, width: 250, height: 190 * k, rough: 0.34, seed: 17, snow: 60 },
-    { crest: 930, width: 400, height: 330 * k, rough: 0.42, seed: 31, snow: -30 },
+    { crest: 560, height: 85 * k, peaks: 17, snow: 140 },
+    { crest: 740, height: 165 * k, peaks: 15, snow: 60 },
+    { crest: 930, height: 270 * k, peaks: 13, snow: -30 },
   ];
   // The great peak stands a little off the line of the trail.
   const summitAt = camp ? 0.2 : (noise.get(4.4, 9.1) > 0 ? 0.24 : -0.26);
+  const FOOT = -190;
 
-  /** Ridged noise around the ring: a circle through 2D noise has no beginning. */
-  const height = (t: number, radius: number): number => {
-    const sin = Math.sin(t);
-    const cos = Math.cos(t);
-    const ahead = 0.5 + 0.5 * cos;
-    let y = -190;
-    for (const range of ranges) {
-      // The ridgeline wanders towards and away from us, throwing spurs forward.
-      const wander = 60 * noise.fbm(sin * 2.7 + range.seed, cos * 2.7, 3);
-      const spur = noise.ridged(sin * 4.5 + range.seed * 2, cos * 4.5 + radius * 0.0032, 2);
-      const crest = range.crest + wander;
-      const d = (radius - crest) / range.width;
-      const front = d < 0;
-      const profile = Math.pow(clamp(1 - Math.abs(d) * (front ? 0.78 : 1.3), 0, 1), front ? 1.28 : 0.9);
-      const skyline = 0.5 + 0.34 * noise.fbm(sin * 3.3 + range.seed * 5, cos * 3.3, 2) + 0.62 * (noise.ridged(sin * 3.4 + range.seed, cos * 3.4 + 3, 3) - 0.42);
-      let top = range.height * clamp(skyline, 0.16, 1.2) * (0.42 + 0.58 * ahead);
-      if (range === ranges[2]) {
-        const near = Math.atan2(Math.sin(t - summitAt), Math.cos(t - summitAt));
-        // A broad massif under a steep pyramid, with a shoulder on one side.
-        const w = near + 0.03 * noise.get(near * 14, 3);
-        const pyramid = Math.pow(clamp(1 - Math.abs(w) / (w < 0 ? 0.42 : 0.34), 0, 1), 1.12);
-        const shoulder = Math.pow(clamp(1 - Math.abs(w + 0.3) / 0.24, 0, 1), 1.2) * 0.62;
-        top = Math.max(top, range.height * (0.3 + 1.0 * Math.max(pyramid, shoulder)) * (1 + 0.1 * (noise.ridged(near * 9, 7, 3) - 0.5)));
-      }
-      const x = sin * radius;
-      const z = cos * radius;
-      const crag = noise.ridged(x * 0.009 + range.seed, z * 0.009, 2) - 0.5;
-      const body = profile * (1 + range.rough * (0.8 * (spur - 0.5) * (1 - profile) + 0.34 * crag * (1 - profile) * profile * 2));
-      y = Math.max(y, -190 + (190 + top) * body);
+  const peaks: Peak[] = [];
+  const raise = (t: number, radius: number, top: number, id: number, slope: number) => {
+    const rise = top - FOOT;
+    peaks.push({ x: Math.sin(t) * radius, z: Math.cos(t) * radius, rise, reach: rise * slope, arms: 3 + (id % 3), turn: 3 * noise.get(id * 1.7, 5.3) });
+  };
+  ranges.forEach((range, r) => {
+    for (let i = 0; i < range.peaks; i++) {
+      const id = r * 40 + i;
+      const t = ((i + 0.5 + 0.55 * noise.get(id * 3.1, 8.2)) / range.peaks) * Math.PI * 2;
+      const ahead = 0.42 + 0.58 * (0.5 + 0.5 * Math.cos(t));
+      raise(t, range.crest + 55 * noise.get(id * 2.3, 1.9), range.height * (0.72 + 0.5 * noise.get(id * 4.7, 6.1)) * ahead, id, 1.05 + 0.2 * noise.get(id * 5.9, 2.2));
     }
-    return y;
+  });
+  const great = 330 * k * 1.22;
+  raise(summitAt, 930, great, 201, 1.02);
+  raise(summitAt - 0.24, 950, great * 0.6, 202, 1.1);
+  raise(summitAt + 0.19, 915, great * 0.44, 203, 1.1);
+
+  const height = (t: number, radius: number): number => {
+    const x = Math.sin(t) * radius;
+    const z = Math.cos(t) * radius;
+    // Bending the ground a little keeps the aretes from being ruled lines.
+    const bend = 26 * noise.fbm(x * 0.0085, z * 0.0085 + 4, 3);
+    const sway = 26 * noise.fbm(x * 0.0085 + 31, z * 0.0085, 3);
+    let y = FOOT;
+    for (const peak of peaks) {
+      const dx = x + bend - peak.x;
+      const dz = z + sway - peak.z;
+      const far = dx * dx + dz * dz;
+      if (far > peak.reach * peak.reach * 1.5) continue;
+      const d = Math.sqrt(far);
+      const turn = ((Math.atan2(dz, dx) + peak.turn) / (Math.PI * 2)) * peak.arms;
+      const arete = Math.abs(turn - Math.floor(turn) - 0.5) * 2;
+      const f = 1 - d / (peak.reach * (0.76 + 0.44 * arete * arete));
+      if (f > 0) y = Math.max(y, FOOT + peak.rise * f * (0.78 + 0.22 * f));
+    }
+    const up = clamp((y - FOOT) / 400, 0, 1);
+    return y + (noise.ridged(x * 0.012, z * 0.012, 4) - 0.55) * 62 * Math.sqrt(up);
   };
 
   // Angles: fine ahead, where the player looks, coarse behind. The ring starts and ends at the back.
@@ -189,7 +200,7 @@ float pRidge( vec2 p ) {
 		// Along the ring and up the face; stretched down the fall line like ribs and runnels.
 		vec2 face = vec2( atan( vPeak.x, vPeak.z + 0.001 ) * 620.0, vPeak.y );
 		face.x += pNoise( face * 0.021 ) * 34.0 + face.y * ( pNoise( face * 0.006 ) - 0.5 ) * 1.6;
-		vec2 q = face * vec2( 0.034, 0.021 );
+		vec2 q = face * vec2( 0.03, 0.027 );
 		float r0 = pRidge( q );
 		float rx = pRidge( q + vec2( 0.09, 0.0 ) );
 		float ry = pRidge( q + vec2( 0.0, 0.09 ) );
