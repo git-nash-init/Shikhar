@@ -1,15 +1,15 @@
 /**
- * Pure voice bookkeeping: a hard cap on voices and on scheduled sources, with
- * the least important, quietest, oldest voice stolen first. A group (such as the
- * small sounds of a set piece) may only hold a few places, so it can never
- * starve the rest of the game.
+ * Pure voice bookkeeping: a hard cap on one-shots, with the least important,
+ * quietest, oldest voice stolen first. A group (steps, the body, the small sounds
+ * of a set piece) may only hold a few places, so it can never starve the rest of
+ * the game, and a protected cue is never taken.
  */
 
 export interface Voice {
   id?: string;
   group?: VoiceGroup;
-  /** Oscillators and buffer players this voice scheduled. */
-  sources?: number;
+  /** A cue the player needs: never stolen to make room. */
+  protect?: boolean;
   /** Higher matters more; an incoming voice never steals from a higher one. */
   priority: number;
   /** Linear level it was started at. */
@@ -21,17 +21,15 @@ export interface Voice {
 
 export type VoiceGroup = 'bed' | 'body' | 'step';
 
-export const MAX_VOICES = 20;
-/** Upper bound on oscillators and buffer players alive or scheduled by effects. */
-export const MAX_SOURCES = 180;
-export const GROUP_LIMITS: Record<VoiceGroup, number> = { bed: 6, body: 3, step: 3 };
+export const MAX_VOICES = 12;
+export const GROUP_LIMITS: Record<VoiceGroup, number> = { bed: 5, body: 2, step: 2 };
 
 /** Index of the voice to drop for a newcomer of `priority`, or -1 if the newcomer should be refused. */
 export function chooseVictim(voices: readonly Voice[], priority: number, group?: VoiceGroup): number {
   let best = -1;
   for (let i = 0; i < voices.length; i++) {
     const v = voices[i];
-    if (v.priority > priority || (group !== undefined && v.group !== group)) continue;
+    if (v.protect || v.priority > priority || (group !== undefined && v.group !== group)) continue;
     if (best < 0) {
       best = i;
       continue;
@@ -48,15 +46,13 @@ export function chooseVictim(voices: readonly Voice[], priority: number, group?:
 export class VoicePool {
   readonly voices: Voice[] = [];
 
-  constructor(
-    readonly max = MAX_VOICES,
-    readonly maxSources = MAX_SOURCES,
-  ) {}
+  constructor(readonly max = MAX_VOICES) {}
 
   prune(now: number): void {
-    for (let i = this.voices.length - 1; i >= 0; i--) {
-      if (this.voices[i].end <= now) this.voices.splice(i, 1);
-    }
+    const v = this.voices;
+    let kept = 0;
+    for (let i = 0; i < v.length; i++) if (v[i].end > now) v[kept++] = v[i];
+    v.length = kept;
   }
 
   private drop(index: number): void {
@@ -85,30 +81,6 @@ export class VoicePool {
 
   add(voice: Voice): void {
     this.voices.push(voice);
-  }
-
-  get sourceCount(): number {
-    let total = 0;
-    for (let i = 0; i < this.voices.length; i++) total += this.voices[i].sources ?? 0;
-    return total;
-  }
-
-  /** Drops lesser voices until the source budget holds; the newcomer only if it is the least. */
-  trim(keep: Voice): void {
-    while (this.sourceCount > this.maxSources) {
-      let victim = -1;
-      for (let i = 0; i < this.voices.length; i++) {
-        const v = this.voices[i];
-        if (v === keep || v.priority > keep.priority) continue;
-        if (victim < 0 || v.priority < this.voices[victim].priority) victim = i;
-      }
-      if (victim < 0) {
-        const own = this.voices.indexOf(keep);
-        if (own >= 0 && this.voices.length > 1) this.drop(own);
-        return;
-      }
-      this.drop(victim);
-    }
   }
 
   /** Fades out every voice playing one of these sounds. */

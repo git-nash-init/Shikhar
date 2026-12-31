@@ -39,18 +39,29 @@ export interface Breath {
   volume: number;
 }
 
-/** One breath at a time: running out of air drowns out shivering. */
+const breath: Breath = { kind: 'breathHard', interval: 0, volume: 0 };
+
+/** One breath at a time: running out of air drowns out shivering. The result is reused. */
 export function breathing(breathless: number, cold: number): Breath | null {
   if (breathless > 0.05 && breathless >= cold * 0.6) {
-    return { kind: 'breathHard', interval: 1.35 - 0.55 * breathless, volume: 0.35 + 0.65 * breathless };
+    breath.kind = 'breathHard';
+    breath.interval = 1.35 - 0.55 * breathless;
+    breath.volume = 0.35 + 0.65 * breathless;
+  } else if (cold > 0.05) {
+    breath.kind = 'breathShiver';
+    breath.interval = 3.6 - 1.6 * cold;
+    breath.volume = 0.35 + 0.65 * cold;
+  } else {
+    return null;
   }
-  if (cold > 0.05) return { kind: 'breathShiver', interval: 3.6 - 1.6 * cold, volume: 0.35 + 0.65 * cold };
-  return null;
+  return breath;
 }
 
 /**
  * Seconds from 'creature:attack' (the start of the wind-up) to the blow. These
- * follow the wind-up and travel of each creature's quickest common attack.
+ * follow the wind-up and travel of each creature's quickest common attack; the
+ * event does not say which attack it is, so there is one value per creature
+ * (and for the yeti, whose swing quickens, one per phase of the fight).
  */
 export const IMPACT_DELAY: Record<CreatureKind, number> = {
   crawler: 0.82,
@@ -62,6 +73,13 @@ export const IMPACT_DELAY: Record<CreatureKind, number> = {
   guardian: 1.12,
   yeti: 1.1,
 };
+
+/** The yeti's swing (wind-up plus travel) in each phase. */
+export const YETI_DELAYS = [1.11, 1.01, 0.96] as const;
+
+export function impactDelay(kind: CreatureKind, phase = 0): number {
+  return kind === 'yeti' ? (YETI_DELAYS[phase] ?? YETI_DELAYS[0]) : IMPACT_DELAY[kind];
+}
 
 export const PROXIMITY_RANGE = 22;
 

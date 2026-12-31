@@ -7,10 +7,9 @@ import { buildUp, GrainClock, SET_PIECE_KINDS, SET_PIECES } from '../../src/audi
 import { SFX } from '../../src/audio/sfx';
 import { spaceFor, SPACES } from '../../src/audio/space';
 import { airCutoff, blocked } from '../../src/audio/spatial';
-import { breathing, breathlessAmount, calmAmount, coldAmount, heartInterval, IMPACT_DELAY, lowHealthAmount, proximityAmount, strikeSwell } from '../../src/audio/tension';
+import { breathing, breathlessAmount, calmAmount, coldAmount, heartInterval, IMPACT_DELAY, impactDelay, lowHealthAmount, proximityAmount, strikeSwell } from '../../src/audio/tension';
 import { bossPhase, changeTime, composeBar, inScale } from '../../src/audio/theory';
 import { ThrillScore, type ThrillOutput } from '../../src/audio/thrill';
-import { GROUP_LIMITS, MAX_SOURCES, MAX_VOICES, VoicePool, type Voice, type VoiceGroup } from '../../src/audio/voices';
 
 const mix = (over: Partial<ReturnType<typeof emptyMixInput>>) => composeMix(emptyMix(), { ...emptyMixInput(), ...over });
 
@@ -186,45 +185,6 @@ describe('thrill timing', () => {
   });
 });
 
-describe('voice budget', () => {
-  const voice = (priority: number, group?: VoiceGroup, sources = 1): Voice => ({ priority, group, sources, level: 1, start: 0, end: 100, stop: () => {} });
-  const add = (pool: VoicePool, v: Voice) => {
-    if (!pool.reserve(0, v.priority, v.group)) return false;
-    pool.add(v);
-    pool.trim(v);
-    return true;
-  };
-
-  it('never lets set-piece sounds take more than their share', () => {
-    const pool = new VoicePool();
-    for (let i = 0; i < 50; i++) add(pool, voice(1, 'bed'));
-    expect(pool.voices.length).toBe(GROUP_LIMITS.bed);
-    for (let i = 0; i < 50; i++) add(pool, voice(2));
-    expect(pool.voices.length).toBe(MAX_VOICES);
-    expect(add(pool, voice(3))).toBe(true);
-  });
-
-  it('keeps the scheduled sources within the budget', () => {
-    const pool = new VoicePool();
-    for (let i = 0; i < 40; i++) add(pool, voice(1 + (i % 3), undefined, 25));
-    expect(pool.sourceCount).toBeLessThanOrEqual(MAX_SOURCES);
-    // A lesser newcomer goes rather than pushing greater ones over.
-    const full = new VoicePool(8, 50);
-    add(full, voice(3, undefined, 25));
-    add(full, voice(3, undefined, 25));
-    add(full, voice(0, undefined, 25));
-    expect(full.sourceCount).toBe(50);
-  });
-
-  it('fades out sounds by id', () => {
-    const pool = new VoicePool();
-    add(pool, { ...voice(1), id: 'avalanche' });
-    add(pool, { ...voice(1), id: 'roar' });
-    pool.stopId('avalanche');
-    expect(pool.voices.map((v) => v.id)).toEqual(['roar']);
-  });
-});
-
 describe('place and score', () => {
   it('rings in gorges and ruins and stays dry in snow', () => {
     expect(spaceFor('ruins', false, false)).toBe('ruins');
@@ -260,5 +220,14 @@ describe('place and score', () => {
         expect(note.beat).toBeLessThan(4);
       }
     }
+  });
+});
+
+describe('attack timing', () => {
+  it('quickens with the phase of the yeti fight', () => {
+    expect(impactDelay('yeti', 0)).toBeCloseTo(IMPACT_DELAY.yeti, 1);
+    expect(impactDelay('yeti', 2)).toBeLessThan(impactDelay('yeti', 0));
+    expect(impactDelay('wolf', 2)).toBe(0.82);
+    expect(impactDelay('crawler')).toBe(0.82);
   });
 });

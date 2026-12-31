@@ -79,7 +79,7 @@ describe('audio module', () => {
     vi.spyOn(performance, 'now').mockImplementation(() => (clock += 100));
     vi.spyOn(Mixer.prototype, 'play').mockImplementation((id) => (played.push(id), true));
     vi.spyOn(MusicPlayer.prototype, 'setState').mockImplementation((s) => void music.push(s));
-    vi.spyOn(MusicPlayer.prototype, 'advance').mockImplementation(() => {});
+    vi.spyOn(MusicPlayer.prototype, 'update').mockImplementation(() => {});
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -100,6 +100,16 @@ describe('audio module', () => {
     b.audio.play('jump');
     expect(contexts.length).toBe(0);
     expect(played).toEqual([]);
+  });
+
+  it('renders nothing at all when muted', () => {
+    const made = vi.fn();
+    vi.stubGlobal('window', { AudioContext: FakeContext, OfflineAudioContext: made, addEventListener() {}, removeEventListener() {} });
+    const a = harness(true);
+    a.audio.unlock();
+    a.audio.play('jump');
+    expect(made).not.toHaveBeenCalled();
+    expect(contexts.length).toBe(0);
   });
 
   it('creates one context however often it is unlocked, and survives a missing one', () => {

@@ -1,35 +1,51 @@
 /**
- * The generated soundscape: effects, ambience and music, all synthesised with
- * the Web Audio API. It listens to the game's events and watches the world, so
- * other modules need not call it (they may; repeats within 40 ms are dropped).
+ * The generated soundscape: effects, ambience and music, all synthesised in code.
+ * Every sound is rendered into a buffer ahead of time, in the background; playing
+ * only starts buffers on a small fixed graph. It listens to the game's events and
+ * watches the world, so other modules need not call it (they may; repeats within
+ * 40 ms are dropped).
  */
 import type { AudioApi, BiomeId, CreatureKind, GameContext, MusicState, SfxId, WeatherKind } from '../core/types';
 import type * as THREE from 'three';
-import { Ambience } from './ambience';
+import { Ambience, AMBIENCE_VOICES, AMBIENCE_VOICES_UNDER_BED } from './ambience';
+import type { MusicKey } from './bake';
+import { SetPieceBed } from './bed';
 import { Body, BodyLoops, emptyBodyState } from './body';
 import { ambienceTargets, assessThreat, emptyAmbience, MusicDirector, type AmbienceInput, type Threat } from './director';
 import { CREATURE_SOUNDS, DIPS, EVENT_COOLDOWN, HAZARD_SOUNDS, hurtInterval, itemCue, landVolume, STEP_SOUNDS, TOOL_SOUNDS, type Cue } from './mapping';
 import { createMeasure } from './measure';
 import { composeMix, emptyMix, emptyMixInput, slowRate } from './mix';
 import { Mixer } from './mixer';
-import { MusicPlayer } from './music';
-import { SetPieceBed } from './setpieces';
+import { musicKey, MusicPlayer } from './music';
+import type { Pace } from './queue';
 import { SFX, type AnySfxId } from './sfx';
 import { spaceFor } from './space';
+import { browserEnv, browserScheduler, SoundStore } from './store';
 import { airCutoff, blocked, Deduper, place, type Placement } from './spatial';
 import { breathlessAmount, calmAmount, coldAmount, lowHealthAmount, proximityAmount } from './tension';
 import { bossPhase, type ScoreState } from './theory';
 import { ThrillScore } from './thrill';
 
-/** How far ahead music is scheduled, seconds. */
-const LOOKAHEAD = 0.5;
-const CONTROL_STEP = 0.25;
+/** Parameters of tension, ambience and music are moved ten times a second, with ramps. */
+const CONTROL_STEP = 0.1;
+/** The world around the listener is read on every third control step. */
+const SENSE_EVERY = 3;
+/** How hard the background renderer works: flat out while loading, gently in play. */
+const PACE: Record<'loading' | 'idle' | 'play', Pace> = {
+  loading: { budget: 8, gap: 0 },
+  idle: { budget: 4, gap: 12 },
+  play: { budget: 2, gap: 80 },
+};
+/** Music worth having ready in each place, after what is playing now. */
+const RUN_MUSIC: readonly MusicKey[] = ['explore', 'danger', 'setpiece', 'boss0', 'defeat'];
+const BOSS_MUSIC: readonly MusicKey[] = ['boss1', 'boss2', 'victory'];
 /** A wind-up further away than this is not aimed at the hero's ears. */
 const STRIKE_RANGE = 16;
 
 type ContextCtor = new (options?: AudioContextOptions) => AudioContext;
 
 export function createAudio(ctx: GameContext): AudioApi {
+  let store: SoundStore | null = null;
   let ac: AudioContext | null = null;
   let mixer: Mixer | null = null;
   let music: MusicPlayer | null = null;
@@ -37,9 +53,18 @@ export function createAudio(ctx: GameContext): AudioApi {
   let bed: SetPieceBed | null = null;
   let bodyLoops: BodyLoops | null = null;
   let externalSuspend = false;
+  /** The context and page states, kept rather than asked for every frame. */
+  let running = false;
+  let pageHidden = false;
   let suspendTimer: ReturnType<typeof setTimeout> | null = null;
-  let controlTimer = 0;
+  let controlTimer = CONTROL_STEP;
+  let senseIn = 0;
   let lastRate = 1;
+  let lastHush = 0;
+  /** What the music prefetch was last worked out for. */
+  const wantedFor = { state: '', wanted: null as MusicKey | null, playing: null as MusicKey | null, boss: false };
+  /** How far into a boss fight it is, 0..2. */
+  let fightPhase = 0;
   /** The score last chosen, to notice danger passing. */
   let scored: ScoreState = 'silent';
   const offs: (() => void)[] = [];
@@ -67,23 +92,41 @@ export function createAudio(ctx: GameContext): AudioApi {
   let gorge = false;
 
   const nowSeconds = () => performance.now() / 1000;
-  const hidden = () => typeof document !== 'undefined' && document.hidden;
+  const hidden = () => (pageHidden = typeof document !== 'undefined' && document.hidden);
   const gameState = () => ctx.flow?.state ?? 'boot';
 
   function audible(): boolean {
-    return !!ac && !!mixer && ac.state === 'running' && !externalSuspend && !hidden() && !ctx.debug.mute;
+    if (!ac || !mixer || externalSuspend || pageHidden || ctx.debug.mute) return false;
+    return running || (running = ac.state === 'running');
+  }
+
+  /** The buffers, rendered in the background from start-up. */
+  function prepare(): void {
+    if (store || ctx.debug.mute || typeof window === 'undefined') return;
+    try {
+      store = new SoundStore(browserEnv(), browserScheduler(), (Date.now() % 100000) + 1);
+      store.queue.setPace(PACE.loading);
+      store.start();
+    } catch (error) {
+      console.warn('[audio] could not prepare sounds', error);
+    }
   }
 
   function create(): void {
     if (ac || ctx.debug.mute || typeof window === 'undefined') return;
     const w = window as unknown as { AudioContext?: ContextCtor; webkitAudioContext?: ContextCtor };
     const Ctor = w.AudioContext ?? w.webkitAudioContext;
-    if (!Ctor) return;
+    prepare();
+    if (!Ctor || !store) return;
     try {
       ac = new Ctor({ latencyHint: 'interactive' });
-      mixer = new Mixer(ac);
+      const context = ac;
+      // Interruptions by the system (a call, another app) arrive here.
+      context.onstatechange = () => (running = context.state === 'running');
+      hidden();
+      mixer = new Mixer(ac, store);
       mixer.setVolumes(ctx.save.data.settings, 0);
-      music = new MusicPlayer(ac, mixer.bank, mixer.music, (Date.now() % 100000) + 1);
+      music = new MusicPlayer(ac, store, mixer.music);
       ambience = new Ambience(mixer);
       updateMix(0);
     } catch (error) {
@@ -98,8 +141,13 @@ export function createAudio(ctx: GameContext): AudioApi {
 
   /** Brings the context in line with "suspended by the app or hidden". */
   function applySuspension(): void {
-    if (!ac || !mixer) return;
+    if (!ac || !mixer) {
+      store?.queue.setHalted(externalSuspend || hidden());
+      return;
+    }
     const off = externalSuspend || hidden();
+    running = false;
+    store?.queue.setHalted(off);
     if (suspendTimer !== null) {
       clearTimeout(suspendTimer);
       suspendTimer = null;
@@ -150,11 +198,11 @@ export function createAudio(ctx: GameContext): AudioApi {
       cutoff = airCutoff(placement.distance, def.ref ?? 8, occluded);
     }
     if (!dedupe.accept(id, nowSeconds())) return;
-    plays[id] = (plays[id] ?? 0) + 1;
     // World sounds drop and drag with slow motion; cues, the body and the interface do not.
     if (def.bus === 'sfx' || def.bus === 'ambience' || def.bus === 'bed') pitch *= slowRate(thrill.scale);
     try {
-      mixer.play(id, gain, pitch, pan, undefined, undefined, cutoff);
+      if (!mixer.play(id, gain, pitch, pan, undefined, undefined, cutoff)) return;
+      plays[id] = (plays[id] ?? 0) + 1;
       const dip = DIPS[id];
       if (dip) mixer.dip(dip[0] * Math.min(1, gain), dip[1]);
     } catch (error) {
@@ -253,7 +301,7 @@ export function createAudio(ctx: GameContext): AudioApi {
       }),
       events.on('creature:attack', ({ kind, position }) => {
         const p = ctx.player?.position;
-        if (!p || !position || Math.hypot(position.x - p.x, position.z - p.z) <= STRIKE_RANGE) body.strike(kind);
+        if (!p || !position || Math.hypot(position.x - p.x, position.z - p.z) <= STRIKE_RANGE) body.strike(kind, fightPhase);
         playCue(CREATURE_SOUNDS[kind].attack, position);
       }),
       events.on('creature:died', ({ kind, position }) => playCue(CREATURE_SOUNDS[kind].died, position)),
@@ -284,6 +332,10 @@ export function createAudio(ctx: GameContext): AudioApi {
         updateMusic();
       }),
       events.on('state:changed', ({ from, to }) => {
+        if (store) {
+          if (to === 'boot') store.loadRun();
+          store.queue.setPace(PACE[to === 'boot' ? 'loading' : to === 'run' ? 'play' : 'idle']);
+        }
         // boot -> run is a fresh run: forget how the last one ended.
         if (from === 'boot' && to === 'run') director.setOutcome(null);
         if (to === 'menu' || to === 'camp') leaveRun();
@@ -323,8 +375,32 @@ export function createAudio(ctx: GameContext): AudioApi {
     }
     if (score === 'explore' && (scored === 'danger' || scored === 'boss')) thrill.relieved();
     scored = score;
+    fightPhase = phase;
     music?.setIntensity(phase);
     music?.setState(score as MusicState);
+    prefetchMusic(state, score, phase);
+    music?.update();
+  }
+
+  /** Has the next loops made while the current one plays. */
+  function prefetchMusic(state: string, score: ScoreState, phase: number): void {
+    if (!store || !music) return;
+    const now = music.playing;
+    const wanted = musicKey(score, phase);
+    if (state === wantedFor.state && wanted === wantedFor.wanted && now === wantedFor.playing && threat.boss === wantedFor.boss) return;
+    wantedFor.state = state;
+    wantedFor.wanted = wanted;
+    wantedFor.playing = now;
+    wantedFor.boss = threat.boss;
+    const current: MusicKey[] = [];
+    if (wanted) current.push(wanted);
+    if (now && now !== wanted) current.push(now);
+    let next: readonly MusicKey[] = [];
+    if (state === 'menu') next = ['camp'];
+    else if (state === 'camp') next = ['explore'];
+    else if (state === 'boot') next = ['explore', 'danger'];
+    else if (state === 'run' || state === 'paused') next = threat.boss ? BOSS_MUSIC : RUN_MUSIC;
+    store.wantMusic(current, next);
   }
 
   /** Looks around the listener for water and fire and reads the weather. */
@@ -393,66 +469,73 @@ export function createAudio(ctx: GameContext): AudioApi {
   const emitBody = (id: AnySfxId, volume: number) => play(id, volume);
   const emitGrain = (id: AnySfxId, volume: number) => play(id, volume, 1, undefined, Math.random() * 1.4 - 0.7);
 
-  /** Everything that moves in real time: thrill timing, the body, beds and delayed cues. */
+  /** Everything that must be timed to the frame: thrill timing, the body and delayed cues. */
   function advance(dt: number): void {
     if (!mixer) return;
-    const state = gameState();
-    const running = state === 'run';
+    const running = gameState() === 'run';
     if (running) thrill.time(ctx.feel?.timeScale ?? 1);
     thrill.update(dt);
-    syncBed();
+    if (thrill.ended || (bed?.kind ?? null) !== (thrill.setPiece?.kind ?? null)) syncBed();
     for (let i = later.length - 1; i >= 0; i--) {
       later[i].in -= dt;
       if (later[i].in <= 0) playCue({ id: later.splice(i, 1)[0].id, volume: 1, pitch: 1 });
     }
-    senseBody();
+    // The body keeps its own time: a heart does not slow with the world.
+    if (running) body.update(bodyState, dt, emitBody);
+    bed?.tick(thrill.setPiece?.age ?? 0, emitGrain);
+    // Slow motion and the hush reach the mix at once, not at the next control step.
     const rate = slowRate(thrill.scale);
-    if (running) {
-      // The body keeps its own time: a heart does not slow with the world.
-      body.update(bodyState, dt, emitBody);
-      if (!bodyLoops && (body.tension > 0.01 || bodyState.cold > 0.01)) bodyLoops = new BodyLoops(mixer);
-      bodyLoops?.update(body.tension, bodyState.cold, dt, rate);
-    } else {
-      bodyLoops?.update(0, 0, dt);
-    }
-    bed?.update(thrill.setPiece?.age ?? 0, rate, emitGrain);
-    // Slow motion reaches the looping layers at once, not at the next control step.
-    if (rate !== lastRate) {
+    if (rate !== lastRate || thrill.hush !== lastHush) {
       lastRate = rate;
+      lastHush = thrill.hush;
       controlTimer = CONTROL_STEP;
     }
   }
 
-  function update(dt: number): void {
-    if (!audible() || !mixer || !music || !ambience || !ac) return;
+  /** Levels and colours, ten times a second; `step` is the time since the last. */
+  function control(step: number): void {
+    if (!mixer || !music || !ambience) return;
     const paused = gameState() === 'paused';
+    const now = ac!.currentTime;
+    senseBody();
+    if (gameState() === 'run') {
+      if (!bodyLoops && (body.tension > 0.01 || bodyState.cold > 0.01)) bodyLoops = new BodyLoops(mixer);
+      bodyLoops?.update(body.tension, bodyState.cold, lastRate, now);
+    } else if (!paused) {
+      bodyLoops?.update(0, 0, 1, now);
+    }
+    bed?.update(thrill.setPiece?.age ?? 0, lastRate, now);
+    updateMix(thrill.hush > 0 || thrill.scale < 1 ? 0.15 : 0.3);
+    updateMusic();
+    if (--senseIn <= 0) {
+      senseIn = SENSE_EVERY;
+      senseWorld();
+      ambienceTargets(targets, world);
+      mixer.space.set(spaceFor(world.biome, gorge, world.weather === 'snow' || world.weather === 'blizzard'));
+    }
+    ambience.apply(targets, step, now, lastRate, bed ? AMBIENCE_VOICES_UNDER_BED : AMBIENCE_VOICES);
+    if (!paused && !thrill.setPiece && !thrill.current) {
+      sporadic('birdsong', targets.birds, step);
+      sporadic('chime', targets.chimes, step);
+      sporadic('iceGroan', targets.groans, step);
+      sporadic('flagFlap', targets.flags, step);
+    }
+  }
+
+  function update(dt: number): void {
+    if (!audible()) return;
     try {
-      if (!paused) advance(Math.min(0.1, dt));
-      updateMix(thrill.hush > 0 || thrill.scale < 1 ? 0.15 : 0.3);
+      if (gameState() !== 'paused') advance(Math.min(0.1, dt));
+      controlTimer += dt;
+      // A hair early rather than a frame late, so that 0.05 s steps tick every other one.
+      if (controlTimer >= CONTROL_STEP - 1e-6) {
+        const step = Math.min(1, controlTimer);
+        controlTimer = 0;
+        control(step);
+      }
     } catch (error) {
       console.warn('[audio] update failed', error);
     }
-    controlTimer += dt;
-    if (controlTimer >= CONTROL_STEP) {
-      const step = Math.min(1, controlTimer);
-      controlTimer = 0;
-      try {
-        updateMusic();
-        senseWorld();
-        ambienceTargets(targets, world);
-        ambience.apply(targets, step, ac.currentTime, lastRate);
-        mixer.space.set(spaceFor(world.biome, gorge, world.weather === 'snow' || world.weather === 'blizzard'));
-        if (!paused && !thrill.setPiece && !thrill.current) {
-          sporadic('birdsong', targets.birds, step);
-          sporadic('chime', targets.chimes, step);
-          sporadic('iceGroan', targets.groans, step);
-          sporadic('flagFlap', targets.flags, step);
-        }
-      } catch (error) {
-        console.warn('[audio] update failed', error);
-      }
-    }
-    music.advance(ac.currentTime + LOOKAHEAD);
   }
 
   const gesture = () => unlock();
@@ -462,6 +545,7 @@ export function createAudio(ctx: GameContext): AudioApi {
   return {
     init() {
       subscribe();
+      prepare();
       if (typeof window === 'undefined') return;
       // A safety net in case nothing calls unlock(): any touch or key will.
       for (const type of GESTURES) window.addEventListener(type, gesture, { capture: true, passive: true });
@@ -474,7 +558,12 @@ export function createAudio(ctx: GameContext): AudioApi {
             time: ac?.currentTime ?? 0,
             music: music?.state ?? 'silent',
             voices: mixer?.pool.voices.length ?? 0,
-            sources: mixer?.pool.sourceCount ?? 0,
+            musicLoop: music?.playing ?? null,
+            memory: store?.memory() ?? null,
+            ready: store?.ready ?? {},
+            pending: store?.queue.pending ?? 0,
+            longestJob: store ? { ...store.queue.longest } : null,
+            ambience: ambience?.playing ?? 0,
             setPiece: bed?.kind ?? null,
             cinematic: thrill.current,
             tension: body.tension,
@@ -494,6 +583,7 @@ export function createAudio(ctx: GameContext): AudioApi {
     setMusicState(state: MusicState) {
       director.request(state, gameState());
       music?.setState(state);
+      music?.update();
     },
     applySettings() {
       mixer?.setVolumes(ctx.save.data.settings);
@@ -516,6 +606,8 @@ export function createAudio(ctx: GameContext): AudioApi {
       music?.dispose();
       ambience?.dispose();
       mixer?.pool.clear();
+      store?.dispose();
+      store = null;
       ac?.close().catch(() => {});
       ac = null;
       mixer = null;

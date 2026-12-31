@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { chooseVictim, VoicePool, type Voice } from '../../src/audio/voices';
+import { PROTECTED } from '../../src/audio/catalog';
+import { SET_PIECE_KINDS, SET_PIECES } from '../../src/audio/setpieces';
+import { chooseVictim, GROUP_LIMITS, MAX_VOICES, VoicePool, type Voice, type VoiceGroup } from '../../src/audio/voices';
 import { Deduper, place, type Placement } from '../../src/audio/spatial';
 
 const voice = (priority: number, level: number, start: number, stopped: number[] = []): Voice => ({
@@ -31,6 +33,55 @@ describe('voice limiting', () => {
     expect(pool.reserve(0, 0)).toBe(false);
     pool.prune(101);
     expect(pool.voices.length).toBe(0);
+  });
+});
+
+describe('voice budget', () => {
+  const make = (priority: number, extra: Partial<Voice> = {}): Voice => ({ priority, level: 1, start: 0, end: 100, stop: () => {}, ...extra });
+  const add = (pool: VoicePool, v: Voice) => {
+    if (!pool.reserve(0, v.priority, v.group)) return false;
+    pool.add(v);
+    return true;
+  };
+
+  it('holds at most twelve one-shots, and only a few of each group', () => {
+    const pool = new VoicePool();
+    expect(MAX_VOICES).toBeLessThanOrEqual(12);
+    for (const group of ['bed', 'body', 'step'] as VoiceGroup[]) {
+      for (let i = 0; i < 30; i++) add(pool, make(1, { group }));
+      expect(pool.voices.filter((v) => v.group === group).length).toBe(GROUP_LIMITS[group]);
+    }
+    for (let i = 0; i < 100; i++) add(pool, make(2));
+    expect(pool.voices.length).toBe(MAX_VOICES);
+    expect(add(pool, make(3))).toBe(true);
+    expect(pool.voices.length).toBe(MAX_VOICES);
+  });
+
+  it('never steals a cue the player needs', () => {
+    const stopped: string[] = [];
+    const pool = new VoicePool();
+    add(pool, make(3, { id: 'hurt', protect: true, level: 0.1, start: -10, stop: () => stopped.push('hurt') }));
+    add(pool, make(3, { id: 'roar', protect: true, level: 0.1, start: -10, stop: () => stopped.push('roar') }));
+    for (let i = 0; i < 200; i++) add(pool, make(3, { start: i }));
+    expect(stopped).toEqual([]);
+    expect(pool.voices.length).toBe(MAX_VOICES);
+    expect(chooseVictim([make(0, { protect: true })], 3)).toBe(-1);
+    // The thrill score may still silence them on purpose.
+    pool.stopId('roar');
+    expect(stopped).toEqual(['roar']);
+  });
+
+  it('protects hurt, the boss tells and every set-piece stinger', () => {
+    for (const id of ['hurt', 'death', 'roar', 'stoneWake', 'bossRoar', 'caughtImpact'] as const) expect(PROTECTED.has(id), id).toBe(true);
+    for (const kind of SET_PIECE_KINDS) expect(PROTECTED.has(SET_PIECES[kind].stinger), kind).toBe(true);
+  });
+
+  it('fades out sounds by id', () => {
+    const pool = new VoicePool();
+    add(pool, make(1, { id: 'avalanche' }));
+    add(pool, make(1, { id: 'roar' }));
+    pool.stopId('avalanche');
+    expect(pool.voices.map((v) => v.id)).toEqual(['roar']);
   });
 });
 

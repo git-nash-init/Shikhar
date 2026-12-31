@@ -42,7 +42,7 @@ export const LEVELS: Partial<Record<AnySfxId, number>> = {
   snort: 0.696,
   creatureDown: 0.523,
   birdsong: 0.63,
-  chime: 0.185,
+  chime: 0.26,
   iceGroan: 0.521,
   uiTab: 2.251,
   uiOpen: 1.025,
