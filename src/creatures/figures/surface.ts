@@ -71,7 +71,7 @@ float cIce = step( 1.5, vSurf.z );
 float cGrain = 0.5;
 {
   // A body that brushes past the lens thins out instead of filling the screen with its hair.
-  float near = 1.0 - smoothstep( 0.9, 2.2, vViewPosition.z );
+  float near = 1.0 - smoothstep( 0.9 + 1.1 * step( 0.05, vSurf.y ), 2.2 + 1.4 * step( 0.05, vSurf.y ), vViewPosition.z );
   if ( near > 0.01 && fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) < near * 1.02 ) discard;
   float dissolve = vFx.y;
   if ( dissolve > 0.002 && cNoise( vRest * 13.0 ) < dissolve * 1.08 ) discard;

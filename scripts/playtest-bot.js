@@ -4,12 +4,15 @@
  * as fast as the machine allows, and drawing happens only when asked for.
  */
 (() => {
-  let pending = null;
+  // The game loop is not the only one that asks for frames: screens animate too.
+  let pending = new Map();
+  let handle = 0;
   let clock = 0;
   window.requestAnimationFrame = (callback) => {
-    pending = callback;
-    return 1;
+    pending.set(++handle, callback);
+    return handle;
   };
+  window.cancelAnimationFrame = (id) => pending.delete(id);
   const DT = 1000 / 30;
   const bot = (window.__bot = { log: [], draw: false, hooked: false });
 
@@ -20,9 +23,9 @@
     if (!clock) clock = performance.now();
     for (let i = 0; i < count; i++) {
       clock += DT + 0.01;
-      const callback = pending;
-      pending = null;
-      callback?.(clock);
+      const due = pending;
+      pending = new Map();
+      for (const callback of due.values()) callback(clock);
     }
   };
 

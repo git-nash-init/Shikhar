@@ -53,6 +53,7 @@ export async function open({ query = 'debug=1&mute=1', size = [844, 390] } = {})
         __bot.frames(1);
         __bot.log.length = 0;
         await __shikhar.flow.startRun(r, { seed: s });
+        if (__shikhar.gameplay.run?.plan.seed !== s) throw new Error(`the run did not start: state ${__shikhar.flow.state}/${__shikhar.flow.runOverPhase}, busy ${__shikhar.flow.busy}, seed ${__shikhar.gameplay.run?.plan.seed} instead of ${s}`);
         __bot.frames(3);
       }, [route, seed]);
     },
@@ -311,6 +312,32 @@ async function boss() {
   await game.close();
 }
 
+/** Dies at once, then starts again: the second run must be playable like the first. */
+async function again() {
+  const game = await open({ query: 'debug=1&mute=1&quality=low' });
+  const look = () => game.page.evaluate(() => {
+    const { player, flow, input, clock } = __shikhar;
+    return JSON.stringify({ z: +player.position.z.toFixed(1), state: player.state, flow: flow.state, move: input.move, clock: +clock.now.toFixed(1), scale: __shikhar.feel.timeScale, down: __shikhar.gameplay.run?.down });
+  });
+  for (let i = 0; i < 3; i++) {
+    await game.start('route1', 100 + i);
+    await game.play({ frames: 240, fight: false });
+    console.log(`run ${i + 1} after 8 s`, await look());
+    await game.page.evaluate(() => {
+      const { gameplay } = __shikhar;
+      for (let k = 0; k < 400 && !gameplay.run.down; k++) {
+        gameplay.damagePlayer(400, 'wolf');
+        __bot.frames(5);
+      }
+    });
+    await game.until(`__shikhar.flow.runOverPhase !== 'none' && __shikhar.flow.state === 'runOver'`, 8000);
+    await game.page.evaluate(() => __shikhar.flow.declineRevive());
+    await game.until(`__shikhar.flow.runOverPhase === 'results'`, 8000);
+  }
+  if (game.problems.length) console.log('PROBLEMS', [...new Set(game.problems)].filter((p) => !p.includes('ReadPixels')).slice(0, 8));
+  await game.close();
+}
+
 /** Every obstacle of a kind on a route, seen from just before it. */
 async function hazards() {
   const game = await open({ query: `debug=1&mute=1&god=1&quality=${opt('quality', 'high')}` });
@@ -376,7 +403,15 @@ async function pieces() {
         return { time: c && +c.time.toFixed(1), z: +__shikhar.player.position.z.toFixed(1), danger: c && +c.danger.toFixed(2), weather: `${__shikhar.world.weather.kind} ${__shikhar.world.weather.intensity.toFixed(2)} ${Math.round(__shikhar.world.weather.visibility)} m` };
       }, [Math.round((at - last) * 30), Number(opt('react', '1'))]);
       last = at;
-      console.log(kind, at, JSON.stringify(state), await game.shot(`piece-${kind}-${opt('view', 'game')}-${at}`, 3));
+      const picture = await game.shot(`piece-${kind}-${opt('view', 'game')}-${at}`, 3);
+      const cost = await game.page.evaluate(() => {
+        __bot.draw = true;
+        __bot.frames(1);
+        __bot.draw = false;
+        const { drawCalls, triangles } = __shikhar.render.getStats();
+        return `${drawCalls} calls ${Math.round(triangles / 1000)}k`;
+      });
+      console.log(kind, at, JSON.stringify(state), cost, picture);
     }
     console.log(JSON.stringify(await game.page.evaluate(() => __bot.log.filter((e) => ['piece', 'pieceEnd', 'cinematic', 'close', 'damage'].includes(e.type)))));
     if (game.problems.length) console.log('PROBLEMS', [...new Set(game.problems)].filter((p) => !p.includes('ReadPixels')).slice(0, 8));
@@ -455,10 +490,10 @@ async function portraits() {
   await game.close();
 }
 
-const commands = { walk, runs, soak, budget, portraits, campaign, pieces, boss, hazards };
+const commands = { walk, runs, soak, budget, portraits, campaign, pieces, boss, hazards, again };
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const command = commands[args[0]];
-  if (!command) console.log('usage: playtest.mjs walk | runs | soak | budget | portraits | campaign | pieces | boss | hazards');
+  if (!command) console.log('usage: playtest.mjs walk | runs | soak | budget | portraits | campaign | pieces | boss | hazards | again');
   else await command();
   process.exit(0);
 }
