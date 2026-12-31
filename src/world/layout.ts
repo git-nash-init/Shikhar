@@ -125,6 +125,7 @@ export class LayoutBuilder {
     else yield* this.stages();
     yield;
     yield* this.scatter();
+    if (!field.spec.camp) this.verges();
     for (const kind of PROP_KINDS) layout.props[kind].seal();
     layout.colliders.build();
   }
@@ -704,6 +705,52 @@ export class LayoutBuilder {
           const kind = size < 0.45 ? 'log' : size < 0.8 ? 'stump' : 'snag';
           if (kind === 'log' ? this.open(x, z, 3) : this.open(x, z, 1)) this.deadwood(kind, x, z);
         }
+      }
+    }
+  }
+
+  /**
+   * What stands beside the trail, where the eye is: small gardens of stone,
+   * shrubs, young trees and fallen wood, first on one side, then on the other.
+   * They draw from their own stream, so nothing further out depends on them.
+   */
+  private verges(): void {
+    const { field } = this;
+    const { weights, noise } = field;
+    const rng = (this.rng = new Rng(field.spec.seed).fork('verges'));
+    let side = rng.chance(0.5) ? 1 : -1;
+    for (let z = -26; z < field.spec.length - 20; z += rng.range(5.5, 10)) {
+      side = rng.chance(0.72) ? -side : side;
+      const r = field.rowOf(z);
+      const wF = weights.forest[r];
+      const wV = weights.valley[r];
+      const wG = weights.glacier[r];
+      const wR = weights.ruins[r];
+      const a = rng.range(5.2, 10.5);
+      const x = field.pathCenterX(z) + side * a;
+      if (!this.open(x, z, 1.1) || field.slopeAt(x, z) > 0.8) continue;
+      const pick = rng.next();
+      if (wG > 0.5) {
+        if (pick < 0.5) this.boulder(x, z, rng.range(0.3, 0.8));
+        continue;
+      }
+      if (pick < 0.36) {
+        // One stone that rolled down long ago, and the pieces it lost.
+        const s = rng.range(0.55, 1.15);
+        this.boulder(x, z, s);
+        for (let k = rng.int(1, 3); k > 0; k--) {
+          const t = rng.range(0, 6.283);
+          const d = s * rng.range(1.2, 2);
+          if (this.open(x + Math.sin(t) * d, z + Math.cos(t) * d, 0.4)) this.boulder(x + Math.sin(t) * d, z + Math.cos(t) * d, s * rng.range(0.25, 0.5));
+        }
+        if (wR < 0.5 && rng.chance(0.5)) this.shrub('juniper', x + side * s * 1.3, z + rng.range(-1, 1), rng.range(0.6, 0.95));
+      } else if (pick < 0.36 + 0.22 * wF + 0.05 * wV) {
+        if (this.open(x + side * 1.5, z, 2.6)) this.deadwood('log', x + side * 1.5, z);
+      } else if (pick < 0.74) {
+        this.shrub(rng.chance(0.35 + 0.3 * wF) ? 'rhododendron' : 'juniper', x, z, rng.range(0.6, 1));
+      } else if (wR < 0.5) {
+        const far = x + side * rng.range(1.5, 5);
+        if (this.open(far, z, 0.8)) this.tree(far, z, rng.range(0.3, 0.85), 0, 0, noise.fbm(x * 0.017 + 9, z * 0.017, 2) * 0.5 + 0.5);
       }
     }
   }

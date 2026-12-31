@@ -21,11 +21,11 @@ export const TILE = 6;
 const STRIDE = 11;
 /** `tries` is how many places are looked at per frame; `lens` clears plants from right in front of the camera. */
 const TIERS: Record<QualityTier, { reach: number; density: number; tries: number; lens: number }> = {
-  low: { reach: 14, density: 0.34, tries: 26, lens: 2.6 },
-  medium: { reach: 24, density: 0.62, tries: 110, lens: 1.8 },
+  low: { reach: 19, density: 0.72, tries: 40, lens: 2.2 },
+  medium: { reach: 26, density: 0.85, tries: 110, lens: 1.6 },
   high: { reach: 38, density: 1, tries: 320, lens: 0 },
 };
-const TRIES = 150;
+const TRIES = 230;
 /** A plant of the highest rank sinks away at this share of the reach before the first. */
 const THIN = 0.72;
 const K = Object.fromEntries(COVER_KINDS.map((kind, i) => [kind, i])) as Record<CoverKind, number>;
@@ -38,7 +38,7 @@ export type GroundSample = (r: number, c: number) => boolean;
 /** Everything that grows on one tile. Pure and deterministic: tests run it without WebGL. */
 export function planTile(field: TerrainField, layout: Layout, ti: number, tj: number, openings: readonly number[] = [], maxRank = 1): Float32Array<ArrayBuffer> {
   const plan = new TilePlan();
-  plan.begin(field, layout, ti, tj, new Float32Array(TRIES * STRIDE * 2), maxRank);
+  plan.begin(field, layout, ti, tj, new Float32Array(TRIES * STRIDE * 4), maxRank);
   plan.step(TRIES, openings);
   return plan.out.slice(0, plan.length);
 }
@@ -134,6 +134,15 @@ export class TilePlan {
     if (river < 0.15) return;
     // Trodden ground: nothing in the middle, stragglers at the edge.
     const worn = spec.camp ? Math.min(smoothstep(3.6, 8.5, Math.hypot(x, z)), 0.25 + 0.75 * smoothstep(1, 2.6, a)) : smoothstep(1.15, 3, a + 0.5 * noise.get(x * 0.5, z * 0.5));
+    // Stones sit in the trodden earth and line its edges, sunk to their shoulders.
+    const verge = spec.camp || wG > 0.4 ? 0 : 1 - Math.min(1, Math.abs(a - 1.75) / 0.9);
+    if (roll > 0.985 - 0.12 * Math.max(0, verge) && a < 3 && !spec.camp && wG <= 0.4 && !hitsPad(field, x, z) && field.deckAt(x, z) !== field.deckAt(x, z) && !(openings.length && inOpening(openings, x, z))) {
+      const flat = a < 1.25;
+      const s = flat ? 0.1 + 0.16 * size : 0.09 + 0.24 * size * size;
+      const k = 0.5 + 0.3 * noise.get(x * 3, z * 3);
+      this.add('stone', x, field.groundAt(x, z) + s * (flat ? -0.12 : 0.06), z, yaw, s, s * (flat ? 0.34 : 0.75), rank * 0.6, k, k * 0.94, k * 0.86);
+      return;
+    }
     if (worn < 0.02) return;
     if (hitsPad(field, x, z)) return;
     if (openings.length && inOpening(openings, x, z)) return;
@@ -150,13 +159,13 @@ export class TilePlan {
       // Wind crust, chips of ice and the odd stone the glacier carries.
       const wind = noise.get(x * 0.05 + 11, z * 0.05);
       const y = field.groundAt(x, z) - 0.015;
-      if (slope < 0.4 && field.lakeAt(x, z) < 0 && roll < 0.05 + 0.06 * wind && a > 1.6) this.add('crust', x, y, z, 0.4 + (yaw - 3.14) * 0.08, 0.5 + size * 0.55, 0.45 + size * 0.7, rank, 1, 1, 1);
+      if (slope < 0.4 && field.lakeAt(x, z) < 0 && roll < 0.05 + 0.06 * wind && a > 1.6) this.add('crust', x, y, z, 0.4 + (yaw - 3.14) * 0.08, 0.5 + size * 0.55, 0.45 + size * 0.7, rank, clamp(shaded.r / 0.82, 0.6, 1.05), clamp(shaded.g / 0.87, 0.6, 1.05), clamp(shaded.b / 0.93, 0.6, 1.05));
       else if (roll > 0.992 && wG > 0.5) this.add('chips', x, y, z, yaw, 0.05 + size * size * 0.2, 0.05 + size * 0.1, rank, 1, 1, 1);
       else if (roll > 0.968 + 0.02 * wind) this.add('pebbles', x, y, z, yaw, 0.5 + size * 0.7, 0.5 + size * 0.6, rank, 1, 1, 1);
       return;
     }
     const { rock, wet, ao } = shaded;
-    const light = (0.62 + 0.38 * ao) * (0.86 + 0.28 * size);
+    const light = (0.6 + 0.4 * ao) * (0.7 + 0.34 * size);
     // Along the water: reeds in still margins, cobbles on the bars.
     if (river < 3.4) {
       const bar = noise.get(z * 0.06, 400 + Math.sign(u)) + 0.25;
@@ -175,7 +184,12 @@ export class TilePlan {
     }
     const patch = noise.fbm(x * 0.055, z * 0.055 + 500, 2);
     const shadeHere = clamp((1 - ao) * 1.6, 0, 1);
-    const lush = (wV * (0.86 + 0.4 * patch) + wF * (0.32 + 0.7 * patch) + wR * (0.42 + 0.6 * patch)) * worn * (1 - rock) * (1 - smoothstep(0.75, 1.15, slope) * 0.6);
+    // Grass grows in clumps a stride across: tall in the middle, short and thin between.
+    const heart = noise.get(x * 0.42 + 7, z * 0.42) * 0.5 + 0.5;
+    const clump = smoothstep(0.28, 0.72, heart + 0.18 * patch);
+    // It is left standing against rocks and trunks, and along the lip of the trail.
+    const shelter = clamp(shadeHere * 0.7 + Math.max(0, verge) * 0.45, 0, 1);
+    const lush = (wV * (0.72 + 0.4 * patch) + wF * (0.42 + 0.7 * patch) + wR * (0.4 + 0.6 * patch)) * (0.34 + 0.9 * Math.max(clump, shelter)) * Math.max(worn, verge > 0.35 ? 0.4 : 0) * (1 - rock) * (1 - smoothstep(0.75, 1.15, slope) * 0.6);
     if (wF > 0.3 && roll > 1 - 0.22 * wF * (0.5 + shadeHere)) {
       this.put('litter', x, z, yaw, 0.8 + size * 0.7, 1, rank, light, 0, 0.0);
       return;
@@ -198,9 +212,32 @@ export class TilePlan {
       return;
     }
     // Grass is short where feet and hooves pass, long in the hollows.
-    const tall = (0.62 + 0.85 * size) * (0.62 + 0.38 * worn) * (0.85 + 0.45 * patch);
-    if (pick > 0.8 && dry > 0.42) this.put('seedGrass', x, z, yaw, 0.8 + size * 0.4, tall * 1.05, rank, light, 0.7);
-    else this.put('grass', x, z, yaw, 0.8 + size * 0.5, tall, rank, light, 0.85);
+    const tall = (0.62 + 0.75 * size) * (0.45 + 0.55 * worn) * (0.62 + 0.75 * clump + 0.4 * shelter) * (0.9 + 0.4 * patch);
+    if (pick > 0.42 && pick < 0.42 + 0.1 + 0.16 * wF) {
+      this.put('herb', x, z, yaw, 0.6 + size * 0.7, 0.5 + size * 0.7, rank, light * 0.8, 0.5, 0.03);
+      return;
+    }
+    if (pick > 0.52 && pick < 0.535 && !spec.camp) {
+      const s = 0.1 + 0.3 * size * size;
+      const k = 0.7 + 0.3 * size;
+      this.add('stone', x, field.groundAt(x, z), z, yaw, s, s * 0.8, rank, k, k, k * 0.95);
+      return;
+    }
+    if (pick > 0.86 && dry > 0.42) this.put('seedGrass', x, z, yaw, 0.5 + tall * 0.5, tall * 1.05, rank, light, 0.7);
+    else this.put('grass', x, z, yaw, tall * (0.9 + 0.4 * size), tall, rank, light, 0.8);
+    // Younger tufts crowd around it, leaning on what is already known about the spot.
+    const family = clump > 0.25 || shelter > 0.4 ? 3 : 2;
+    for (let k = 1; k <= family; k++) {
+      const turn = yaw + k * 2.4;
+      const off = 0.16 + 0.2 * tall + 0.05 * k;
+      const less = tall * (0.92 - 0.16 * k);
+      const px = x + Math.sin(turn) * off;
+      const pz = z + Math.cos(turn) * off;
+      if (a < 1.6 && Math.abs(px - field.pathCenterX(pz)) < 1) continue;
+      if (river < 0.8 && field.riverDistance(px, pz) < 0.15) continue;
+      if (hitsPad(field, px, pz) || (openings.length && inOpening(openings, px, pz))) continue;
+      this.put('grass', px, pz, turn, less * 1.25, less, Math.min(1, rank + 0.02 * k), light * (1.06 - 0.07 * k), 0.85);
+    }
   }
 }
 
@@ -382,7 +419,7 @@ export class GroundCover {
 
   private resize(reach: number, density: number): void {
     this.side = 2 * Math.ceil((reach + TILE * 0.7) / TILE) + 2;
-    const size = Math.min(TRIES, Math.ceil((TRIES * density) / THIN)) * STRIDE;
+    const size = Math.min(TRIES, Math.ceil((TRIES * density) / THIN)) * STRIDE * 2;
     this.tiles = [];
     for (let k = 0; k < this.side * this.side; k++) this.tiles.push({ i: 1e9, j: 1e9, y: 0, length: 0, drawn: false, data: new Float32Array(size) });
     this.waiting = 0;
@@ -554,7 +591,7 @@ export class GroundCover {
       this.group.add(mesh);
     };
     // Mesh 0 holds everything that is a tuft; each copy knows its own picture.
-    const cap = this.tier === 'high' ? 9500 : 5000;
+    const cap = this.tier === 'high' ? 16000 : 9000;
     const tufts = tuft(library.tuftPlanes).build();
     this.cells = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
     this.cells.setUsage(THREE.DynamicDrawUsage);

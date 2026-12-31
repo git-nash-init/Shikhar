@@ -8,8 +8,8 @@ export interface WeatherStage { biome: BiomeId; zStart: number; zEnd: number; we
 const VISIBILITY: Record<WeatherKind, readonly [number, number]> = {
   // [barely, fully] developed, in metres.
   clear: [2700, 2300],
-  mist: [900, 230],
-  snow: [900, 260],
+  mist: [1500, 380],
+  snow: [1400, 340],
   blizzard: [260, 55],
 };
 const WIND: Record<WeatherKind, readonly [number, number]> = {

@@ -92,10 +92,12 @@ describe('ground cover', () => {
         for (let o = 0; o < data.length; o += STRIDE) {
           const [kind, x, y, z] = data.subarray(o, o + 4);
           const u = Math.abs(x - field.pathCenterX(z));
-          if (!['pebbles', 'crust', 'chips', 'litter'].includes(COVER_KINDS[kind])) {
+          if (!['pebbles', 'crust', 'chips', 'litter', 'stone'].includes(COVER_KINDS[kind])) {
             plants++;
             if (u < 0.6) wrong.push(`on the trail at ${z}`);
           }
+          // Stones bedded in the trail must be too low to trip over: they have no collider.
+          if (COVER_KINDS[kind] === 'stone' && u < 0.9 && y + data[o + 6] - field.groundAt(x, z) > 0.12) wrong.push(`a loose stone on the trail at ${z}`);
           if (field.riverDistance(x, z) < 0.1) wrong.push(`in the river at ${z}`);
           if (Math.abs(y - field.groundAt(x, z)) > 0.2) wrong.push(`off the ground at ${z}`);
         }

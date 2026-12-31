@@ -331,6 +331,10 @@ export class TerrainField {
         const hard = smoothstep(-0.05, 0.4, noise.get(Math.floor(bed) * 2.7, z * 0.008 + side * 40));
         h += down * hard * 13 * 0.62 * (smoothstep(0.34, 0.66, f) - f);
       }
+      if (z < -34 && wC === 0) {
+        // Looking back, the valley bends away behind wooded hills; only the river finds a way through.
+        h += smoothstep(34, 150, -z) * (24 + 20 * noise.fbm(x * 0.018, z * 0.018, 3)) * smoothstep(5, 24, Math.abs(u - this.riverU[r]));
+      }
       if (wC > 0) {
         // The camp meadow is sheltered: low hills close it off downstream.
         h += wC * smoothstep(34, 130, -z) * (26 + 22 * noise.fbm(x * 0.018, z * 0.018, 3)) * smoothstep(6, 26, Math.abs(u + 21));

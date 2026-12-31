@@ -146,13 +146,13 @@ export interface ConiferShape {
   tiered: boolean;
 }
 
-export const SPRUCE: ConiferShape = { height: 15, reach: 3.0, trunk: 0.27, cell: 'spruceBough', far: 'spruceFar', wide: 0.56, base: 0.1, tiered: false };
-export const DEODAR: ConiferShape = { height: 13.5, reach: 3.9, trunk: 0.33, cell: 'deodarBough', far: 'deodarFar', wide: 0.78, base: 0.14, tiered: true };
+export const SPRUCE: ConiferShape = { height: 15, reach: 3.0, trunk: 0.27, cell: 'spruceBough', far: 'spruceFar', wide: 0.7, base: 0.055, tiered: false };
+export const DEODAR: ConiferShape = { height: 13.5, reach: 3.9, trunk: 0.33, cell: 'deodarBough', far: 'deodarFar', wide: 0.92, base: 0.085, tiered: true };
 
 /** Bark parts of a near conifer: trunk and dead wood. */
 export function coniferTrunk(shape: ConiferShape, seed: number): MeshBuilder {
   const mb = new MeshBuilder(BARK_GAIN).paint(0xb9a898);
-  const centre = trunk(mb, shape.height * 0.98, shape.trunk * 0.86, 8, 7, 0.16, seed);
+  const centre = trunk(mb, shape.height * 0.98, shape.trunk * 0.86, 8, 7, 0.16, seed, undefined, 0.72);
   mb.paint(0x8f8478);
   stubs(mb, new Rng(seed + 5), centre, 0.7, shape.height * (shape.base + 0.06), 9, shape.reach * 0.32);
   return mb;
@@ -185,7 +185,7 @@ export function coniferCrown(shape: ConiferShape, seed: number, count: number, s
     });
   }
   // A dark heart: the whole tree in outline, hiding the trunk behind far boughs.
-  mb.append(crossed(shape.far, H * 0.96, reach * 1.45, 3).shaded(count > 40 ? 0.42 : 0.62), 0, 0, 0);
+  mb.append(crossed(shape.far, H * 0.96, reach * 1.6, 3).shaded(count > 40 ? 0.3 : 0.46), 0, 0, 0);
   // The leader: two crossed upright sprays.
   mb.paint(0xffffff);
   const c = centre(H * 0.9);
@@ -453,7 +453,7 @@ export function stump(seed: number): MeshBuilder {
 }
 
 /** Ground cover: `planes` crossed cards leaning out from the middle, one metre wide and tall, showing a whole picture. */
-export function tuft(planes: number, lean = 0.12): MeshBuilder {
+export function tuft(planes: number, lean = 0.2): MeshBuilder {
   const height = 1;
   const width = 1;
   const mb = new MeshBuilder();
@@ -470,7 +470,8 @@ export function tuft(planes: number, lean = 0.12): MeshBuilder {
       [[ox - sx, -0.04, oz - sz], [ox + sx, -0.04, oz + sz], [lx + sx, height, lz + sz], [lx - sx, height, lz - sz]],
       [up, up, up, up],
       [[0, 0], [1, 0], [1, 1], [0, 1]],
-      [0.72, 0.72, 1.12, 1.12],
+      // Dark where the blades crowd together at the root, so a clump sits in the ground.
+      [0.55, 0.55, 1.06, 1.06],
     );
   }
   return mb;

@@ -262,6 +262,17 @@ export class MeshBuilder {
     return this.mesh(flat(p), flat(n), [0, 1, 2, 0, 2, 3], shade.flatMap((k) => [k, k, k]), t.flatMap((q) => [q[0], q[1]]));
   }
 
+  /** Multiplies every colour so far by what `shade` puts into `out` for a height and how far the surface faces up. */
+  recolor(shade: (x: number, y: number, z: number, up: number, out: [number, number, number]) => void): this {
+    const { position: p, normal: n, color: c } = this;
+    const out: [number, number, number] = [1, 1, 1];
+    for (let i = 0; i < p.length; i += 3) {
+      shade(p[i], p[i + 1], p[i + 2], n[i + 1], out);
+      for (let k = 0; k < 3; k++) c[i + k] *= out[k];
+    }
+    return this;
+  }
+
   /** Weathered rock: see `rockForm`. Radius about 1 before the current matrix. */
   rock(seed: number, detail: number, cuts = 9, rough = 0.28, squash = 0.75, options: RockOptions = {}): this {
     const form = rockForm(seed, Math.max(Math.min(detail, 1), detail - roundness.rocks), { cuts, rough, squash, ...options });

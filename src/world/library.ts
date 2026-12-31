@@ -31,7 +31,7 @@ export interface Model {
 }
 
 /** What grows and lies on the ground around the hero. */
-export const COVER_KINDS = ['grass', 'seedGrass', 'tussock', 'fern', 'blue', 'yellow', 'pink', 'reeds', 'litter', 'pebbles', 'crust', 'chips'] as const;
+export const COVER_KINDS = ['grass', 'seedGrass', 'tussock', 'fern', 'blue', 'yellow', 'pink', 'reeds', 'litter', 'pebbles', 'crust', 'chips', 'herb', 'stone'] as const;
 export type CoverKind = (typeof COVER_KINDS)[number];
 
 /** Grasses, flowers and reeds are all the same crossed cards with another picture, so they share one mesh (see cover.ts). */
@@ -82,7 +82,7 @@ export class SceneryLibrary {
     });
     const rock = (kind: keyof typeof BOULDERS, reach: readonly number[], snowy: boolean): Model => prop(
       reach,
-      [5, 2, 1].map((detail, i) => (snowy ? [part(boulder(kind, detail), 'rock', i < 2), part(snowCap(kind, detail), 'snow', false)] : [part(boulder(kind, detail), 'rock', i < 2)])),
+      [5, 2, 1].map((detail, i) => (snowy ? [part(boulder(kind, detail), 'rock', i < 2), part(snowCap(kind, detail), 'snow', false)] : [part(boulder(kind, detail, true), 'rock', i < 2)])),
       true,
     );
     const flags = ([[3, 4], [2, 2], [1, 1]] as const).map(([across, down]): Part[] => {
@@ -145,7 +145,7 @@ export class SceneryLibrary {
     for (const model of Object.values(this.models)) if (model.tree) addSpans(model);
 
     this.cover = {
-      grass: { cell: 'grass', height: 0.42, width: 0.95 },
+      grass: { cell: 'grass', height: 0.4, width: 0.78 },
       seedGrass: { cell: 'seedGrass', height: 0.62, width: 1 },
       tussock: { cell: 'tussock', height: 0.55, width: 0.85 },
       blue: { cell: 'blueFlowers', height: 0.36, width: 0.5 },
@@ -157,8 +157,10 @@ export class SceneryLibrary {
       crust: { geometry: g(sastrugi(11, 8, 9)), material: 'snow', cap: 260 },
       chips: { geometry: g(iceBlock(12, 0)), material: 'ice', cap: 300 },
       pebbles: { geometry: g(cobbles(6)), material: 'rock', cap: 600 },
+      herb: { cell: 'leaves', height: 0.3, width: 0.62 },
+      stone: { geometry: g(boulder('boulderB', 1)), material: 'rock', cap: 500 },
     };
-    this.tuftPlanes = low ? 2 : 3;
+    this.tuftPlanes = 3;
 
     const { materials } = ctx.render;
     // Odd base colours keep these private even if the library caches by options.
@@ -288,7 +290,7 @@ void main() {
       .replace('#include <uv_vertex>', '#include <uv_vertex>\n\tif ( aCell.z > 0.0 ) vMapUv = aCell.xy + vMapUv * aCell.zw;')
       // Pictures of trees do not sway: at this distance it would only shimmer.
       .replace('#include <morphnormal_vertex>', '#include <morphnormal_vertex>\n\tif ( skCard ) transformed = skStill;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\n\tif ( skGone ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );');
+      .replace('#include <project_vertex>', '#include <project_vertex>\n\t// The grain of the leaves is laid on from above: leaning it keeps upright cards from drawing it out into streaks.\n\tvObjPos.xz += vObjPos.y * vec2( 0.62, 0.41 );\n\tif ( skGone ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );');
     shader.fragmentShader = shader.fragmentShader
       .replace('void main() {', `varying float vFade;
 void main() {

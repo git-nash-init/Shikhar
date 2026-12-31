@@ -31,7 +31,7 @@ export interface Backdrop { mesh: THREE.Mesh; plume: THREE.Mesh; /** Heading of 
 
 export function buildBackdrop(seed: number, material: THREE.Material, plumeMaterial: THREE.Material, segments: number, camp: boolean): Backdrop {
   const noise = new Noise2D(seed ^ 0x51ab);
-  const k = camp ? 0.78 : 1;
+  const k = camp ? 0.86 : 1;
   const ranges: Range[] = [
     { crest: 560, height: 85 * k, peaks: 17, snow: 140 },
     { crest: 740, height: 165 * k, peaks: 15, snow: 60 },
@@ -50,7 +50,8 @@ export function buildBackdrop(seed: number, material: THREE.Material, plumeMater
     for (let i = 0; i < range.peaks; i++) {
       const id = r * 40 + i;
       const t = ((i + 0.5 + 0.55 * noise.get(id * 3.1, 8.2)) / range.peaks) * Math.PI * 2;
-      const ahead = 0.42 + 0.58 * (0.5 + 0.5 * Math.cos(t));
+      // Lower behind the viewer, but never so low that a look back ends in empty sky.
+      const ahead = 0.7 + 0.3 * (0.5 + 0.5 * Math.cos(t));
       raise(t, range.crest + 55 * noise.get(id * 2.3, 1.9), range.height * (0.72 + 0.5 * noise.get(id * 4.7, 6.1)) * ahead, id, 1.05 + 0.2 * noise.get(id * 5.9, 2.2));
     }
   });
@@ -58,6 +59,13 @@ export function buildBackdrop(seed: number, material: THREE.Material, plumeMater
   raise(summitAt, 930, great, 201, 1.02);
   raise(summitAt - 0.24, 950, great * 0.6, 202, 1.1);
   raise(summitAt + 0.19, 915, great * 0.44, 203, 1.1);
+  // Shoulders and forepeaks break its faces up, or it would stand there like a pyramid.
+  raise(summitAt - 0.075, 890, great * 0.8, 204, 0.8);
+  raise(summitAt + 0.085, 885, great * 0.68, 205, 0.85);
+  raise(summitAt + 0.02, 800, great * 0.42, 206, 0.95);
+  raise(summitAt - 0.15, 790, great * 0.34, 207, 1);
+  raise(Math.PI - 0.5, 930, great * 0.72, 208, 1.05);
+  raise(Math.PI + 0.35, 940, great * 0.6, 209, 1.1);
 
   const height = (t: number, radius: number): number => {
     const x = Math.sin(t) * radius;
@@ -78,7 +86,7 @@ export function buildBackdrop(seed: number, material: THREE.Material, plumeMater
       if (f > 0) y = Math.max(y, FOOT + peak.rise * f * (0.78 + 0.22 * f));
     }
     const up = clamp((y - FOOT) / 400, 0, 1);
-    return y + (noise.ridged(x * 0.012, z * 0.012, 4) - 0.55) * 62 * Math.sqrt(up);
+    return y + (noise.ridged(x * 0.012, z * 0.012, 4) - 0.55) * 84 * Math.sqrt(up);
   };
 
   // Angles: fine ahead, where the player looks, coarse behind. The ring starts and ends at the back.
@@ -198,6 +206,13 @@ float pRidge( vec2 p ) {
 	for ( int o = 0; o < 3; o ++ ) { s += a * ( 1.0 - abs( pNoise( p ) * 2.0 - 1.0 ) ); p = p * 2.13 + 7.1; a *= 0.5; }
 	return s;
 }`)
+      // Mist and snowfall pale the far ranges but never quite swallow them: an outline always stands behind the valley.
+      .replace('#include <fog_fragment>', `
+	vec3 skClear = gl_FragColor.rgb;
+	#include <fog_fragment>
+	#ifdef USE_FOG
+		gl_FragColor.rgb = mix( gl_FragColor.rgb, mix( skClear, fogColor * 0.8, 0.55 ), 0.5 * smoothstep( 250.0, 800.0, fogFar ) * smoothstep( -150.0, 210.0, vPeak.y ) );
+	#endif`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 	{
 		// Along the ring and up the face; stretched down the fall line like ribs and runnels.
