@@ -30,6 +30,8 @@ export class Tutorial {
   private progress = new TutorialProgress();
   private shown: string | null = null;
   private visible: (on: boolean) => void;
+  /** A card is on the screen (it may be waiting for new words, see `relabel`). */
+  private up = false;
 
   constructor(
     private kit: Kit,
@@ -76,6 +78,7 @@ export class Tutorial {
   }
 
   hide(): void {
+    this.up = false;
     this.visible(false);
     this.element.parentElement?.classList.remove('has-coach');
     this.touch.highlight(null);
@@ -86,7 +89,7 @@ export class Tutorial {
     const { ctx } = this.kit;
     const run = ctx.gameplay.run;
     if (!this.active || ctx.flow.state !== 'run' || !run || run.down) {
-      if (this.shown !== null) this.hide();
+      if (this.up) this.hide();
       return;
     }
     const input = ctx.input;
@@ -155,6 +158,7 @@ export class Tutorial {
       this.element.append(h('div', `sk-ghost ${onLeft ? 'is-left' : 'is-right'} is-${step}`, h('i')));
     }
     this.touch.highlight(BUTTON_FOR[step] ?? null);
+    this.up = true;
     this.visible(true);
     this.element.parentElement?.classList.add('has-coach');
   }
