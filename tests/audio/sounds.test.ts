@@ -7,6 +7,7 @@ import { createPatch, type Bank } from '../../src/audio/synth';
 // A Record forces this list to name every id in the contract.
 const ALL: Record<SfxId, true> = {
   uiTap: true, uiBack: true, uiBuy: true, uiError: true,
+  uiTab: true, uiOpen: true, uiClose: true, uiSelect: true, uiTick: true, uiLocked: true,
   stepGrass: true, stepSnow: true, stepRock: true, stepIce: true, stepWood: true, stepWater: true,
   jump: true, land: true, dodge: true, axeSwing: true, axeHit: true, hurt: true, death: true, revive: true,
   pickup: true, relic: true, flare: true, tea: true, lantern: true,

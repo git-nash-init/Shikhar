@@ -26,7 +26,10 @@ function step(p: Patch, f: Foot): void {
   noise(p, { at: 0.01, gain: 0.05, attack: 0.05, decay: 0.09, filter: { type: 'highpass', freq: 3800 + p.rand() * 1500 } });
 }
 
-export const CORE_SFX: Record<SfxId, SfxSpec> = {
+/** The six newer interface sounds live with the rest of that family in sfxExtra. */
+type CoreSfxId = Exclude<SfxId, 'uiTab' | 'uiOpen' | 'uiClose' | 'uiSelect' | 'uiTick' | 'uiLocked'>;
+
+export const CORE_SFX: Record<CoreSfxId, SfxSpec> = {
   // ------------------------------------------------------------ interface
   uiTap: { bus: 'ui', priority: 3, pitchVar: 0.025, levelVar: 0.1, synth: (p) => glass(p, 0, 780, 940, 0.3, 0.07) },
   uiBack: { bus: 'ui', priority: 3, pitchVar: 0.025, levelVar: 0.1, synth: (p) => glass(p, 0, 640, 440, 0.3, 0.1) },
