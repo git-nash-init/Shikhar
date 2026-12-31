@@ -1,7 +1,8 @@
 # Releasing Shikhar on Android
 
 Written for the owner. No Android experience is assumed: the app is built by GitHub, and you only
-copy a few ids and passwords into the right places. Menu names in Google's and GitHub's websites
+copy a few ids and passwords into the right places. `docs/RELEASE_CHECKLIST.md` puts the steps in
+order. Menu names in Google's and GitHub's websites
 change from time to time; if one differs, look for the closest match.
 
 App package name (never change it after the first upload): `com.gitnashinit.shikhar`
@@ -17,9 +18,12 @@ App package name (never change it after the first upload): `com.gitnashinit.shik
 ## Never tap your own live ads
 
 **Never tap, or ask friends and family to tap, real ads in your own app.** Google treats it as
-invalid traffic and can suspend your AdMob account and keep the earnings. Test only with test ads
-or a registered test device (see "Testing before release"). Until you do step 1, every build shows
-Google's test ads, which are safe to tap.
+invalid traffic and can suspend your AdMob account and keep the earnings.
+
+The debug APK from GitHub **always** shows Google's test ads, even after you set your real ids.
+Test ads are safe to tap. Only the release bundle (AAB) carries your real ad ids, so you first see
+live ads in the build installed from Play's internal testing link. **Register your phone as a test
+device in AdMob before you open that build** (see section 6).
 
 ## 1. Create the AdMob app and the two ad units
 
@@ -33,7 +37,10 @@ Google's test ads, which are safe to tap.
 5. **Privacy & messaging**: create and publish the **European regulations (GDPR)** message for
    Shikhar, and the US states message if you want it. The app shows it automatically where the law
    requires it. Without a published message, players in Europe may get no ads.
-6. Complete the payment profile so you can be paid.
+6. Set the **maximum ad content rating** to **T** (Teen) in Shikhar's app settings in AdMob (or
+   under **Blocking controls**). The game is for ages 13 and over and already asks Google for ads
+   rated no higher than Teen; this makes the console agree with the app.
+7. Complete the payment profile so you can be paid.
 
 Where each id goes, in GitHub under **Settings → Secrets and variables → Actions → Variables →
 New repository variable**:
@@ -47,8 +54,17 @@ New repository variable**:
 Set all three or none. None means test ads (the build warns that they earn nothing); only some
 of them makes the build fail on purpose.
 
+The build also fails if an id has the wrong shape:
+
+- `ADMOB_APP_ID`: `ca-app-pub-` + 16 digits + `~` + 10 digits.
+- Each ad unit id: `ca-app-pub-` + 16 digits + `/` + 10 digits.
+
+The common mistake is pasting the app id (with `~`) where a unit id (with `/`) belongs.
+
 Only if you build on your own computer instead: put the App ID in `android/gradle.properties`
 (`ADMOB_APP_ID=`), and the two ad unit ids in a file named `.env.local` (copy `.env.example`).
+A build on your own computer uses the ids in these files, so leave your real ids out unless you are
+building the release.
 
 After publishing, AdMob also asks for an **app-ads.txt** file on the developer website listed in
 your Play store entry. Follow the instructions on the AdMob "app-ads.txt" tab.
@@ -93,11 +109,13 @@ keyPassword=...
 ## 3. Download the APK and AAB
 
 1. Open the repository's **Actions** tab, choose the **Android** workflow. It runs on every change
-   to `main`; **Run workflow** starts it by hand.
+   to `main`; **Run workflow** starts it by hand. After you add or change a variable or secret,
+   start a new run so the build picks it up.
 2. Open the newest green run and scroll to **Artifacts**:
-   - `shikhar-debug-apk`: for installing on your phone to try the game.
-   - `shikhar-release-aab`: the file you upload to Play. It is only signed if the four secrets
-     exist; Play refuses an unsigned one.
+   - `shikhar-debug-apk`: for installing on your phone to try the game. It always has test ads.
+   - `shikhar-release-aab`: the file you upload to Play. It has your real ad ids (if the three
+     variables are set). It is only signed if the four secrets exist; Play refuses an unsigned one.
+     A phone cannot install an `.aab` directly: install it through Play (section 5).
    - `shikhar-release-mapping`: upload in Play Console with the release so crash reports are
      readable.
 3. Each download is a zip; unzip it first.
@@ -107,7 +125,8 @@ version players see, edit `VERSION_NAME` in `android/gradle.properties`.
 
 ## 4. Install the debug APK on a phone
 
-Android 8.0 or newer.
+Android 8.0 or newer. This build shows test ads only. The purchase does not work until the app and
+product exist in Play Console (section 5).
 
 1. Copy the `.apk` to the phone (USB, Drive, or download it on the phone).
 2. Tap it. Android asks you to allow "Install unknown apps" for the app you opened it with; allow it,
@@ -116,12 +135,13 @@ Android 8.0 or newer.
    the debug APK is signed with a different temporary key, so it cannot update the previous one.
    Uninstalling deletes the game's progress on that phone.
 
-## 5. Create the "Remove Ads" purchase (Rs 500)
+## 5. Play Console: the app, the first upload and the "Remove Ads" purchase (Rs 500)
 
-1. In Play Console, **Create app**: name Shikhar, type **Game**, **Free**.
+1. In Play Console, **Create app**: name Shikhar: Himalayan Expedition, type **Game**, **Free**.
 2. Set up a **payments profile** (Monetise → Set up), needed before anything can be sold.
-3. Upload the signed AAB to **Testing → Internal testing** and add your own email as a tester.
-   Play only allows products once a build with billing has been uploaded.
+3. Upload the signed AAB to **Testing → Internal testing**, accept **Play App Signing** if asked,
+   and add your own email as a tester. Play only allows products once a build with billing has been
+   uploaded.
 4. **Monetise → Products → In-app products (one-time products) → Create**:
    - Product ID: `remove_ads` (exactly; it cannot be changed later)
    - Name: Remove Ads. Description: "No more full-screen ads. Revive without watching an ad."
@@ -130,6 +150,8 @@ Android 8.0 or newer.
    - **Activate** it. It must not be consumable; the app treats it as a permanent purchase.
 5. **Settings → License testing**: add the Google accounts that will test. Their purchases are not
    charged.
+6. Register your phone as an AdMob test device (section 6), then uninstall the debug APK and install
+   the game from the internal testing link.
 
 The app shows the price Play returns. "₹500" appears only when Play cannot be reached.
 
@@ -137,10 +159,11 @@ The app shows the price Play returns. "₹500" appears only when Play cannot be 
 
 ### Ads
 
-- With no variables set, ads are Google's **test ads** (labelled "Test Ad"). Safe to tap.
-- With your real ids, first register your phone: AdMob → **Settings → Test devices → Add test
-  device**, using the phone's advertising ID (Android Settings → Google → Ads). Wait until ads show
-  the "Test" label before tapping anything.
+- The debug APK always shows Google's **test ads** (labelled "Test Ad"). Safe to tap. So does the
+  release bundle if no variables are set.
+- The release bundle with your real ids shows live ads. Before you open it, register your phone:
+  AdMob → **Settings → Test devices → Add test device**, using the phone's advertising ID (Android
+  Settings → Google → Ads). Never tap an ad that does not show the "Test" label.
   Developers can instead put the hashed device id that the SDK prints in logcat into the
   `VITE_ADMOB_TEST_DEVICES` variable.
 - What you should see:
@@ -153,8 +176,7 @@ The app shows the price Play returns. "₹500" appears only when Play cannot be 
 
 ### Purchase
 
-Install from the internal testing link (or sideload the debug APK) on a phone whose Play account is
-a licence tester.
+Install from the internal testing link on a phone whose Play account is a licence tester.
 
 1. Buy "Remove Ads" with the test card "always approves". Ads stop at once.
 2. Reinstall the app and open it online: it should be recognised automatically. "Restore purchase"
@@ -166,17 +188,22 @@ a licence tester.
 
 ## 7. Play Console forms
 
-These reflect what the Google Mobile Ads SDK collects. Google updates its list: check "Google Play
-data disclosure" in the AdMob Android documentation before you submit. You are responsible for the
-answers.
+This section is the single source for the data answers; the checklist and the privacy policy follow
+it. Google Play counts data collected by software built into an app as the app's own. The table is
+based on Google's published disclosure for the Mobile Ads SDK. Before you submit, check Google's
+current "Data safety" guidance for both the Mobile Ads SDK and Play Billing ("Google Play data
+disclosure" in the AdMob Android documentation, and the Play Billing documentation), including
+whether purchase history must be declared. You are responsible for the answers.
 
 - **Contains ads:** Yes.
 - **In-app purchases:** yes (created above).
 - **Advertising ID:** yes, used for advertising, analytics and fraud prevention.
-- **Target audience:** 13 and over. Do not include children; that brings the Families rules, which
-  this setup is not configured for.
-- **Data safety:** the app collects and shares data (through the ads SDK); data is encrypted in
-  transit. The game itself has no account and keeps progress only on the phone.
+- **Target audience:** 13 and over (age groups 13-15, 16-17 and 18+). Do not include children; that
+  brings the Families rules, which this setup is not configured for.
+- **Data safety:** the app collects and shares data (through Google's SDKs). Data is encrypted in
+  transit. Collection is required, not optional, and not only processed temporarily. The game has
+  no account and sends nothing to the developer, so there is no account or developer-held data to
+  request deletion of.
 
 | Data type | Collected and shared | Purposes |
 |---|---|---|
@@ -187,15 +214,20 @@ answers.
 
   Payments are handled by Google Play; the app never sees card details.
 - **Privacy policy:** required. Host the policy text on a public web page and give Play its address.
-- **Permissions in the built app:** internet, network state, advertising ID, Play billing, plus
-  the ads-related permissions Google's SDK adds. The game asks the player for none of them.
+- **Permissions in the built app:** internet, network state, advertising ID, vibration, Play
+  billing, plus the ads-related permissions Google's SDK adds. The game asks the player for none of
+  them.
+
+**Backups.** Game progress is not backed up to a Google account and does not move to a new phone.
+The Remove Ads purchase does come back through "Restore purchase", because Google Play remembers it.
 
 ## 8. Publishing
 
 1. Fill in the store listing (text, icon, screenshots, feature graphic).
 2. New personal developer accounts must run a **closed test** with a minimum number of testers for
    14 days before Play allows production; Play Console shows the exact requirement.
-3. Upload the signed AAB to **Production**, attach the mapping file, and submit for review.
+3. Upload the signed AAB to **Production**, attach the mapping file, and submit for review. Play
+   offers staged rollout (a percentage of players) for updates, not for the very first release.
 
 ## For developers
 
@@ -205,3 +237,14 @@ answers.
   `gradlew.bat` in `android/`).
 - Ad rules live in `src/monetization/adPolicy.ts`, ids in `src/monetization/config.ts`.
 - The web demo (`npm run build`) has no ads and no store.
+
+## Web demo
+
+The playable web version needs GitHub Pages switched on once:
+
+1. In the repository, open **Settings → Pages → Build and deployment**.
+2. Set **Source** to **GitHub Actions**.
+
+After that the **Web demo** workflow publishes the game on every change to `main` at
+`https://git-nash-init.github.io/Shikhar/`. To publish right away, run that workflow by
+hand from the Actions tab. The web demo has no ads and no purchase.

@@ -135,7 +135,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
     else if (action === 'resume') ctx.flow.resume();
     else if (action === 'toMenu') transition(ctx.flow.toMenu());
     else if (action === 'toCamp') transition(ctx.flow.toCamp());
-    else if (action === 'declineRevive') transition(ctx.flow.declineRevive());
+    else if (action === 'declineRevive') transition(ctx.flow.declineRevive('back'));
     return true;
   };
 
@@ -160,7 +160,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
       unsubscribe.push(
         on('state:changed', onState),
         on('runOver:phase', ({ phase }) => {
-          runOver.begin(phase);
+          if (phase !== 'none') runOver.begin(phase);
           render();
         }),
         on('run:stageEntered', ({ index }) => hud.stageEntered(index)),

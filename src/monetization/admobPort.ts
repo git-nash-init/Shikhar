@@ -55,10 +55,11 @@ export function createAdmobPort(config: AdConfig): AdPort {
       await AdMob.showPrivacyOptionsForm();
     },
     async initialize() {
-      const { AdMob } = await sdk();
+      const { AdMob, MaxAdContentRating } = await sdk();
       await AdMob.initialize({
         initializeForTesting: config.testDevices.length > 0,
         testingDevices: config.testDevices,
+        maxAdContentRating: MaxAdContentRating.Teen,
       });
     },
     async load(kind, nonPersonalized) {

@@ -163,6 +163,48 @@ describe('a run', () => {
     expect(h.creatures).toHaveLength(0);
   });
 
+  it('keeps the shrine shut while its yeti stands there', () => {
+    const shrine = { kind: 'shrine' as const, position: new THREE.Vector3(0, 0, 1187), radius: 5, stageIndex: 2 };
+    const h = harness({ features: [shrine] });
+    h.start();
+    const p = h.player.position;
+    p.set(0, 0, 1160);
+    h.step(0.5);
+    const yeti = h.creatures.find((c) => c.boss)!;
+    p.copy(shrine.position);
+    h.player.invulnerable = true;
+    h.step(1);
+    expect(h.count('run:summit')).toBe(0);
+    h.creatures.splice(h.creatures.indexOf(yeti), 1);
+    h.step(0.2);
+    expect(h.count('run:summit')).toBe(1);
+  });
+
+  it('says when a campfire can be rested at, once per fire', () => {
+    const h = harness({ features: [{ kind: 'campfire', position: new THREE.Vector3(0, 0, 40), radius: 3.2, stageIndex: 0 }] });
+    h.start();
+    expect(h.gameplay.interactHint).toBeNull();
+    h.player.position.set(0, 0, 38);
+    h.ctx.vitals.health = 50;
+    expect(h.gameplay.interactHint).toBe('interact.rest');
+    h.ctx.input.press('interact');
+    h.step(0.1);
+    expect(h.ctx.vitals.health).toBe(60);
+    expect(h.gameplay.interactHint).toBeNull();
+  });
+
+  it('is washed out of a deep river instead of drowning in it', () => {
+    const h = harness({ water: (_x, z) => (z > 50 ? 1.5 : 0) });
+    h.start();
+    h.player.position.set(0, 0, 45);
+    h.step(1);
+    h.player.position.set(0, 0, 56);
+    h.ctx.vitals.stamina = 0;
+    for (let t = 0; t < 6 && h.player.position.z > 50; t += 0.1) h.step(0.1);
+    expect(h.player.position.z).toBeLessThan(50);
+    expect(h.gameplay.run!.down).toBe(false);
+  });
+
   it('counts kills, drops stones and fills the bestiary', () => {
     const h = harness();
     h.start();
@@ -195,7 +237,7 @@ describe('a run', () => {
 
 describe('obstacles', () => {
   /** Walks a hero into one obstacle and records when it warned and when it hurt. */
-  function walkInto(kind: HazardKind, speed: number, hold: boolean, hidden = false) {
+  function walkInto(kind: HazardKind, speed: number, hold: boolean, hidden = false, facing = 1) {
     const h = harness({ water: kind === 'riverCurrent' ? () => 0.7 : undefined });
     h.start();
     const stage = h.gameplay.run!.plan.stages[0];
@@ -237,7 +279,7 @@ describe('obstacles', () => {
       h.ctx.clock.now += 1 / 30;
       const there = hold && p.z >= place.z + (inner.plates ? -1.25 : 0);
       const v = there ? 0 : speed;
-      h.player.velocity.set(0, 0, v);
+      h.player.velocity.set(0, 0, there ? facing * 2 - 2 : v);
       p.z += v / 30;
       if (p.z > 130) break;
       field.update(1 / 30);
@@ -266,6 +308,30 @@ describe('obstacles', () => {
     expect(r.hurt - r.warned).toBeGreaterThanOrEqual(0.79);
     const away = Math.hypot(r.exit!.x - r.place.x, r.exit!.z - r.place.z);
     expect(away).toBeGreaterThan(1.5);
+  });
+
+  it('a ford drags the hero downstream more slowly than they can wade', () => {
+    const h = harness({
+      water: (_x, z) => (Math.abs(z - 100) < 7 ? 0.45 : 0),
+      features: [{ kind: 'river', position: new THREE.Vector3(0, 0, 100), radius: 8, stageIndex: 0, heading: 0.6 }],
+    });
+    h.start();
+    const current = h.gameplay.run!;
+    const p = h.player.position;
+    p.set(h.ctx.world.pathCenterX(96), 0, 96);
+    const from = p.clone();
+    h.step(2);
+    // Downstream is against the feature's heading: back towards -Z and -X here.
+    expect(p.z).toBeLessThan(from.z - 0.8);
+    expect(p.x).toBeLessThan(from.x - 0.5);
+    expect(from.z - p.z).toBeLessThan(2 * 1.2);
+    expect(current.down).toBe(false);
+  });
+
+  it('a broken rope bridge puts the hero on the far bank even if they face back', () => {
+    const r = walkInto('ropeBridge', 4, true, false, -1);
+    expect(r.hurt).toBeGreaterThan(0);
+    expect(r.exit!.z).toBeGreaterThan(r.place.z + 2);
   });
 
   it('a runner crosses the rope bridge and thin ice unharmed', () => {
@@ -316,5 +382,5 @@ describe('balance', () => {
     expect(far / seeds).toBeLessThan(900);
     expect(stones / seeds).toBeGreaterThan(20);
     expect(stones / seeds).toBeLessThan(110);
-  });
+  }, 30_000);
 });

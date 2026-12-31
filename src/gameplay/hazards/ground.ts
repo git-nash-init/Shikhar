@@ -7,6 +7,8 @@ import { hideInstance, mergeParts, setColor } from '../visuals';
 import { Hazard, type HazardWorld } from './hazard';
 
 const colour = new THREE.Color();
+/** No camera looks at this layer. */
+const HIDDEN_LAYER = 31;
 
 /** Collects quads with colours, then becomes one geometry. */
 class QuadBuilder {
@@ -354,12 +356,14 @@ export class ThinIce extends Hazard {
 
 /** Planks over a gorge that fall away behind whoever crosses. */
 export class RopeBridge extends Hazard {
+  private cameFrom = 0;
   private readonly gorge: Crack | null = null;
   private readonly planks: THREE.InstancedMesh;
   private readonly timers: Float32Array;
   private readonly count: number;
   private readonly half: number;
-  private readonly width = 2.2;
+  private readonly board: number;
+  private readonly width: number;
   private readonly cos: number;
   private readonly sin: number;
   private readonly m = new THREE.Matrix4();
@@ -368,7 +372,8 @@ export class RopeBridge extends Hazard {
   private readonly s = new THREE.Vector3();
   private readonly at = new THREE.Vector3();
   private readonly exit = new THREE.Vector3();
-  private readonly ropes: THREE.Mesh;
+  /** The world's own planks, hidden while this obstacle draws ones that can fall. */
+  private worldPlanks: THREE.Object3D | null = null;
   private sway = 0;
   private rest = 0;
   private gorgeWarn = 0;
@@ -385,11 +390,47 @@ export class RopeBridge extends Hazard {
       addMesh(this.group, this.own(this.gorge.opening(0x6b6255)), v.chasm, 1);
       addMesh(this.group, this.own(this.gorge.rim(0.5, 0.1, 0x9a8f7e, 0x7d7668)), v.ground, 3);
     }
-    this.count = Math.max(6, Math.round((this.half * 2) / 0.56));
+    // On the world's bridge the posts, ropes and deck height are the world's; only the planks are ours.
+    this.width = place.onFeature ? 2.8 : 2.2;
+    this.board = place.onFeature ? 0.3 : 0.46;
+    this.count = Math.max(6, Math.round((this.half * 2) / (place.onFeature ? 0.36 : 0.56)));
     this.timers = new Float32Array(this.count).fill(-1);
-    this.planks = this.instanced(v.plank, v.plankWood, this.count);
+    this.planks = this.instanced(v.plank, place.onFeature ? this.ctx.render.materials.wood() : v.plankWood, this.count);
     this.planks.renderOrder = 4;
+    if (place.onFeature) this.takeOverPlanks();
+    else this.buildRopes();
+    for (let i = 0; i < this.count; i++) {
+      this.setPlank(i, 0, 0);
+      const shade = place.onFeature ? this.rng.range(1.5, 1.95) : this.rng.range(0.6, 1.05);
+      this.planks.setColorAt(i, place.onFeature ? colour.set([0x7a5a3c, 0x6b4d33, 0x86684a][i % 3]).multiplyScalar(shade) : colour.setScalar(shade));
+    }
+    this.planks.instanceMatrix.needsUpdate = true;
+  }
 
+  private takeOverPlanks(): void {
+    let nearest = 16;
+    this.ctx.world.root?.traverse((o) => {
+      if (o.name !== 'bridge-planks') return;
+      const d = Math.hypot(o.position.x - this.position.x, o.position.z - this.position.z);
+      if (d < nearest) {
+        nearest = d;
+        this.worldPlanks = o;
+      }
+    });
+  }
+
+  /** Exactly one of the two sets of planks shows. By layers: the world sets `visible` itself. */
+  override show(on: boolean): void {
+    super.show(on);
+    this.worldPlanks?.layers.set(on ? HIDDEN_LAYER : 0);
+  }
+
+  override dispose(): void {
+    this.worldPlanks?.layers.set(0);
+    super.dispose();
+  }
+
+  private buildRopes(): void {
     const parts: THREE.BufferGeometry[] = [];
     const rope = (points: THREE.Vector3[], r: number) => {
       const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 10, r, 4);
@@ -421,14 +462,9 @@ export class RopeBridge extends Hazard {
         parts.push(setColor(flag, end * side > 0 ? 0xc9402e : 0x2f77a8));
       }
     }
-    this.ropes = addMesh(this.group, this.own(mergeParts(parts)), v.painted, 4);
-    this.ropes.rotation.y = place.heading;
-    this.ropes.castShadow = true;
-    for (let i = 0; i < this.count; i++) {
-      this.setPlank(i, 0, 0);
-      this.planks.setColorAt(i, colour.setScalar(this.rng.range(0.6, 1.05)));
-    }
-    this.planks.instanceMatrix.needsUpdate = true;
+    const ropes = addMesh(this.group, this.own(mergeParts(parts)), this.world.visuals.painted, 4);
+    ropes.rotation.y = this.place.heading;
+    ropes.castShadow = true;
   }
 
   /** Ground or deck height in bridge space, relative to the group. */
@@ -443,9 +479,12 @@ export class RopeBridge extends Hazard {
   private setPlank(i: number, drop: number, tilt: number, size = 1): void {
     const z = this.plankZ(i);
     const sway = this.sway * Math.sin(this.ctx.clock.now * 7 + i * 0.6) * 0.05;
-    this.at.set(z * this.sin + sway * this.cos, this.deck(0, z) + 0.05 - drop + sway * 0.4, z * this.cos - sway * this.sin);
-    this.e.set(tilt * 1.7, this.place.heading + ((i * 37) % 7 - 3) * 0.012, tilt + sway, 'YXZ');
-    this.m.compose(this.at, this.q.setFromEuler(this.e), this.s.set((this.width - ((i * 13) % 5) * 0.05) * size, 1, 0.46 * size));
+    // World planks lie with their top on the deck height; ours hug the bank.
+    const lift = this.place.onFeature ? -0.05 : 0.05;
+    const slope = this.place.onFeature ? Math.atan((this.deck(0, z + 0.2) - this.deck(0, z - 0.2)) / 0.4) : 0;
+    this.at.set(z * this.sin + sway * this.cos, this.deck(0, z) + lift - drop + sway * 0.4, z * this.cos - sway * this.sin);
+    this.e.set(tilt * 1.7 - slope, this.place.heading + ((i * 37) % 7 - 3) * 0.012, tilt + sway, 'YXZ');
+    this.m.compose(this.at, this.q.setFromEuler(this.e), this.s.set((this.width - ((i * 13) % 5) * 0.05) * size, 1, this.board * size));
     this.planks.setMatrixAt(i, this.m);
   }
 
@@ -457,6 +496,8 @@ export class RopeBridge extends Hazard {
     const dz = hero.z - this.position.z;
     const u = dx * this.cos - dz * this.sin;
     const v = dx * this.sin + dz * this.cos;
+    // The bank they set out from, not the way they face: a dodge or a blow can turn them round.
+    if (Math.abs(v) >= this.half && Math.abs(v) < this.half + 12) this.cameFrom = Math.sign(v);
     const active = this.world.heroActive && this.ctx.player.grounded;
     const onBridge = Math.abs(u) < this.width / 2 + 0.15 && Math.abs(v) < this.half;
     if (active && onBridge) {
@@ -468,8 +509,10 @@ export class RopeBridge extends Hazard {
       const i = clamp(Math.round(((v + this.half - 0.28) / (this.half * 2 - 0.56)) * (this.count - 1)), 0, this.count - 1);
       // End planks sit on the banks and hold.
       if (i > 0 && i < this.count - 1) {
-        if (this.timers[i] < 0) this.timers[i] = 0;
-        else if (this.timers[i] > 1.15 && this.rest <= 0) this.drop();
+        // Boots cover more than one narrow plank.
+        const reach = this.place.onFeature ? 1 : 0;
+        for (let k = Math.max(1, i - reach); k <= Math.min(this.count - 2, i + reach); k++) if (this.timers[k] < 0) this.timers[k] = 0;
+        if (this.timers[i] > 1.15 && this.rest <= 0) this.drop();
       }
     } else this.sway = Math.max(0, this.sway - dt * 0.6);
 
@@ -509,8 +552,7 @@ export class RopeBridge extends Hazard {
   private drop(): void {
     this.rest = 2.5;
     this.phase = 'active';
-    const forward = this.ctx.player.velocity.x * this.sin + this.ctx.player.velocity.z * this.cos;
-    const side = Math.abs(forward) > 0.5 ? Math.sign(forward) : Math.sign(this.cos) || 1;
+    const side = this.cameFrom ? -this.cameFrom : Math.sign(this.cos) || 1;
     const z = side * (this.half + 1.4);
     this.exit.set(this.position.x + z * this.sin, 0, this.position.z + z * this.cos);
     this.exit.y = this.ground(this.exit.x, this.exit.z);

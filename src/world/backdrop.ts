@@ -9,8 +9,8 @@ import { linear } from './shading';
 const RADII = [420, 500, 570, 630, 685, 735, 785, 830, 875, 920, 965, 1010, 1050, 1090];
 const OUTER = RADII[RADII.length - 1];
 
-const SNOW = linear(0xe9eff6);
-const SNOW_SHADE = linear(0xb9cbe0);
+const SNOW = linear(0xd5dfeb);
+const SNOW_SHADE = linear(0x9fb4cf);
 const ROCK = linear(0x5d6270);
 const ROCK_LOW = linear(0x5f6b58);
 
@@ -67,7 +67,7 @@ export function buildBackdrop(seed: number, material: THREE.Material, segments: 
     const z = position[i * 3 + 2];
     const steep = 1 - normal.getY(i);
     const patch = noise.fbm(x * 0.012, z * 0.012, 2);
-    const snow = smoothstep(-20, 95, heights[i] + patch * 60) * (1 - 0.8 * smoothstep(0.42, 0.72, steep + patch * 0.14));
+    const snow = smoothstep(-20, 95, heights[i] + patch * 60) * (1 - 0.8 * smoothstep(0.26, 0.6, steep + patch * 0.14));
     const low = smoothstep(60, -60, heights[i]);
     for (let c = 0; c < 3; c++) {
       const rock = lerp(ROCK[c], ROCK_LOW[c], clamp(low, 0, 1));

@@ -57,6 +57,8 @@ const en: StringTable = {
   'toast.rested': 'The fire warms you through.',
   'toast.avalanche': 'Avalanche! Run clear or get behind a boulder!',
   'toast.current': 'The current is strong here!',
+  'toast.guarded': 'The yeti guards the shrine. Bring it down first!',
+  'interact.rest': 'Rest',
 };
 
 const hi: StringTable = {
@@ -116,6 +118,8 @@ const hi: StringTable = {
   'toast.rested': 'आग ने आपको गर्मा दिया।',
   'toast.avalanche': 'हिमस्खलन! दूर भागें या चट्टान के पीछे छिपें!',
   'toast.current': 'यहाँ बहाव बहुत तेज़ है!',
+  'toast.guarded': 'हिममानव मंदिर की रखवाली कर रहा है। पहले उसे हराएँ!',
+  'interact.rest': 'आराम करें',
 };
 
 export function registerStrings(i18n: I18n): void {

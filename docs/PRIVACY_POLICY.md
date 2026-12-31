@@ -13,13 +13,13 @@ written for the Game as it is designed for release.
 
 ## Summary
 
-- The Game has no accounts and no sign-in.
-- The Game does not collect personal information from you.
+- The game itself has no accounts and no sign-in, and it sends nothing to the developer.
 - Your progress is stored only on your device.
 - The Game works offline.
-- The Game shows ads through Google AdMob. Google may collect and use some information to show and
-  measure those ads, as described below.
-- A one-time purchase, "Remove ads", is handled by Google Play. The Game does not receive your
+- The advertising and billing software from Google that is built into the app does collect data:
+  device and advertising identifiers, approximate location derived from your IP address, your
+  interactions with ads and the app, and diagnostics. The sections below describe this.
+- A one-time purchase, "Remove ads", is handled by Google Play. The developer does not receive your
   payment details.
 
 ## Information the Game stores on your device
@@ -27,6 +27,9 @@ written for the Game as it is designed for release.
 The Game saves your progress on your device: your stones, unlocked climbers and routes, upgrades,
 journal pages, best scores, daily expedition results, and your settings (such as sound, language and
 left-handed controls). This information stays on the device. The Game does not send it anywhere.
+
+Progress is not backed up to a Google account and does not move to a new phone. The Remove Ads
+purchase does come back through **Restore purchase**, because Google Play remembers it.
 
 ## Offline play
 
@@ -36,20 +39,24 @@ Ads and purchases need an internet connection, and the Game can be played withou
 ## Ads (Google AdMob)
 
 The Game shows ads using the Google Mobile Ads SDK (Google AdMob). Ads appear only after a run has
-ended, and you may choose to watch a rewarded ad to continue a run once. Google may collect and use
-the following to serve and measure ads:
+ended, and you may choose to watch a rewarded ad to continue a run once. The Game asks for ads
+rated no higher than Teen. According to Google's published disclosures for this software, it
+collects and shares the following:
 
-- the device advertising ID (a resettable identifier that Android provides for advertising);
-- the IP address, and an approximate location derived from it;
-- device and app information, such as device model, operating system version and app version;
-- ad interaction data, such as which ads were shown and whether they were clicked or viewed.
+- the device advertising ID and other device identifiers (such as the app set ID), used for
+  advertising, analytics and fraud prevention;
+- your IP address and an approximate location derived from it, used for the same purposes;
+- your interactions with ads and the app, such as which ads were shown, viewed or clicked, used for
+  the same purposes;
+- crash logs and diagnostics, used for analytics and fraud prevention.
 
-Google handles this information under its own policies. You can read them at
-https://policies.google.com/privacy and in the AdMob policy pages linked from there.
+This data is encrypted while it is sent. Google handles it under its own policies. You can read
+them at https://policies.google.com/privacy and in the AdMob policy pages linked from there.
 
 **Consent.** Where the law requires it, the Game asks for your consent through Google's consent
-form before it shows personalised ads. You can change your choice at any time in the Game under
-**Settings > Privacy options**.
+form before it shows personalised ads. Where a form applies, you can change your choice at any
+time in the Game under **Settings > Purchases and privacy > Privacy options**. Elsewhere the Game
+tells you that no ad privacy choices are needed where you are.
 
 **Reset or limit the advertising ID.** On Android you can reset the advertising ID, or opt out of
 personalised ads, in your phone's settings. Look for **Settings > Google > Ads** (the exact path
@@ -58,9 +65,11 @@ you. Opting out of personalised ads asks Google not to use your interests to cho
 
 ## Purchases (Google Play Billing)
 
-The one-time purchase "Remove ads" is processed by Google Play. The Game receives only the result
-of the purchase (whether it was completed) so that it can remove ads. It does not receive your
-name, card or bank details, or your Google account details. Use **Restore purchase** in the Game
+The one-time purchase "Remove ads" is processed by Google Play, using Google's Play Billing
+software. The Game uses the purchase record that Google Play returns to the app (such as whether
+the purchase was completed) to remove ads. It does not send it to the developer, and it does not
+receive your card or bank details. Google handles purchase information under its own policies.
+Use **Restore purchase** in the Game
 to restore the purchase on a new install of the same Google account.
 
 ## Children
@@ -73,7 +82,8 @@ connected with the Game, contact us at the address below so that we can respond.
 
 - To delete everything the Game has stored on your device, uninstall the Game. Uninstalling removes
   its saved progress from the device.
-- To start again without uninstalling, open **Settings > Reset progress** in the Game.
+- To start again without uninstalling, open **Settings > Purchases and privacy > Reset progress**
+  from the main menu or camp. This keeps your settings and the Remove Ads purchase.
 - Information that Google holds for ads and purchases is governed by Google's own policies and
   account settings. Your Google account page lets you manage your ad settings and purchase history.
 

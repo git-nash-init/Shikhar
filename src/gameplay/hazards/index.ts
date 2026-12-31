@@ -46,7 +46,7 @@ export class HazardField {
     for (const hazard of this.list) {
       const ahead = hazard.position.z - z;
       const reach = hazard.place.size;
-      hazard.group.visible = ahead < view + reach && ahead > -BEHIND - reach;
+      hazard.show(ahead < view + reach && ahead > -BEHIND - reach);
       if (Math.abs(ahead) < SIMULATE + reach) hazard.update(dt);
     }
   }

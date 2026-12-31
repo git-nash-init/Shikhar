@@ -72,7 +72,16 @@ async function boot(): Promise<void> {
     ctx.monetization,
     ctx.ui,
   ];
-  for (const module of modules) await module.init?.();
+  // Sound and the store are extras: a failure there must not stop the game from starting.
+  const optional = new Set<Module>([ctx.audio, ctx.monetization]);
+  for (const module of modules) {
+    try {
+      await module.init?.();
+    } catch (error) {
+      if (!optional.has(module)) throw error;
+      console.error('[boot] an optional module failed to start', error);
+    }
+  }
 
   const settings = save.data.settings;
   ctx.render.setQuality(debug.quality ?? (settings.quality === 'auto' ? detectTier() : settings.quality));
@@ -101,27 +110,43 @@ async function boot(): Promise<void> {
     await flow.toCamp();
   } else await flow.toMenu();
 
+  // One part failing must not freeze the picture: skip it for the frame, report it once.
+  const reported = new Set<string>();
+  const step = (name: string, fn: () => void) => {
+    try {
+      fn();
+    } catch (error) {
+      if (reported.has(name)) return;
+      reported.add(name);
+      console.error(`[loop] ${name} failed`, error);
+    }
+  };
+
   let last = performance.now();
+  let lastFrame = last;
   let playSecondsPending = 0;
   const frame = (now: number) => {
     requestAnimationFrame(frame);
-    const cap = save.data.settings.fpsCap >= 60 ? 60 : 30;
-    const elapsedMs = now - last;
+    const interval = 1000 / (save.data.settings.fpsCap >= 60 ? 60 : 30);
+    const sinceTick = now - last;
     // Skip this callback when the cap has not elapsed yet (60 Hz displays capped to 30).
-    if (elapsedMs < 1000 / cap - 2) return;
-    last = now;
-    const dt = Math.min(elapsedMs / 1000, 0.05);
+    if (sinceTick < interval - 2) return;
+    // Carry the remainder so displays that are not a multiple of the cap (90 Hz) still average it.
+    last = now - Math.min(Math.max(sinceTick - interval, 0), interval);
+    const dt = Math.min((now - lastFrame) / 1000, 0.05);
+    lastFrame = now;
 
-    flow.update();
+    const before = flow.state;
+    step('flow', () => flow.update(before === 'run' ? dt : 0));
     const state = flow.state;
     const simulating = state === 'run' || state === 'runOver';
     const idleScene = state === 'menu' || state === 'camp';
     if (simulating) {
       ctx.clock.now += dt;
-      ctx.gameplay.update?.(dt);
-      ctx.creatures.update?.(dt);
-      ctx.player.update?.(dt);
-      ctx.world.update(dt, ctx.player.position);
+      step('gameplay', () => ctx.gameplay.update?.(dt));
+      step('creatures', () => ctx.creatures.update?.(dt));
+      step('player', () => ctx.player.update?.(dt));
+      step('world', () => ctx.world.update(dt, ctx.player.position));
       if (state === 'run') {
         playSecondsPending += dt;
         if (playSecondsPending >= 10) {
@@ -132,14 +157,14 @@ async function boot(): Promise<void> {
       }
     } else if (idleScene) {
       ctx.clock.now += dt;
-      ctx.player.update?.(dt);
-      ctx.world.update(dt);
+      step('player', () => ctx.player.update?.(dt));
+      step('world', () => ctx.world.update(dt));
     }
     ctx.clock.frame++;
-    ctx.audio.update?.(dt);
-    ctx.ui.update?.(dt);
-    ctx.monetization.update?.(dt);
-    ctx.render.render(state === 'paused' || state === 'boot' ? 0 : dt);
+    step('audio', () => ctx.audio.update?.(dt));
+    step('ui', () => ctx.ui.update?.(dt));
+    step('monetization', () => ctx.monetization.update?.(dt));
+    step('render', () => ctx.render.render(state === 'paused' || state === 'boot' ? 0 : dt));
   };
   requestAnimationFrame(frame);
 

@@ -2,6 +2,7 @@
 import type { Transaction } from '@capgo/native-purchases';
 import { REMOVE_ADS_PRODUCT_ID } from '../core/constants';
 import type { Ownership, PurchaseAttempt, StoreGateway } from './entitlement';
+import { withTimeout } from './timeout';
 
 /** Play's Purchase.PurchaseState, which the plugin sends as a string. */
 const PURCHASED = '1';
@@ -10,6 +11,7 @@ const PENDING = '2';
 /** Nothing should leave the UI waiting for ever. */
 const PURCHASE_TIMEOUT_MS = 10 * 60_000;
 const QUERY_TIMEOUT_MS = 20_000;
+const NO_ANSWER = 'store did not answer';
 
 const UNAVAILABLE = new Set([
   'BILLING_UNAVAILABLE',
@@ -44,19 +46,12 @@ export function findRemoveAds(purchases: readonly Transaction[]): { state: Owner
   return { state: mine.some((p) => p.purchaseState === PENDING) ? 'pending' : 'not-owned' };
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('store did not answer')), ms);
-    promise.then(resolve, reject).finally(() => clearTimeout(timer));
-  });
-}
-
 export function createPlayStore(load = () => import('@capgo/native-purchases')): StoreGateway {
   // The plugin shares one connection for queries and closes it after each, so
   // queries are run one at a time.
   let queue: Promise<unknown> = Promise.resolve();
   const inTurn = <T>(task: () => Promise<T>): Promise<T> => {
-    const next = queue.then(() => withTimeout(task(), QUERY_TIMEOUT_MS));
+    const next = queue.then(() => withTimeout(task(), QUERY_TIMEOUT_MS, NO_ANSWER));
     queue = next.catch(() => {});
     return next;
   };
@@ -83,6 +78,7 @@ export function createPlayStore(load = () => import('@capgo/native-purchases')):
             autoAcknowledgePurchases: true,
           }),
           PURCHASE_TIMEOUT_MS,
+          NO_ANSWER,
         );
         // An acknowledgement that did not stick is retried by the next ownership().
         return attemptFromTransaction(transaction);

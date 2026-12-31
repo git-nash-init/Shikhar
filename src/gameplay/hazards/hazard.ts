@@ -54,6 +54,11 @@ export abstract class Hazard {
 
   abstract update(dt: number): void;
 
+  /** Called as the hero comes and goes. */
+  show(on: boolean): void {
+    this.group.visible = on;
+  }
+
   /** Starts the warning: visual tell plus the event that audio listens to. */
   protected warn(at: THREE.Vector3 = this.position): void {
     this.phase = 'warning';

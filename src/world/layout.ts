@@ -60,7 +60,12 @@ export interface Structure {
   /** Rough half size, for contact shading and visibility. */
   radius: number;
   view: number;
+  /** Set when another module looks the mesh up in the scene. */
+  name?: string;
 }
+
+/** Name of the mesh that holds a bridge's planks. */
+export const BRIDGE_PLANKS = 'bridge-planks';
 
 export interface Layout {
   props: Record<PropKind, PropList>;
@@ -115,8 +120,8 @@ export class LayoutBuilder {
     return Math.atan2(this.field.pathCenterX(z + 4) - this.field.pathCenterX(z - 4), 8);
   }
 
-  private structure(kit: Kit, x: number, y: number, z: number, yaw: number, radius: number, view: number): void {
-    this.layout.structures.push({ kit, position: new THREE.Vector3(x, y, z), yaw, radius, view });
+  private structure(kit: Kit, x: number, y: number, z: number, yaw: number, radius: number, view: number, name?: string): void {
+    this.layout.structures.push({ kit, position: new THREE.Vector3(x, y, z), yaw, radius, view, name });
   }
 
   private turned(x: number, y: number, z: number, yaw: number): LocalColliders {
@@ -222,7 +227,9 @@ export class LayoutBuilder {
     for (const bridge of field.bridges) {
       const cx = (bridge.x0 + bridge.x1) / 2;
       const cz = (bridge.z0 + bridge.z1) / 2;
-      this.structure(ropeBridge(bridge, hash32(spec.seed, cz | 0)), bridge.x0, bridge.y0, bridge.z0, bridge.heading, 12, 170);
+      const model = ropeBridge(bridge, hash32(spec.seed, cz | 0));
+      this.structure(model.frame, bridge.x0, bridge.y0, bridge.z0, bridge.heading, 12, 170);
+      this.structure(model.planks, bridge.x0, bridge.y0, bridge.z0, bridge.heading, 12, 170, BRIDGE_PLANKS);
       this.feature('bridge', cx, cz, bridge.length / 2, bridge.stage, bridge.heading, field.heightAt(cx, cz));
       // Rope rails: they stop a stroll off the edge, not a jump.
       const nx = Math.cos(bridge.heading) * (bridge.halfWidth + 0.1);

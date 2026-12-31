@@ -1,107 +1,128 @@
 # Release checklist for the owner
 
-This list is for you, the owner. It covers the steps only you can do: creating accounts, filling
-in forms, choosing prices and testing on a real phone. The technical build steps (Capacitor, Gradle,
-signing the app bundle) are in `docs/ANDROID_RELEASE.md`, written by the team. Follow that file
-when you reach the build step below. Do the steps in this order.
+These are the steps only you can do. Do them in this order. Details are in
+`docs/ANDROID_RELEASE.md` ("the guide" below).
 
-## 1. Create the AdMob app and ad units
+## 1. AdMob app and ad units (guide section 1)
 
 - [ ] Sign in to AdMob with the Google account you want to receive ad earnings.
-- [ ] Add the app "Shikhar" for Android. Note the **AdMob app ID**. The team puts it in the build.
-- [ ] Create the ad units: one **Interstitial** unit (full-screen, shown only after a run ends) and
-      one **Rewarded** unit (the optional "revive once" ad). Note both **ad unit IDs**.
-- [ ] Give the team the three IDs. Do not paste them into public places.
+- [ ] Add the app "Shikhar" for Android and note the **App ID** (with `~`).
+- [ ] Create one **Interstitial** unit (after a run ends) and one **Rewarded** unit (the optional
+      "revive once" ad). Note both **ad unit ids** (with `/`).
+- [ ] Publish the consent message under **Privacy & messaging** and complete the payment profile.
+- [ ] Set the **maximum ad content rating** to **T** in the AdMob app settings.
 
-## 2. Create the Play Console app
+## 2. Three GitHub variables (guide section 1)
 
-- [ ] In Google Play Console, create a new app. Name it **Shikhar: Himalayan Expedition**.
-      Language: English (United States), with Hindi added later as a store listing.
-- [ ] Confirm the developer account is verified and the payments profile is complete, so you can
-      sell the one-time product.
-- [ ] Copy the title, short description, full description, "What's new" and tags from
-      `docs/STORE_LISTING.md`. Use the English and the Hindi blocks.
+- [ ] In GitHub, **Settings → Secrets and variables → Actions → Variables**, create
+      `ADMOB_APP_ID`, `VITE_ADMOB_INTERSTITIAL_ID` and `VITE_ADMOB_REWARDED_ID`. A wrongly shaped
+      id makes the build fail.
 
-## 3. Create the one-time product
+## 3. Upload key and four GitHub secrets (guide section 2)
 
-- [ ] Open **Monetize > Products > In-app products** and create a one-time product.
-- [ ] Product ID: `remove_ads` (exactly this, it is in the code).
-- [ ] Price: **Rs 500** (India). Let Google set the other countries' prices, or set them yourself.
-- [ ] Activate the product.
+- [ ] Create the upload key with `keytool`.
+- [ ] Store the key file and passwords in two safe places outside this repository. Losing the key
+      blocks updates until Google resets it.
+- [ ] Add the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`
+      and `ANDROID_KEY_PASSWORD`.
 
-## 4. Fill in the Data safety form
+## 4. Build and download (guide section 3)
 
-- [ ] Declare that the app **collects** device or other identifiers, and that they are used for
-      **advertising**. This covers the advertising ID and device identifiers collected by the Google
-      Mobile Ads SDK.
-- [ ] Declare approximate location (derived from IP address) and app interaction data as collected by
-      the ads SDK, for advertising.
-- [ ] Answer the sharing question as the form asks, using Google's own disclosures for the Mobile
-      Ads SDK. The game itself does not sell or share personal data for any other purpose.
-- [ ] Answer the encryption and deletion questions carefully. The game keeps its progress only on
-      the device, and uninstalling the app removes it.
-- [ ] Check the answers against `docs/PRIVACY_POLICY.md`. The two must say the same thing.
+- [ ] In **Actions**, run the **Android** workflow. When it is green, download and unzip
+      `shikhar-debug-apk`, `shikhar-release-aab` and `shikhar-release-mapping`.
 
-## 5. Ads declaration
+## 5. Try the debug APK on a phone (guide section 4)
 
-- [ ] In **App content > Ads**, answer **Yes: the app contains ads**.
+Use a real Android phone. This build shows test ads only, and the purchase does not work yet.
 
-## 6. Content rating and target audience
+- [ ] **Touch controls.** The left joystick, right-thumb look, attack, dodge, jump, sprint and tool
+      buttons all respond and are easy to press. **Left-handed layout** works.
+- [ ] **Frame rate and heat.** Play for 15 minutes. The game stays smooth, the phone does not become
+      too hot to hold, and battery use is reasonable.
+- [ ] **Offline play.** In airplane mode the game starts and plays a run, without ads.
+- [ ] **Hindi.** Check menus, camp characters, journal and tips for text that is cut off, missing,
+      or shows raw keys such as `tip.3`.
 
-- [ ] Complete the content rating questionnaire. The game has fantasy-style peril and creature
-      attacks, but no blood or gore and no real-world violence against people. Answer honestly.
-- [ ] Set the **target audience** to **13 and over**. The game is not directed at children.
-- [ ] Do not opt in to the "Designed for Families" programme.
+## 6. Create the Play Console app and upload to Internal testing (guide section 5)
 
-## 7. Host the privacy policy
+- [ ] Create the app **Shikhar: Himalayan Expedition**, type Game, Free, language English (United
+      States).
+- [ ] Confirm your developer account is verified and complete the payments profile.
+- [ ] Upload the signed AAB to **Testing → Internal testing** (accept **Play App Signing** if
+      asked) and add your email as a tester.
 
-- [ ] Open `docs/PRIVACY_POLICY.md`. Replace `[CONTACT EMAIL]` and `[DATE]`, and delete the note
-      at the top.
-- [ ] Publish it at a public web address that opens without a login.
-- [ ] Paste that address into **App content > Privacy policy**.
+## 7. Create the one-time product (guide section 5)
 
-## 8. Create the upload key
+- [ ] **Monetise → Products → In-app products**: product ID `remove_ads` (exactly), price
+      **Rs 500**. Activate it.
 
-- [ ] Create the upload key with Android's keystore tool, as explained in `docs/ANDROID_RELEASE.md`.
-- [ ] Store the key file and its passwords in two safe places that are not this repository (for
-      example a password manager and an encrypted drive). Losing the key blocks future updates.
-- [ ] Enrol in **Play App Signing** when Play Console asks. Google then holds the signing key.
+## 8. Licence testers and install (guide sections 5 and 6)
 
-## 9. Build and test on a real phone
+- [ ] Add the testers' Google accounts under **Settings → License testing**.
+- [ ] **Before opening the game**, register your phone as a test device in AdMob. This build has
+      your live ads. Never tap an ad without a "Test" label.
+- [ ] Uninstall the debug APK, then install the game from the internal testing link.
 
-Build the release bundle as described in `docs/ANDROID_RELEASE.md`, then install it on at least one
-real Android phone (not an emulator). Check each item:
+## 9. Test ads and purchase (guide section 6)
 
-- [ ] **Touch controls.** The left joystick, the right-thumb look, attack, dodge, jump, sprint and the
-      tool buttons all respond. Every button is easy to press. Left-handed mirror works.
-- [ ] **Frame rate and heat.** Play a full run for 15 minutes. The game stays smooth, the phone does
-      not become too hot to hold, and battery use is reasonable.
-- [ ] **Ads timing.** No ad appears at launch, on the menus, on pause, when you leave the app, during a
-      run, when you abandon a run, or after tapping Retry.
+- [ ] **Ads timing.** No ad at launch, on menus, on pause, when you leave the app, during a run,
+      when you abandon a run, or after tapping Retry.
 - [ ] **Ad after a run.** A full-screen ad appears only after a run ends (you died or reached the
       pass), before the results. Not in the first two runs, and at least three minutes apart.
-- [ ] **Revive ad.** On the game-over screen, the revive button appears only as your choice. Tapping
-      it shows a rewarded ad, and the run continues only after the ad is finished.
-- [ ] **Purchase.** Add a licence tester account in Play Console, then buy "Remove ads" with it. Ads
-      stop, and the revive works without an ad.
-- [ ] **Restore.** Uninstall the app, reinstall it, and tap Restore purchase. Ads stay removed.
-- [ ] **Offline play.** Turn on airplane mode. The game starts and plays a run. Ads are simply not
-      shown.
-- [ ] **Hindi.** Switch the language to Hindi. Check the menus, camp characters, journal and tips for
-      text that is cut off, missing, or shows raw keys such as `tip.3`.
-- [ ] **Privacy options.** Open Settings > Privacy options and check that the consent form opens.
+- [ ] **Revive ad.** When you fall, revive is offered only as your choice. The run continues only
+      after the rewarded ad is finished.
+- [ ] **Privacy options.** Open **Settings → Purchases and privacy → Privacy options**. Where Google
+      requires a consent form (for example Europe), the form opens. Elsewhere, including India, the
+      game shows "No ad privacy choices are needed where you are." Both are correct.
+- [ ] **Purchase.** As a licence tester, buy "Remove ads". Ads stop, and revive works without an ad.
+- [ ] **Restore.** Uninstall, reinstall from the testing link and open the game online (or tap
+      **Restore purchase**). Ads stay removed. Game progress starts fresh; this is expected.
 
-Write down any problem you see, and send it to the team with the phone model and Android version.
+Write down any problem with the phone model and Android version.
 
-## 10. Staged rollout
+## 10. Play Console forms (guide section 7)
 
-- [ ] Upload the release bundle to the **Internal testing** track first. Invite yourself and two or
-      three friends to test.
-- [ ] Move to **Closed testing** once the internal build passes section 9.
-- [ ] For the production release, start a **staged rollout** at 5 per cent. Watch crashes, ANRs and
-      reviews in Play Console for two to three days.
-- [ ] Increase the rollout (for example to 20, then 50, then 100 per cent) only when the crash rate
-      stays low. Halt the rollout in Play Console if a serious problem appears.
+- [ ] **App content → Ads**: **Yes, the app contains ads**.
+- [ ] **Advertising ID**: yes, for advertising, analytics and fraud prevention.
+- [ ] **Data safety**: give the answers in guide section 7. Collects and shares data: yes. Encrypted
+      in transit: yes.
+
+| Data type | Collected and shared | Purposes |
+|---|---|---|
+| Approximate location (from IP address) | yes | advertising, analytics, fraud prevention |
+| App interactions | yes | advertising, analytics, fraud prevention |
+| Crash logs and diagnostics | yes | analytics, fraud prevention |
+| Device or other IDs (advertising ID, app set ID) | yes | advertising, analytics, fraud prevention |
+
+- [ ] Check Google's current "Data safety" guidance for the Mobile Ads SDK and Play Billing before
+      you submit.
+- [ ] **Content rating**: answer the questionnaire honestly. The game has fantasy-style peril and
+      creature attacks, but no blood or gore and no violence against people.
+- [ ] **Target audience**: **13 and over**, not a children's audience. Do not opt in to the
+      Families programme. Check that AdMob's maximum ad content rating is **T** (step 1).
+
+## 11. Host the privacy policy
+
+- [ ] In `docs/PRIVACY_POLICY.md`, replace `[CONTACT EMAIL]` and `[DATE]` and delete the note at
+      the top.
+- [ ] Publish it at a public web address that opens without a login.
+- [ ] Paste that address into **App content → Privacy policy**.
+
+## 12. Store listing
+
+- [ ] Copy the name, descriptions and tags from `docs/STORE_LISTING.md`, English and Hindi. Use
+      "What's new" as the release notes.
+- [ ] Add the icon, screenshots and feature graphic.
+
+## 13. Release (guide section 8)
+
+- [ ] Invite two or three friends to Internal testing. Ask them to register their phones as test
+      devices, or never to tap ads.
+- [ ] Run the **Closed testing** that Play Console requires of your account.
+- [ ] Release to **Production**. Play offers staged rollout for updates only, so watch crashes, ANRs
+      and reviews closely after the first release.
+- [ ] For each later update, start a **staged rollout** at 5 per cent, then 20, 50 and 100 per cent
+      while the crash rate stays low. Halt it if a serious problem appears.
 
 ## Afterwards
 

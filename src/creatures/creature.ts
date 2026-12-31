@@ -82,6 +82,11 @@ export class Creature implements CreatureInfo {
   stuck = 0;
   detour = 0;
   detourSide = 1;
+  /** When it last began to go round something. */
+  detourAt = -99;
+  /** The way it goes, fixed at the start so that it keeps to the obstacle's side. */
+  detourX = 0;
+  detourZ = 0;
 
   /** 1 right after being hit, fades quickly. */
   flash = 0;

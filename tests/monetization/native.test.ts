@@ -5,7 +5,7 @@ import type { GameContext, GameEvents, GameState, RunResult } from '../../src/co
 import { consentFrom } from '../../src/monetization/admobPort';
 import type { AdKind, AdPort, ConsentState } from '../../src/monetization/adPort';
 import type { AdEvent } from '../../src/monetization/adSession';
-import { resolveAdUnitId, TEST_INTERSTITIAL_ID } from '../../src/monetization/config';
+import { isAdMobAppId, isAdUnitId, resolveAdUnitId, TEST_INTERSTITIAL_ID, TEST_REWARDED_ID } from '../../src/monetization/config';
 import type { Ownership } from '../../src/monetization/entitlement';
 import { createNativeMonetization } from '../../src/monetization/native';
 
@@ -22,7 +22,7 @@ afterEach(() => {
 const died = { outcome: 'died', elapsed: 90 } as RunResult;
 const openConsent: ConsentState = { canRequestAds: true, formRequired: false, privacyOptionsRequired: false, nonPersonalized: false };
 
-async function setup(options: { removed?: boolean; store?: Ownership; consent?: ConsentState; state?: GameState } = {}) {
+async function setup(options: { hang?: 'consentInfo' | 'initialize'; removed?: boolean; store?: Ownership; consent?: ConsentState; state?: GameState } = {}) {
   const save = new SaveStore(null);
   save.data.adsRemoved = options.removed ?? false;
   const events = new EventBus<GameEvents>();
@@ -42,6 +42,7 @@ async function setup(options: { removed?: boolean; store?: Ownership; consent?: 
     show: vi.fn(async (_kind: AdKind): Promise<void> => {}),
     onEvent: (listener: typeof emit) => void (emit = listener),
   };
+  if (options.hang) ads[options.hang].mockImplementationOnce(() => new Promise<never>(() => {}));
   const store = {
     owned: options.store ?? (options.removed ? 'owned' : 'not-owned'),
     price: async () => '₹499.00',
@@ -179,6 +180,7 @@ describe('native monetization', () => {
   it('holds the consent form until the player is out of a run', async () => {
     const t = await setup({ consent: { ...openConsent, canRequestAds: false, formRequired: true }, state: 'run' });
     expect(t.ads.showConsentForm).not.toHaveBeenCalled();
+    t.flow.state = 'menu';
     t.events.emit('state:changed', { from: 'run', to: 'menu' });
     await vi.advanceTimersByTimeAsync(10);
     expect(t.ads.showConsentForm).toHaveBeenCalledTimes(1);
@@ -231,6 +233,331 @@ describe('native monetization', () => {
   });
 });
 
+describe('only in front of the player', () => {
+  const shown = { finishedRuns: 3, runsSinceAd: 3, lastAdAt: null };
+
+  /** Two finished runs, so the next one may be followed by an ad. */
+  async function due() {
+    const t = await setup();
+    await t.finishRun();
+    await t.finishRun();
+    return t;
+  }
+
+  it('counts the run but shows nothing when the flow allows no ad', async () => {
+    const t = await due();
+    await t.money.onRunEnded(died, { allowAd: false });
+    expect(t.ads.show).not.toHaveBeenCalled();
+    expect(t.ctx.save.data.modules.monetization).toEqual(shown);
+    await t.finishRun();
+    expect(t.shows('interstitial')).toBe(1);
+  });
+
+  it('counts runs without an ad towards the grace period', async () => {
+    const t = await setup();
+    await t.money.onRunEnded(died, { allowAd: false });
+    await t.money.onRunEnded(died, { allowAd: false });
+    await t.finishRun();
+    expect(t.shows('interstitial')).toBe(1);
+  });
+
+  it('shows nothing while the app is paused', async () => {
+    const t = await due();
+    t.listeners.pause();
+    await t.money.onRunEnded(died);
+    expect(t.ads.show).not.toHaveBeenCalled();
+    expect(t.ctx.save.data.modules.monetization).toEqual(shown);
+    t.listeners.resume();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.ads.show).not.toHaveBeenCalled();
+    t.events.emit('player:died', { cause: 'cold' });
+    await t.finishRun();
+    expect(t.shows('interstitial')).toBe(1);
+  });
+
+  it('shows nothing while the document is hidden', async () => {
+    const page = Object.assign(new EventTarget(), { hidden: false });
+    vi.stubGlobal('document', page);
+    try {
+      const t = await due();
+      page.hidden = true;
+      await t.money.onRunEnded(died);
+      expect(t.ads.show).not.toHaveBeenCalled();
+      page.hidden = false;
+      // Hidden and back between the death and its delivery, without a pause event.
+      t.events.emit('player:died', { cause: 'cold' });
+      page.hidden = true;
+      page.dispatchEvent(new Event('visibilitychange'));
+      page.hidden = false;
+      page.dispatchEvent(new Event('visibilitychange'));
+      await t.money.onRunEnded(died);
+      expect(t.ads.show).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(['player:died', 'run:summit'] as const)('shows nothing on return when the app was left after %s', async (type) => {
+    const t = await due();
+    t.events.emit(type, { cause: 'cold' });
+    t.listeners.pause();
+    t.listeners.resume();
+    await t.money.onRunEnded(died);
+    expect(t.ads.show).not.toHaveBeenCalled();
+    expect(t.ctx.save.data.modules.monetization).toEqual(shown);
+  });
+
+  it('shows nothing on return for a run that ended in the background', async () => {
+    const t = await due();
+    t.listeners.pause();
+    t.events.emit('player:died', { cause: 'cold' });
+    t.listeners.resume();
+    await t.money.onRunEnded(died);
+    expect(t.ads.show).not.toHaveBeenCalled();
+  });
+
+  it('still shows for a run that was paused and resumed before its end', async () => {
+    const t = await due();
+    t.listeners.pause();
+    t.listeners.resume();
+    t.events.emit('player:died', { cause: 'cold' });
+    await t.finishRun();
+    expect(t.shows('interstitial')).toBe(1);
+  });
+});
+
+describe('consent form and the run', () => {
+  const formNeeded = { ...openConsent, canRequestAds: false, formRequired: true };
+
+  it('does not open while the game is loading between screens', async () => {
+    const t = await setup({ consent: formNeeded, state: 'boot' });
+    expect(t.ads.showConsentForm).not.toHaveBeenCalled();
+    t.flow.state = 'camp';
+    t.events.emit('state:changed', { from: 'boot', to: 'camp' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.ads.showConsentForm).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits again when a run starts loading just before the form would open', async () => {
+    const t = await setup({ consent: formNeeded, state: 'boot' });
+    t.flow.state = 'menu';
+    t.events.emit('state:changed', { from: 'boot', to: 'menu' });
+    t.flow.state = 'boot';
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.ads.showConsentForm).not.toHaveBeenCalled();
+    t.flow.state = 'menu';
+    t.events.emit('state:changed', { from: 'boot', to: 'menu' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.ads.showConsentForm).toHaveBeenCalledTimes(1);
+  });
+
+  /** A form that was asked for in the menu and is still loading or open. */
+  async function formUp(kind: 'consent' | 'privacy') {
+    let close!: () => void;
+    const t = await setup({ consent: { ...(kind === 'consent' ? formNeeded : openConsent), privacyOptionsRequired: true }, state: 'boot' });
+    t.ads.showConsentForm.mockImplementation(() => new Promise((resolve) => (close = () => resolve(openConsent))));
+    t.ads.showPrivacyOptions.mockImplementation(() => new Promise<void>((resolve) => (close = resolve)));
+    t.flow.state = 'menu';
+    t.events.emit('state:changed', { from: 'boot', to: 'menu' });
+    if (kind === 'privacy') void t.money.openPrivacyOptions();
+    await vi.advanceTimersByTimeAsync(10);
+    const enter = async (from: GameState, to: GameState) => {
+      t.flow.state = to;
+      t.events.emit('state:changed', { from, to });
+      await vi.advanceTimersByTimeAsync(10);
+    };
+    return { ...t, enter, close: () => close() };
+  }
+
+  it.each(['consent', 'privacy'] as const)('pauses a run that starts under the %s form', async (kind) => {
+    const t = await formUp(kind);
+    await t.enter('menu', 'boot');
+    expect(t.flow.pause).not.toHaveBeenCalled();
+    await t.enter('boot', 'run');
+    expect(t.flow.pause).toHaveBeenCalledTimes(1);
+    t.close();
+    await vi.advanceTimersByTimeAsync(10);
+    await t.enter('paused', 'run');
+    await t.enter('boot', 'run');
+    t.target.dispatchEvent(new Event('blur'));
+    expect(t.flow.pause).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the player resume while a slow form loads, and pauses when it takes the focus', async () => {
+    const t = await formUp('consent');
+    await t.enter('boot', 'run');
+    await t.enter('run', 'paused');
+    await t.enter('paused', 'run');
+    expect(t.flow.pause).toHaveBeenCalledTimes(1);
+    t.target.dispatchEvent(new Event('blur'));
+    expect(t.flow.pause).toHaveBeenCalledTimes(2);
+  });
+
+  it('requests no ads until the form is answered', async () => {
+    const t = await formUp('consent');
+    expect(t.ads.initialize).not.toHaveBeenCalled();
+    expect(t.ads.load).not.toHaveBeenCalled();
+    t.close();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.ads.load).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('restore', () => {
+  it('rejects through the public API when the store cannot be reached', async () => {
+    const t = await setup();
+    t.store.ownership = async () => {
+      throw new Error('offline');
+    };
+    await expect(t.money.restorePurchases()).rejects.toThrow('offline');
+    expect(t.money.adsRemoved).toBe(false);
+  });
+});
+
+describe('rewarded ads and the spacing between full-screen ads', () => {
+  const slot = (t: Awaited<ReturnType<typeof setup>>) => t.ctx.save.data.modules.monetization;
+
+  async function watchedAfterTwoRuns(earned: boolean) {
+    const t = await setup();
+    await t.finishRun();
+    await t.finishRun();
+    if (!earned) t.ads.show.mockImplementationOnce(() => new Promise<void>(() => {}));
+    const revive = t.money.showRewardedRevive();
+    await vi.advanceTimersByTimeAsync(0);
+    t.emit('rewarded', 'dismissed');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await revive).toBe(earned);
+    return t;
+  }
+
+  it.each([true, false])('keeps 180 s after a rewarded ad (earned: %s) without resetting the run count', async (earned) => {
+    const t = await watchedAfterTwoRuns(earned);
+    expect(slot(t)).toEqual({ finishedRuns: 2, runsSinceAd: 2, lastAdAt: expect.any(Number) });
+    await vi.advanceTimersByTimeAsync(170_000);
+    await t.money.onRunEnded(died);
+    expect(t.shows('interstitial')).toBe(0);
+    await t.finishRun();
+    expect(t.shows('interstitial')).toBe(1);
+  });
+
+  it('is not fooled by the wall clock jumping forward', async () => {
+    const t = await watchedAfterTwoRuns(true);
+    vi.setSystemTime(Date.now() + 3_600_000);
+    await t.money.onRunEnded(died);
+    expect(t.shows('interstitial')).toBe(0);
+  });
+
+  it('records the ad while it is up, in case the app is closed', async () => {
+    const t = await setup();
+    void t.money.showRewardedRevive();
+    expect(slot(t)).toMatchObject({ lastAdAt: Date.now() });
+  });
+
+  it('does not record a rewarded ad that never appeared', async () => {
+    const t = await setup();
+    await t.finishRun();
+    const before = slot(t);
+    t.ads.show.mockRejectedValueOnce(new Error('expired'));
+    expect(await t.money.showRewardedRevive()).toBe(false);
+    expect(slot(t)).toEqual(before);
+  });
+
+  it('measures from the end of an ad that outlasts the wait for it', async () => {
+    const t = await setup();
+    await t.finishRun();
+    await t.finishRun();
+    t.ads.show.mockImplementationOnce(() => new Promise<void>(() => {}));
+    const revive = t.money.showRewardedRevive();
+    await vi.advanceTimersByTimeAsync(100_000);
+    expect(await revive).toBe(false);
+    t.emit('rewarded', 'dismissed');
+    await vi.advanceTimersByTimeAsync(170_000);
+    await t.money.onRunEnded(died);
+    expect(t.shows('interstitial')).toBe(0);
+  });
+});
+
+describe('changing consent through the privacy options', () => {
+  const choice = (canRequestAds: boolean): ConsentState => ({ ...openConsent, canRequestAds, privacyOptionsRequired: true });
+
+  async function choose(t: Awaited<ReturnType<typeof setup>>, allowed: boolean) {
+    t.ads.showPrivacyOptions.mockImplementationOnce(async () => void (t.ads.consent = choice(allowed)));
+    await t.money.openPrivacyOptions();
+    await vi.advanceTimersByTimeAsync(10);
+  }
+
+  it('stops ads when consent is withdrawn and starts them when it is given again', async () => {
+    const t = await setup({ consent: choice(true) });
+    await choose(t, false);
+    expect(t.money.canOfferRevive).toBe(false);
+    await choose(t, true);
+    expect(t.money.canOfferRevive).toBe(true);
+    expect(t.ads.initialize).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 3; i++) await t.finishRun();
+    expect(t.shows('interstitial')).toBe(1);
+  });
+
+  it('loads nothing for a player who removed ads', async () => {
+    const t = await setup({ consent: choice(true) });
+    await t.money.purchaseRemoveAds();
+    t.ads.load.mockClear();
+    await choose(t, false);
+    await choose(t, true);
+    expect(t.ads.load).not.toHaveBeenCalled();
+  });
+
+  it('never shows ads from the old choice when the new one cannot be read, and recovers', async () => {
+    const t = await setup({ consent: choice(true) });
+    t.ads.consentInfo.mockRejectedValueOnce(new Error('offline'));
+    await choose(t, true);
+    expect(t.money.canOfferRevive).toBe(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(t.money.canOfferRevive).toBe(true);
+  });
+});
+
+describe('a hung SDK call', () => {
+  it.each(['consentInfo', 'initialize'] as const)('%s times out and a fresh attempt follows', async (hang) => {
+    const t = await setup({ hang });
+    expect(t.ads[hang]).toHaveBeenCalledTimes(1);
+    expect(t.money.canOfferRevive).toBe(false);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.money.canOfferRevive).toBe(false);
+    // The network or the app coming back does not have to sit out the backoff.
+    t.target.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.ads[hang]).toHaveBeenCalledTimes(2);
+    expect(t.money.canOfferRevive).toBe(true);
+  });
+
+  it('retries by itself after the timeout', async () => {
+    const t = await setup({ hang: 'initialize' });
+    await vi.advanceTimersByTimeAsync(30_010);
+    expect(t.money.canOfferRevive).toBe(true);
+  });
+
+  it('gives the player as long as they need for the form', async () => {
+    const t = await setup({ consent: { ...openConsent, canRequestAds: false, formRequired: true }, state: 'run' });
+    let answer!: () => void;
+    t.ads.showConsentForm.mockImplementation(() => new Promise((resolve) => (answer = () => resolve(openConsent))));
+    t.flow.state = 'menu';
+    t.events.emit('state:changed', { from: 'run', to: 'menu' });
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(t.ads.showConsentForm).toHaveBeenCalledTimes(1);
+    answer();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.money.canOfferRevive).toBe(true);
+  });
+
+  it('tells the player when the privacy options hang', async () => {
+    const t = await setup({ consent: { ...openConsent, canRequestAds: false }, hang: 'consentInfo' });
+    t.ads.consentInfo.mockImplementation(() => new Promise<never>(() => {}));
+    void t.money.openPrivacyOptions();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.toast).toHaveBeenCalledWith('ui.privacy.failed');
+  });
+});
+
 describe('configuration', () => {
   it('falls back to the test unit for a missing or wrong id', () => {
     expect(resolveAdUnitId(undefined, TEST_INTERSTITIAL_ID, 'X')).toBe(TEST_INTERSTITIAL_ID);
@@ -238,6 +565,24 @@ describe('configuration', () => {
     expect(resolveAdUnitId(' ca-app-pub-1234567890123456/1234567890 ', TEST_INTERSTITIAL_ID, 'X')).toBe(
       'ca-app-pub-1234567890123456/1234567890',
     );
+  });
+
+  it('tells ad unit ids and app ids apart', () => {
+    const unit = 'ca-app-pub-1234567890123456/1234567890';
+    const app = 'ca-app-pub-1234567890123456~1234567890';
+    expect([unit, TEST_INTERSTITIAL_ID, TEST_REWARDED_ID].every(isAdUnitId)).toBe(true);
+    expect(isAdUnitId(app)).toBe(false);
+    expect(isAdMobAppId(app)).toBe(true);
+    expect(isAdMobAppId(unit)).toBe(false);
+    for (const bad of ['', ` ${unit}`, `${unit}\n`, `${unit}1`, unit.slice(0, -1), unit.replace('pub-1', 'pub-'), 'pub-1234567890123456']) {
+      expect(isAdUnitId(bad)).toBe(false);
+      expect(isAdMobAppId(bad.replace('/', '~'))).toBe(false);
+    }
+  });
+
+  it('says so when an app id was given as an ad unit id', () => {
+    resolveAdUnitId('ca-app-pub-1234567890123456~1234567890', TEST_INTERSTITIAL_ID, 'X');
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('X is an AdMob app id'));
   });
 
   it('reads consent', () => {
