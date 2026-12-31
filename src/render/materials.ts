@@ -292,7 +292,8 @@ float skShade( vec3 litColor ) { return clamp( dot( litColor, vec3( 1.0 ) ) / ma
 const TRANSMISSION = (strength: string) => /* glsl */ `
 	{
 		vec3 L = skKeyDir();
-		float shade = mix( 0.2, 1.0, SK_KEY_SHADE );
+		// Beyond the shadow map nothing says a tree stands in the shade of its neighbours: assume most do.
+		float shade = mix( 0.2, 1.0, SK_KEY_SHADE ) * mix( 1.0, 0.3, smoothstep( 35.0, 110.0, vViewPosition.z ) );
 		float ndl = dot( geometryNormal, L );
 		// Light wraps around thin blades and leaks through from behind.
 		float wrap = max( ( ndl + 0.5 ) / 2.25, 0.0 ) - max( ndl, 0.0 ) * 0.4444;
@@ -472,6 +473,9 @@ export const TERRAIN: SurfaceProgram = {
  */
 const WRAP = (name: PhotoName, opts: { gain: readonly [number, number, number]; relief: number; close?: number; extra?: string }) => /* glsl */ `
 	SkScan s = skProjectScan( ${photoIndex(name)}.0, vObjPos * ${scale(name)}, skN );
+	#ifdef USE_INSTANCING_COLOR
+		skTint *= vColor.rgb;
+	#endif
 	vec3 wrapTint = skTint * vec3( ${opts.gain.map((v) => v.toFixed(3)).join(', ')} );
 	float wrapLuma = dot( wrapTint, vec3( 0.3, 0.6, 0.1 ) );
 	wrapTint = mix( vec3( wrapLuma ), wrapTint, 0.6 ) * min( 1.0, 1.3 / max( wrapLuma, 1e-3 ) );
@@ -508,7 +512,7 @@ const ROCK: SurfaceProgram = {
 };
 const STONE: SurfaceProgram = {
   key: 'stone',
-  surface: WRAP('masonry', { gain: [1, 1, 1], relief: 1.1, close: 0.6 }) + 'skRough = mix( skRough, 1.0, 0.45 );',
+  surface: WRAP('masonry', { gain: [1.25, 1.25, 1.25], relief: 1.1, close: 0.6 }) + 'skRough = mix( skRough, 1.0, 0.45 );',
 };
 const BARK: SurfaceProgram = { key: 'bark', surface: WRAP('bark', { gain: [1, 1, 1], relief: 1.2 }) };
 const WOOD: SurfaceProgram = { key: 'wood', surface: WRAP('planks', { gain: [1, 1, 1], relief: 1.0 }) + 'skRough = mix( skRough, 1.0, 0.25 );' };

@@ -180,6 +180,20 @@ const FIRE_LIGHT = /* glsl */ `
 `;
 
 /**
+ * Sunlit ground throws light back up. The sky photographs know nothing of the meadow or
+ * snow below, and without this every shaded side goes black. Snow throws back most.
+ */
+const GROUND_BOUNCE = /* glsl */ `
+#if defined( STANDARD ) && defined( USE_FOG )
+	{
+		float skBelow = 0.5 - 0.5 * dot( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz, geometryNormal );
+		vec3 skGroundTone = mix( vec3( 0.3, 0.27, 0.19 ), vec3( 0.42, 0.46, 0.52 ), uSk[5].w );
+		reflectedLight.indirectDiffuse += material.diffuseContribution * RECIPROCAL_PI * uSk[7].rgb * skGroundTone * ( max( uSk[2].y, 0.0 ) * skBelow );
+	}
+#endif
+`;
+
+/**
  * Figures at night: a thin cold rim from the moon and sky, so a dark animal reads as a
  * shape and not as a hole. Only for plain materials (characters, creatures, props).
  */
@@ -210,7 +224,7 @@ export function installShaderPatches(): void {
   const shadow = patchShadowChunk(chunks.shadowmap_pars_fragment);
   if (shadow === chunks.shadowmap_pars_fragment) console.warn('[render] shadow filter patch did not apply; using the default filter');
   chunks.shadowmap_pars_fragment = shadow;
-  chunks.lights_fragment_end += FIRE_LIGHT + NIGHT_RIM;
+  chunks.lights_fragment_end += GROUND_BOUNCE + FIRE_LIGHT + NIGHT_RIM;
   const uniform = { value: globals };
   (THREE.UniformsLib.fog as Record<string, unknown>).uSk = uniform;
   for (const shader of Object.values(THREE.ShaderLib)) {
