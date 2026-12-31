@@ -1,0 +1,153 @@
+import './style.css';
+import { EventBus } from './core/events';
+import { InputState } from './core/input';
+import { SaveStore } from './core/save';
+import { I18n } from './core/i18n';
+import { parseDebugOptions } from './core/debug';
+import { detectTier } from './core/quality';
+import { Flow } from './core/flow';
+import { startScrollReporter } from './core/scrollReporter';
+import { REALISM_LAYERS, type GameContext, type GameEvents, type Module } from './core/types';
+import { createRender } from './render';
+import { createWorld } from './world';
+import { createPlayer } from './player';
+import { createGameplay } from './gameplay';
+import { createCreatures } from './creatures';
+import { createUi } from './ui';
+import { createAudio } from './audio';
+import { createMonetization } from './monetization';
+import { createContent } from './content';
+
+async function boot(): Promise<void> {
+  startScrollReporter();
+
+  const canvas = document.getElementById('game') as HTMLCanvasElement;
+  const uiRoot = document.getElementById('ui') as HTMLElement;
+  const debug = parseDebugOptions(location.search);
+
+  let storage: Storage | null = null;
+  try {
+    storage = window.localStorage;
+  } catch {
+    storage = null;
+  }
+
+  const save = new SaveStore(storage);
+  const i18n = new I18n();
+  i18n.language = save.data.settings.language;
+  const input = new InputState();
+  input.attachDesktop(canvas);
+
+  const ctx = {
+    events: new EventBus<GameEvents>(),
+    input,
+    save,
+    i18n,
+    debug,
+    clock: { now: 0, frame: 0 },
+    vitals: { health: 100, maxHealth: 100, warmth: 100, maxWarmth: 100, stamina: 100, maxStamina: 100 },
+  } as GameContext;
+
+  // Factories only store the context. Modules talk to each other from init() onwards.
+  ctx.content = createContent(ctx);
+  ctx.render = createRender(ctx, canvas);
+  ctx.world = createWorld(ctx);
+  ctx.player = createPlayer(ctx);
+  ctx.gameplay = createGameplay(ctx);
+  ctx.creatures = createCreatures(ctx);
+  ctx.audio = createAudio(ctx);
+  ctx.monetization = createMonetization(ctx);
+  ctx.ui = createUi(ctx, uiRoot);
+  const flow = new Flow(ctx);
+  ctx.flow = flow;
+
+  const modules: Module[] = [
+    ctx.content,
+    ctx.render,
+    ctx.world,
+    ctx.player,
+    ctx.gameplay,
+    ctx.creatures,
+    ctx.audio,
+    ctx.monetization,
+    ctx.ui,
+  ];
+  for (const module of modules) await module.init?.();
+
+  const settings = save.data.settings;
+  ctx.render.setQuality(debug.quality ?? (settings.quality === 'auto' ? detectTier() : settings.quality));
+  if (debug.layers) {
+    for (const layer of REALISM_LAYERS) ctx.render.setLayerEnabled(layer, debug.layers.includes(layer));
+  }
+
+  const resize = () => ctx.render.resize(window.innerWidth, window.innerHeight);
+  window.addEventListener('resize', resize);
+  resize();
+
+  ctx.events.on('settings:changed', () => {
+    i18n.language = save.data.settings.language;
+    const quality = save.data.settings.quality;
+    if (!debug.quality && quality !== 'auto') ctx.render.setQuality(quality);
+    ctx.audio.applySettings();
+    save.commit();
+  });
+
+  if (debug.enabled) (window as unknown as { __shikhar: GameContext }).__shikhar = ctx;
+
+  await ctx.world.buildCamp();
+  if (debug.autostart) await flow.startRun(debug.autostart);
+  else if (debug.scene === 'camp') {
+    await flow.toMenu();
+    await flow.toCamp();
+  } else await flow.toMenu();
+
+  let last = performance.now();
+  let playSecondsPending = 0;
+  const frame = (now: number) => {
+    requestAnimationFrame(frame);
+    const cap = save.data.settings.fpsCap >= 60 ? 60 : 30;
+    const elapsedMs = now - last;
+    // Skip this callback when the cap has not elapsed yet (60 Hz displays capped to 30).
+    if (elapsedMs < 1000 / cap - 2) return;
+    last = now;
+    const dt = Math.min(elapsedMs / 1000, 0.05);
+
+    flow.update();
+    const state = flow.state;
+    const simulating = state === 'run' || state === 'runOver';
+    const idleScene = state === 'menu' || state === 'camp';
+    if (simulating) {
+      ctx.clock.now += dt;
+      ctx.gameplay.update?.(dt);
+      ctx.creatures.update?.(dt);
+      ctx.player.update?.(dt);
+      ctx.world.update(dt, ctx.player.position);
+      if (state === 'run') {
+        playSecondsPending += dt;
+        if (playSecondsPending >= 10) {
+          save.data.stats.playSeconds += playSecondsPending;
+          playSecondsPending = 0;
+          save.commit();
+        }
+      }
+    } else if (idleScene) {
+      ctx.clock.now += dt;
+      ctx.player.update?.(dt);
+      ctx.world.update(dt);
+    }
+    ctx.clock.frame++;
+    ctx.audio.update?.(dt);
+    ctx.ui.update?.(dt);
+    ctx.monetization.update?.(dt);
+    ctx.render.render(state === 'paused' || state === 'boot' ? 0 : dt);
+  };
+  requestAnimationFrame(frame);
+
+  document.getElementById('boot-splash')?.remove();
+}
+
+boot().catch((error) => {
+  console.error('[boot] failed', error);
+  const splash = document.getElementById('boot-splash');
+  if (splash) splash.textContent = 'Could not start the game. Please restart the app.';
+});
