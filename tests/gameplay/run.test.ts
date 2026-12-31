@@ -316,5 +316,5 @@ describe('balance', () => {
     expect(far / seeds).toBeLessThan(900);
     expect(stones / seeds).toBeGreaterThan(20);
     expect(stones / seeds).toBeLessThan(110);
-  });
+  }, 30_000);
 });

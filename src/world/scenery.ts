@@ -228,6 +228,7 @@ export class Scenery {
       for (const [material, builder] of structure.kit.parts) {
         if (builder.empty) continue;
         const mesh = new THREE.Mesh(builder.build(), this.library.material(material));
+        if (structure.name) mesh.name = structure.name;
         mesh.position.copy(structure.position);
         mesh.rotation.y = structure.yaw;
         mesh.updateMatrix();

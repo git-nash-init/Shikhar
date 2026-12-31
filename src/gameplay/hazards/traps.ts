@@ -201,8 +201,22 @@ export class RiverCurrent extends Hazard {
   }
 }
 
-/** The run climbs towards +Z, so rivers run back down along the valley. */
+/**
+ * The run climbs towards +Z, so rivers run back down the valley. Where one
+ * crosses the trail the world's 'river' feature says which way it runs.
+ */
 export function downstream(ctx: GameContext, _x: number, z: number, out: THREE.Vector2): THREE.Vector2 {
+  let nearest = 22;
+  let heading: number | undefined;
+  for (const f of ctx.world.features) {
+    if (f.kind !== 'river' || f.heading === undefined) continue;
+    const d = Math.abs(f.position.z - z);
+    if (d < nearest) {
+      nearest = d;
+      heading = f.heading;
+    }
+  }
+  if (heading !== undefined) return out.set(-Math.sin(heading), -Math.cos(heading));
   out.set(ctx.world.pathCenterX(z - 3) - ctx.world.pathCenterX(z + 3), -6);
   return out.normalize();
 }
