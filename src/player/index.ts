@@ -11,11 +11,13 @@ import { Camp } from './camp';
 import { Companion } from './companion';
 import { DogRig } from './dogRig';
 import { FigureMaterials, detailFor } from './figure';
+import { heroEffort, heroMood, heroWeakness, type Mood, type MoodInput } from './heroMood';
 import { HumanRig } from './humanRig';
 import {
   ATTACK, DODGE, GRIP_SECONDS, MOVE, SCRAMBLE_ENTER, SLIDE_EXIT, SLIDE_ENTER, SprintGate,
   angleDelta, approach, dampAngle, dodgeSpeed, fall, gradeFactor, jumpVelocity, shouldSlide, slopeAngle, wadeFactor, type Axis,
 } from './movement';
+import { Portraits } from './portraits';
 
 const HURT_SECONDS = 0.3;
 const VAULT_SECONDS = 0.34;
@@ -37,6 +39,7 @@ export function createPlayer(ctx: GameContext): PlayerApi {
   const camera = new CameraRig(ctx);
   const camp = new Camp(ctx, getMaterials);
   const companion = new Companion(ctx, getMaterials);
+  const portraits = new Portraits(ctx, getMaterials);
   const extraRigs = new Set<CharacterRig>();
 
   let rig: HumanRig | null = null;
@@ -72,6 +75,18 @@ export function createPlayer(ctx: GameContext): PlayerApi {
   let lastForward = 0;
   let trail = 0;
 
+  // What the face reacts to.
+  let threat: CreatureInfo | null = null;
+  let scan = 0;
+  let sinceAlert = 99;
+  let sinceLunge = 99;
+  let triumph = 0;
+  let summit = -1;
+  let braceTime = 0;
+  let chased = false;
+  let exhaled = false;
+  let glance = 0;
+
   // Scratch, reused every frame.
   const ax: Axis = { v: 0, d: 0 };
   const az: Axis = { v: 0, d: 0 };
@@ -79,7 +94,11 @@ export function createPlayer(ctx: GameContext): PlayerApi {
   const normal = new THREE.Vector3(0, 1, 0);
   const before = new THREE.Vector3();
   const puff = new THREE.Vector3();
-  const subject: CameraSubject = { position, velocity, facing: 0, lift: 0, low: 0, sprinting: false, down: false, rush: 0 };
+  const subject: CameraSubject = { position, velocity, facing: 0, lift: 0, low: 0, sprinting: false, down: false, rush: 0, threat: null, chased: false };
+  const mood: Mood = { id: 'neutral', weight: 0 };
+  const senses: MoodInput = { state: 'idle', health: 1, stamina: 1, warmth: 1, threat: Infinity, boss: false, sinceAlert: 99, sinceLunge: 99, windUp: false, triumph: 0, chased: false };
+  const watch = new THREE.Vector3();
+  const breathOpts = { count: 1, scale: 0.22, direction: new THREE.Vector3() };
   const puffOpts = { count: 4, scale: 1 };
 
   const lantern = new THREE.PointLight(0xffa85c, 0, 9, 1.6);
@@ -112,8 +131,93 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     deadTime = riseTime = -1;
     grounded = true;
     lastForward = 0;
+    threat = null;
+    sinceAlert = sinceLunge = 99;
+    triumph = braceTime = scan = glance = 0;
+    summit = -1;
+    chased = false;
     rig?.resetMotion();
-    if (rig) rig.wantWave = false;
+    if (rig) {
+      rig.wantWave = false;
+      rig.brace = rig.weak = rig.effort = 0;
+      rig.setGaze(null);
+      rig.setExpression('neutral');
+    }
+  }
+
+  function shake(amount: number): void {
+    if (ctx.save.data.settings.reduceMotion !== true) ctx.render.addCameraShake(amount);
+  }
+
+  /** The nearest creature that has noticed the hero, looked up a few times a second. */
+  function sense(dt: number): void {
+    sinceAlert += dt;
+    sinceLunge += dt;
+    triumph = Math.max(0, triumph - dt);
+    braceTime = Math.max(0, braceTime - dt);
+    scan -= dt;
+    if (threat && (threat.health <= 0 || !threat.alerted)) threat = null;
+    if (scan > 0) return;
+    scan = 0.2;
+    const before = threat;
+    threat = null;
+    let best = 18;
+    const list = ctx.creatures.list();
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      if (!c.alerted || c.health <= 0) continue;
+      const d = Math.hypot(c.position.x - position.x, c.position.z - position.z) - (c.boss ? 4 : 0);
+      if (d < best) {
+        best = d;
+        threat = c;
+      }
+    }
+    if (threat && !before) sinceAlert = 0;
+  }
+
+  /** Face, gaze, breath and the state of the body, from the state of the run. */
+  function feel(r: HumanRig, dt: number, sprinting: boolean): void {
+    sense(dt);
+    const { vitals } = ctx;
+    senses.state = state;
+    senses.health = vitals.health / Math.max(1, vitals.maxHealth);
+    senses.stamina = vitals.stamina / Math.max(1, vitals.maxStamina);
+    senses.warmth = vitals.warmth / Math.max(1, vitals.maxWarmth);
+    senses.threat = threat ? Math.hypot(threat.position.x - position.x, threat.position.z - position.z) - (threat.boss ? 4 : 0) : Infinity;
+    senses.boss = threat?.boss === true;
+    senses.sinceAlert = sinceAlert;
+    senses.sinceLunge = sinceLunge;
+    senses.windUp = strikeTime >= 0 && strikeTime < ATTACK.activeEnd;
+    senses.triumph = summit >= 0 ? 1 : triumph;
+    senses.chased = chased;
+    heroMood(senses, mood);
+    r.setExpression(mood.id, mood.weight);
+
+    if (threat && deadTime < 0) {
+      watch.copy(threat.position);
+      watch.y += threat.boss ? 2 : 0.8;
+      r.setGaze(watch);
+    } else if (chased && state !== 'dead') {
+      // Quick looks over the shoulder at what is coming.
+      glance = (glance + dt) % 2.6;
+      watch.set(position.x - Math.sin(facing) * 2 + Math.cos(facing) * 5, position.y + 2, position.z - Math.cos(facing) * 2 - Math.sin(facing) * 5);
+      r.setGaze(glance > 1.9 ? watch : null);
+    } else r.setGaze(null);
+
+    const alive = deadTime < 0 && riseTime < 0;
+    r.effort = damp(r.effort, alive ? heroEffort(senses.stamina, sprinting) : 0, 2.2, dt);
+    r.weak = damp(r.weak, alive && summit < 0 && dodgeTime < 0 && strikeTime < 0 && grounded ? heroWeakness(senses.health) * (sprinting ? 0.5 : 1) : 0, 4, dt);
+    r.brace = damp(r.brace, braceTime > 0 && alive ? 1 : 0, braceTime > 0 ? 18 : 6, dt);
+
+    // Breath shows in the cold, once per breath, at the mouth.
+    const out = Math.sin(r.face.breath) > 0.2;
+    if (out && !exhaled && alive && (senses.warmth < 0.7 || ctx.world.surfaceAt(position.x, position.z) === 'snow')) {
+      r.mouth(puff);
+      breathOpts.direction.set(Math.sin(facing), 0.15, Math.cos(facing));
+      breathOpts.scale = 0.16 + r.effort * 0.1;
+      ctx.render.spawnParticles('snowPuff', puff, breathOpts);
+    }
+    exhaled = out;
   }
 
   function footfall(): void {
@@ -134,7 +238,8 @@ export function createPlayer(ctx: GameContext): PlayerApi {
   function landed(impact: number): void {
     ctx.events.emit('player:land', { impact });
     rig?.land(impact);
-    if (impact > 9) ctx.render.addCameraShake(clamp((impact - 9) / 16, 0.05, 0.6));
+    camera.land(impact);
+    if (impact > 9) shake(clamp((impact - 9) / 16, 0.05, 0.6));
     if (impact < 3) return;
     const depth = ctx.world.waterDepthAt(position.x, position.z);
     const surface = ctx.world.surfaceAt(position.x, position.z);
@@ -224,7 +329,7 @@ export function createPlayer(ctx: GameContext): PlayerApi {
 
   function move(dt: number): void {
     const { world, input } = ctx;
-    const active = control && deadTime < 0 && riseTime < 0 && ctx.flow.state === 'run';
+    const active = control && deadTime < 0 && riseTime < 0 && summit < 0 && !camera.directing && ctx.flow.state === 'run';
     let ix = active ? input.moveX : 0;
     let iy = active ? input.moveY : 0;
     let push = Math.hypot(ix, iy);
@@ -438,7 +543,7 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     r.bank = damp(r.bank, free ? clamp(-turn * speed * 0.011, -0.3, 0.3) : 0, 9, dt);
 
     const warmth = ctx.vitals.warmth / Math.max(1, ctx.vitals.maxWarmth);
-    r.cold = damp(r.cold, state === 'idle' ? smoothstep(0.42, 0.18, warmth) : 0, 3, dt);
+    r.cold = damp(r.cold, state === 'idle' || state === 'walk' || state === 'climb' ? smoothstep(0.42, 0.18, warmth) : 0, 3, dt);
     r.strike = strikeTime;
     const lit = ctx.gameplay.run?.lanternOn === true && deadTime < 0;
     r.lantern = damp(r.lantern, lit ? 1 : 0, 8, dt);
@@ -450,7 +555,7 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     } else if (riseTime >= 0) {
       riseTime += dt;
       r.progress = 1 - smoothstep(0, 1, riseTime / RISE_SECONDS);
-      r.setClip('die', 0.05);
+      r.setClip('rise', 0.05);
       if (riseTime >= RISE_SECONDS) riseTime = -1;
     } else if (state === 'dodge') {
       r.progress = clamp(dodgeTime / DODGE.duration, 0, 1);
@@ -460,9 +565,14 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     else if (state === 'climb') {
       r.speed = Math.max(r.speed, vaultTime > 0 ? 3.2 : 0.8);
       r.setClip('scramble', 0.14);
+    } else if (summit >= 0 && r.speed < 0.6) {
+      summit += dt;
+      r.progress = clamp(summit / 1.5, 0, 1);
+      r.setClip('cheer', 0.3);
     } else if (r.speed > 0.3) r.setClip('gait', 0.13);
     else r.setClip('idle', 0.2);
 
+    feel(r, dt, sprinting);
     r.update(dt);
     object.rotation.y = facing;
 
@@ -519,15 +629,43 @@ export function createPlayer(ctx: GameContext): PlayerApi {
         else companion.hide();
       });
       events.on('run:summit', () => {
-        if (rig) rig.wantWave = true;
+        if (deadTime < 0) summit = 0;
+      });
+      events.on('creature:died', ({ position: at }) => {
+        if (at.distanceTo(position) < 14) triumph = 2.2;
+      });
+      events.on('creature:attack', ({ position: at }) => {
+        if (at.distanceTo(position) < 9) sinceLunge = 0;
+      });
+      events.on('thrill:nearMiss', () => {
+        if (deadTime >= 0) return;
+        braceTime = 0.42;
+        rig?.face.mood.flash('afraid', 1, 0.8);
+        shake(0.14);
+      });
+      events.on('thrill:cinematic', ({ kind, target, seconds }) => {
+        // Around the hero for the summit, else around whatever the moment is about.
+        camera.playCinematic(kind, target ?? position, seconds, position, facing);
+        if (kind === 'bossIntro') sinceAlert = 0;
+        else if (kind === 'bossDown') triumph = Math.max(triumph, seconds + 1);
+      });
+      events.on('setPiece:started', ({ kind }) => {
+        chased = kind === 'avalancheChase' || kind === 'stampede' || kind === 'rockslide' || kind === 'iceBreakup' || kind === 'bridgeCollapse';
+      });
+      events.on('setPiece:ended', ({ survived }) => {
+        if (chased && survived) triumph = 1.6;
+        chased = false;
       });
       events.on('state:changed', ({ to }) => {
         if (to === 'menu' || to === 'camp') {
           companion.hide();
           camp.show();
         } else camp.hide();
+        if (to === 'runOver') chased = false;
       });
-      events.on('meta:changed', () => camp.refreshClimber());
+      events.on('meta:changed', () => {
+        if (camp.refreshClimber()) camera.retarget();
+      });
       if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('rigtest')) {
         void import('./rigtest').then(({ startRigTest }) => startRigTest(ctx, api, getMaterials()));
       }
@@ -589,8 +727,10 @@ export function createPlayer(ctx: GameContext): PlayerApi {
       control = true;
     },
     setCameraMode(mode, target) {
-      // 'showcase' falls back to the camp orbit until the portrait framing exists.
-      camera.setMode(mode === 'showcase' ? 'orbit' : mode, target);
+      camera.setMode(mode, target);
+    },
+    getPortrait(id, opts) {
+      return portraits.get(id, opts);
     },
     createRig(id: CharacterId | NpcId): CharacterRig {
       const detail = detailFor(ctx, false);
@@ -612,15 +752,19 @@ export function createPlayer(ctx: GameContext): PlayerApi {
       if (camp.active) camp.update(dt);
       if (object.visible) {
         move(dt);
-        companion.update(dt, position, velocity, facing, deadTime >= 0);
+        companion.update(dt, position, velocity, facing, deadTime >= 0, threat ? threat.position : null);
       } else subject.rush = 0;
       subject.facing = facing;
       subject.lift = rig?.lift ?? 0;
       subject.down = deadTime >= 0;
+      subject.threat = object.visible && threat ? threat.position : null;
+      subject.chased = object.visible && chased;
+      camera.sitter = camp.sitter;
       camera.update(dt, subject);
     },
     dispose() {
       camp.dispose();
+      portraits.dispose();
       companion.hide();
       for (const extra of [...extraRigs]) extra.dispose();
       rig?.dispose();
@@ -638,9 +782,11 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     if (deadTime >= 0) return;
     const k = clamp(amount / 18, 0.45, 1.3);
     hurtTime = HURT_SECONDS;
-    ctx.render.addCameraShake(clamp(amount / 45, 0.12, 0.7));
+    shake(clamp(amount / 45, 0.12, 0.7));
     if (!rig) return;
+    rig.face.mood.flash('hurt', 1.25, 0.75);
     if (!from) {
+      camera.recoil(-Math.sin(facing), -Math.cos(facing), k * 0.6);
       rig.flinch(-7 * k, 2 * k);
       return;
     }
@@ -648,6 +794,7 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     const l = Math.hypot(dx, dz) || 1;
     dx /= l;
     dz /= l;
+    camera.recoil(dx, dz, k);
     const ahead = dx * Math.sin(facing) + dz * Math.cos(facing);
     const left = dx * Math.cos(facing) - dz * Math.sin(facing);
     rig.flinch(ahead * 9 * k, -left * 9 * k);

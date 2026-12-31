@@ -1,5 +1,6 @@
 /** Shared helpers every screen uses: text, sound, buttons, modal panels. */
-import type { GameContext, SfxId } from '../core/types';
+import type { CharacterId, ExpressionId, GameContext, NpcId, RouteId, SfxId } from '../core/types';
+import { drawnFace, ridge } from './art';
 import { h, iconEl, type Child } from './dom';
 import type { IconName } from './icons';
 import { formatNumber, prettifyId } from './logic';
@@ -21,7 +22,15 @@ export interface ButtonOptions {
 }
 
 export class Kit {
+  /** Route whose vista the loading screen shows; null means the way back to camp. */
+  loadingRoute: RouteId | null = null;
+
   constructor(readonly ctx: GameContext) {}
+
+  /** True when motion should be cut down to plain fades. */
+  get calm(): boolean {
+    return this.ctx.save.data.settings.reduceMotion === true;
+  }
 
   t(key: string, params?: Record<string, string | number>): string {
     return this.ctx.i18n.t(key, params);
@@ -45,7 +54,7 @@ export class Kit {
     this.ctx.audio.play(id);
   }
 
-  haptic(ms = 10): void {
+  haptic(ms: number | number[] = 10): void {
     if (!this.ctx.save.data.settings.haptics) return;
     const nav = navigator as Navigator & { userActivation?: { hasBeenActive: boolean } };
     if (nav.userActivation && !nav.userActivation.hasBeenActive) return;
@@ -72,15 +81,60 @@ export class Kit {
   }
 
   stonesChip(value: number): HTMLElement {
-    const chip = h('div', 'sk-chip sk-stones', iconEl('stone'), h('b', '', this.num(value)));
+    const chip = h('div', 'sk-chip sk-stones', iconEl('stone'), h('b', 'sk-num', this.num(value)));
     chip.setAttribute('aria-label', `${this.t('ui.stones')}: ${value}`);
     return chip;
   }
 
+  /** The five prayer-flag colours, kept for moments that earn them. */
   flags(): HTMLElement {
     const flags = h('div', 'sk-flags', h('i'), h('i'), h('i'), h('i'), h('i'));
     flags.setAttribute('aria-hidden', 'true');
     return flags;
+  }
+
+  heading(level: 'h1' | 'h2', text: string): HTMLElement {
+    return h('div', 'sk-heading', h(level, '', text), ridge());
+  }
+
+  /** Picture of a climber or camp character: the real figure when it can be had, else drawn. */
+  portraitUrl(id: CharacterId | NpcId, size = 160, expression?: ExpressionId): string | null {
+    try {
+      return this.ctx.player.getPortrait?.(id, { size, expression }) ?? null;
+    } catch (error) {
+      console.warn('[ui] portrait failed', error);
+      return null;
+    }
+  }
+
+  portrait(id: CharacterId | NpcId, className = '', size = 160): HTMLElement {
+    const frame = h('span', `sk-portrait ${className}`);
+    const url = this.portraitUrl(id, size);
+    if (url) {
+      const img = h('img');
+      img.src = url;
+      img.alt = '';
+      img.draggable = false;
+      frame.append(img);
+    } else frame.innerHTML = drawnFace(id);
+    return frame;
+  }
+
+  /** Runs a number up to its value. Ends exactly on `to`, and at once when motion is reduced. */
+  countUp(element: HTMLElement, from: number, to: number, format: (n: number) => string, ms = 700, delay = 0): void {
+    if (this.calm || from === to) {
+      element.textContent = format(to);
+      return;
+    }
+    element.textContent = format(from);
+    const start = performance.now() + delay;
+    const step = (now: number) => {
+      if (!element.isConnected && now > start + 100) return;
+      const k = Math.max(0, Math.min(1, (now - start) / ms));
+      element.textContent = format(k === 1 ? to : from + (to - from) * (1 - Math.pow(1 - k, 3)));
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
 }
 
@@ -143,10 +197,10 @@ export function dialog(kit: Kit, title: string, className: string, onClose: () =
   const head = h(
     'header',
     'sk-dialog-head',
-    h('div', 'sk-heading', h('h2', '', title), kit.flags()),
-    kit.button({ action: 'close', icon: 'close', aria: kit.t('ui.close'), className: 'sk-icon-btn', sound: 'uiBack', onTap: onClose }),
+    kit.heading('h2', title),
+    kit.button({ action: 'close', icon: 'close', aria: kit.t('ui.close'), className: 'sk-round', sound: 'uiBack', onTap: onClose }),
   );
-  const panel = h('section', `sk-panel sk-dialog ${className}`, head, ...body);
+  const panel = h('section', `sk-glass sk-dialog ${className}`, head, ...body);
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-modal', 'true');
   panel.setAttribute('aria-label', title);

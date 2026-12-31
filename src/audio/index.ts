@@ -3,20 +3,29 @@
  * the Web Audio API. It listens to the game's events and watches the world, so
  * other modules need not call it (they may; repeats within 40 ms are dropped).
  */
-import type { AudioApi, BiomeId, GameContext, MusicState, SfxId, WeatherKind } from '../core/types';
+import type { AudioApi, BiomeId, CreatureKind, GameContext, MusicState, SfxId, WeatherKind } from '../core/types';
 import type * as THREE from 'three';
 import { Ambience } from './ambience';
+import { Body, BodyLoops, emptyBodyState } from './body';
 import { ambienceTargets, assessThreat, emptyAmbience, MusicDirector, type AmbienceInput, type Threat } from './director';
-import { CREATURE_SOUNDS, EVENT_COOLDOWN, HAZARD_SOUNDS, hurtInterval, itemCue, landVolume, STEP_SOUNDS, TOOL_SOUNDS, type Cue } from './mapping';
+import { CREATURE_SOUNDS, DIPS, EVENT_COOLDOWN, HAZARD_SOUNDS, hurtInterval, itemCue, landVolume, STEP_SOUNDS, TOOL_SOUNDS, type Cue } from './mapping';
 import { createMeasure } from './measure';
+import { composeMix, emptyMix, emptyMixInput, slowRate } from './mix';
 import { Mixer } from './mixer';
 import { MusicPlayer } from './music';
+import { SetPieceBed } from './setpieces';
 import { SFX, type AnySfxId } from './sfx';
-import { Deduper, place, type Placement } from './spatial';
+import { spaceFor } from './space';
+import { airCutoff, blocked, Deduper, place, type Placement } from './spatial';
+import { breathlessAmount, calmAmount, coldAmount, lowHealthAmount, proximityAmount } from './tension';
+import { bossPhase, type ScoreState } from './theory';
+import { ThrillScore } from './thrill';
 
 /** How far ahead music is scheduled, seconds. */
 const LOOKAHEAD = 0.5;
 const CONTROL_STEP = 0.25;
+/** A wind-up further away than this is not aimed at the hero's ears. */
+const STRIKE_RANGE = 16;
 
 type ContextCtor = new (options?: AudioContextOptions) => AudioContext;
 
@@ -25,11 +34,17 @@ export function createAudio(ctx: GameContext): AudioApi {
   let mixer: Mixer | null = null;
   let music: MusicPlayer | null = null;
   let ambience: Ambience | null = null;
+  let bed: SetPieceBed | null = null;
+  let bodyLoops: BodyLoops | null = null;
   let externalSuspend = false;
-  let ducked = false;
   let suspendTimer: ReturnType<typeof setTimeout> | null = null;
   let controlTimer = 0;
+  let lastRate = 1;
+  /** The score last chosen, to notice danger passing. */
+  let scored: ScoreState = 'silent';
   const offs: (() => void)[] = [];
+  /** Sounds due a little later, in real seconds. */
+  const later: { in: number; id: AnySfxId }[] = [];
 
   const director = new MusicDirector();
   const dedupe = new Deduper(0.04);
@@ -37,9 +52,19 @@ export function createAudio(ctx: GameContext): AudioApi {
   const threat: Threat = { boss: false, near: false };
   const placement: Placement = { gain: 1, pan: 0, distance: 0 };
   const targets = emptyAmbience();
+  const mix = emptyMix();
+  const mixInput = emptyMixInput();
+  const body = new Body();
+  const bodyState = emptyBodyState();
+  const thrill = new ThrillScore({
+    cue: (id, volume = 1, pitch = 1) => playCue({ id, volume, pitch }),
+    stop: (...ids) => mixer?.pool.stopId(...ids),
+    dip: (depth, seconds) => mixer?.dip(depth, seconds),
+  });
   /** Sounds actually started, by id; read by automated checks through the debug hook. */
   const plays: Partial<Record<AnySfxId, number>> = {};
-  const world: AmbienceInput = { weather: 'clear', intensity: 0, windSpeed: 0, biome: 'camp', water: 0, fire: 0, timeOfDay: 12 };
+  const world: AmbienceInput = { weather: 'clear', intensity: 0, windSpeed: 0, biome: 'camp', water: 0, fire: 0, timeOfDay: 12, calm: 0 };
+  let gorge = false;
 
   const nowSeconds = () => performance.now() / 1000;
   const hidden = () => typeof document !== 'undefined' && document.hidden;
@@ -58,9 +83,9 @@ export function createAudio(ctx: GameContext): AudioApi {
       ac = new Ctor({ latencyHint: 'interactive' });
       mixer = new Mixer(ac);
       mixer.setVolumes(ctx.save.data.settings, 0);
-      mixer.setDucked(ducked);
       music = new MusicPlayer(ac, mixer.bank, mixer.music, (Date.now() % 100000) + 1);
       ambience = new Ambience(mixer);
+      updateMix(0);
     } catch (error) {
       console.warn('[audio] unavailable', error);
       ac?.close().catch(() => {});
@@ -106,12 +131,12 @@ export function createAudio(ctx: GameContext): AudioApi {
     }
   }
 
-  function play(id: AnySfxId, volume = 1, pitch = 1, position?: THREE.Vector3): void {
+  function play(id: AnySfxId, volume = 1, pitch = 1, position?: THREE.Vector3, pan = 0): void {
     if (!audible() || !mixer) return;
     const def = SFX[id];
     if (!def) return;
     let gain = volume;
-    let pan = 0;
+    let cutoff = 0;
     const camera = ctx.render?.camera;
     if (position && camera) {
       const e = camera.matrixWorld.elements;
@@ -120,11 +145,18 @@ export function createAudio(ctx: GameContext): AudioApi {
       gain *= placement.gain;
       pan = placement.pan;
       if (gain < 0.01) return;
+      const occluded = !!ctx.world?.heightAt && placement.distance > 6 && blocked((x, z) => ctx.world.heightAt(x, z), c.x, c.y, c.z, position.x, position.y, position.z);
+      if (occluded) gain *= 0.75;
+      cutoff = airCutoff(placement.distance, def.ref ?? 8, occluded);
     }
     if (!dedupe.accept(id, nowSeconds())) return;
     plays[id] = (plays[id] ?? 0) + 1;
+    // World sounds drop and drag with slow motion; cues, the body and the interface do not.
+    if (def.bus === 'sfx' || def.bus === 'ambience' || def.bus === 'bed') pitch *= slowRate(thrill.scale);
     try {
-      mixer.play(id, gain, pitch, pan);
+      mixer.play(id, gain, pitch, pan, undefined, undefined, cutoff);
+      const dip = DIPS[id];
+      if (dip) mixer.dip(dip[0] * Math.min(1, gain), dip[1]);
     } catch (error) {
       console.warn(`[audio] could not play ${id}`, error);
     }
@@ -132,10 +164,38 @@ export function createAudio(ctx: GameContext): AudioApi {
 
   /** An event-driven cue: long sounds are not restarted while they are still ringing. */
   function playCue(cue: Cue, position?: THREE.Vector3, volume = 1): void {
-    if (!audible()) return;
+    if (!audible() || thrill.covers(cue.id)) return;
     const gap = EVENT_COOLDOWN[cue.id];
     if (gap !== undefined && !cooldown.accept(cue.id, nowSeconds(), gap)) return;
     play(cue.id, cue.volume * volume, cue.pitch, position);
+  }
+
+  const isBoss = (kind: CreatureKind) => !!ctx.creatures?.list().some((c) => c.boss && c.kind === kind);
+
+  function leaveRun(): void {
+    thrill.reset();
+    body.reset();
+    later.length = 0;
+    bodyLoops?.stop();
+    bodyLoops = null;
+    syncBed();
+  }
+
+  /** Brings the bed in line with the set piece the score says is running. */
+  function syncBed(): void {
+    const wanted = thrill.setPiece?.kind ?? null;
+    if (bed && bed.kind !== wanted) {
+      bed.stop(thrill.ended?.fade ?? 1);
+      bed = null;
+    }
+    thrill.ended = null;
+    if (!bed && wanted && mixer && audible()) {
+      try {
+        bed = new SetPieceBed(mixer, wanted);
+      } catch (error) {
+        console.warn('[audio] set piece bed failed', error);
+      }
+    }
   }
 
   function subscribe(): void {
@@ -156,13 +216,20 @@ export function createAudio(ctx: GameContext): AudioApi {
       events.on('player:died', () => {
         play('death');
         director.setOutcome('defeat');
+        if (thrill.setPiece) {
+          thrill.endSetPiece(thrill.setPiece.kind, false);
+          syncBed();
+        }
+        body.reset();
       }),
       events.on('run:started', () => {
         director.setOutcome(null);
         cooldown.clear();
+        leaveRun();
       }),
       events.on('run:revived', () => {
         director.setOutcome(null);
+        thrill.stunned = 0;
         play('revive');
       }),
       events.on('run:summit', () => {
@@ -170,32 +237,94 @@ export function createAudio(ctx: GameContext): AudioApi {
         play('summit');
       }),
       events.on('run:ended', ({ result }) => director.setOutcome(result.outcome === 'summit' ? 'victory' : result.outcome === 'died' ? 'defeat' : null)),
+      events.on('runOver:phase', ({ phase, result }) => {
+        if (phase !== 'results') return;
+        playCue({ id: 'uiReveal', volume: 1, pitch: 1 });
+        if (result?.isBest) later.push({ in: 0.9, id: 'uiBest' });
+      }),
+      events.on('ui:toast', () => playCue({ id: 'uiToast', volume: 1, pitch: 1 })),
       events.on('item:collected', ({ kind }) => playCue(itemCue(kind))),
       events.on('item:used', ({ kind }) => playCue(TOOL_SOUNDS[kind], undefined, kind === 'lantern' && ctx.gameplay?.run?.lanternOn === false ? 0.45 : 1)),
       events.on('hazard:triggered', ({ kind, position }) => playCue(HAZARD_SOUNDS[kind], position)),
-      events.on('creature:alert', ({ kind, position }) => playCue(CREATURE_SOUNDS[kind].alert, position)),
-      events.on('creature:attack', ({ kind, position }) => playCue(CREATURE_SOUNDS[kind].attack, position)),
+      events.on('creature:alert', ({ kind, position }) => {
+        const cue = CREATURE_SOUNDS[kind].alert;
+        if (isBoss(kind) && thrill.holdBossVoice(kind, cue)) return;
+        playCue(cue, position);
+      }),
+      events.on('creature:attack', ({ kind, position }) => {
+        const p = ctx.player?.position;
+        if (!p || !position || Math.hypot(position.x - p.x, position.z - p.z) <= STRIKE_RANGE) body.strike(kind);
+        playCue(CREATURE_SOUNDS[kind].attack, position);
+      }),
       events.on('creature:died', ({ kind, position }) => playCue(CREATURE_SOUNDS[kind].died, position)),
       events.on('checkpoint:reached', () => play('checkpoint')),
+      events.on('thrill:nearMiss', ({ position }) => {
+        if (!audible() || !cooldown.accept('thrill:nearMiss', nowSeconds(), 0.35)) return;
+        thrill.nearMiss();
+        // The thing that missed goes past on its own side.
+        const camera = ctx.render?.camera;
+        if (position && camera) {
+          const e = camera.matrixWorld.elements;
+          const side = (position.x - camera.position.x) * e[0] + (position.z - camera.position.z) * e[2];
+          if (Math.abs(side) > 1) play('gustHit', 0.45, 1.8, undefined, Math.sign(side) * 0.7);
+        }
+      }),
+      events.on('thrill:cinematic', ({ kind, seconds }) => {
+        thrill.startCinematic(kind, seconds);
+        updateMusic();
+      }),
+      events.on('setPiece:started', ({ kind }) => {
+        thrill.startSetPiece(kind);
+        syncBed();
+        updateMusic();
+      }),
+      events.on('setPiece:ended', ({ kind, survived }) => {
+        thrill.endSetPiece(kind, survived);
+        syncBed();
+        updateMusic();
+      }),
       events.on('state:changed', ({ from, to }) => {
         // boot -> run is a fresh run: forget how the last one ended.
         if (from === 'boot' && to === 'run') director.setOutcome(null);
-        ducked = to === 'paused';
-        mixer?.setDucked(ducked);
+        if (to === 'menu' || to === 'camp') leaveRun();
+        updateMix(0.25);
         updateMusic();
       }),
     );
+  }
+
+  function updateMix(ramp: number): void {
+    if (!mixer) return;
+    mixInput.paused = gameState() === 'paused';
+    mixInput.timeScale = thrill.scale;
+    mixInput.lowHealth = bodyState.lowHealth;
+    mixInput.hush = thrill.hush;
+    mixInput.cover = bed?.spec.cover ?? 0;
+    mixInput.stunned = thrill.stunned;
+    mixer.applyMix(composeMix(mix, mixInput), ramp);
   }
 
   function updateMusic(): void {
     const state = gameState();
     threat.boss = false;
     threat.near = false;
+    let phase = 0;
     if (state === 'run' && ctx.creatures && ctx.player) {
       const p = ctx.player.position;
-      assessThreat(threat, ctx.creatures.list(), p.x, p.y, p.z);
+      const list = ctx.creatures.list();
+      assessThreat(threat, list, p.x, p.y, p.z);
+      for (let i = 0; i < list.length; i++) if (list[i].boss && list[i].health > 0) phase = Math.max(phase, bossPhase(list[i].health, list[i].maxHealth));
     }
-    music?.setState(director.decide(state, threat, nowSeconds()));
+    let score: ScoreState = director.decide(state, threat, nowSeconds());
+    if (state === 'run' && score !== 'victory' && score !== 'defeat') {
+      if (thrill.musicHeld) score = 'silent';
+      else if (thrill.current === 'bossIntro') score = 'boss';
+      else if (thrill.setPiece && score !== 'boss') score = 'setpiece';
+    }
+    if (score === 'explore' && (scored === 'danger' || scored === 'boss')) thrill.relieved();
+    scored = score;
+    music?.setIntensity(phase);
+    music?.setState(score as MusicState);
   }
 
   /** Looks around the listener for water and fire and reads the weather. */
@@ -213,6 +342,7 @@ export function createAudio(ctx: GameContext): AudioApi {
     world.biome = atCamp ? 'camp' : ((w?.biomeAt?.(x, z) ?? 'valley') as BiomeId);
     const stage = ctx.gameplay?.run;
     world.timeOfDay = stage ? (stage.plan.stages[stage.stageIndex]?.timeOfDay ?? 12) : 12;
+    world.calm = state === 'run' && !thrill.setPiece && body.tension < 0.05 && bodyState.lowHealth === 0 ? calmAmount(thrill.sinceDanger) : 0;
 
     let water = 0;
     let fire = atCamp ? 0.6 : 0;
@@ -229,26 +359,79 @@ export function createAudio(ctx: GameContext): AudioApi {
         }
       }
     }
+    gorge = false;
     const features = w?.features;
     if (features) {
       for (let i = 0; i < features.length; i++) {
         const f = features[i];
-        if (f.kind !== 'river' && f.kind !== 'campfire') continue;
         const edge = Math.max(0, Math.hypot(f.position.x - x, f.position.z - z) - f.radius);
         if (f.kind === 'river') water = Math.max(water, 1 - edge / 30);
-        else fire = Math.max(fire, 1 - edge / 16);
+        else if (f.kind === 'campfire') fire = Math.max(fire, 1 - edge / 16);
+        else if (!atCamp && edge < 12 && (f.kind === 'cliff' || f.kind === 'cave' || f.kind === 'bridge')) gorge = true;
       }
     }
-    world.water = water;
+    world.water = Math.max(water, bed?.spec.river ?? 0);
     world.fire = fire;
   }
 
   function sporadic(id: AnySfxId, perSecond: number, dt: number): void {
-    if (perSecond > 0 && Math.random() < perSecond * dt && mixer) mixer.play(id, 0.4 + Math.random() * 0.5, 1, Math.random() * 1.6 - 0.8);
+    if (perSecond > 0 && Math.random() < perSecond * dt) play(id, 0.4 + Math.random() * 0.5, 1, undefined, Math.random() * 1.6 - 0.8);
+  }
+
+  /** The hero's vitals as tension amounts; all quiet outside a run or once down. */
+  function senseBody(): void {
+    const v = ctx.vitals;
+    const up = gameState() === 'run' && !!v && v.health > 0 && !ctx.gameplay?.run?.down;
+    bodyState.lowHealth = up ? lowHealthAmount(v.health, v.maxHealth) : 0;
+    bodyState.cold = up ? coldAmount(v.warmth, v.maxWarmth) : 0;
+    bodyState.breathless = up ? breathlessAmount(v.stamina, v.maxStamina) : 0;
+    const p = ctx.player?.position;
+    const list = ctx.creatures?.list();
+    bodyState.proximity = up && p && list ? proximityAmount(list, p.x, p.y, p.z) : 0;
+  }
+
+  const emitBody = (id: AnySfxId, volume: number) => play(id, volume);
+  const emitGrain = (id: AnySfxId, volume: number) => play(id, volume, 1, undefined, Math.random() * 1.4 - 0.7);
+
+  /** Everything that moves in real time: thrill timing, the body, beds and delayed cues. */
+  function advance(dt: number): void {
+    if (!mixer) return;
+    const state = gameState();
+    const running = state === 'run';
+    if (running) thrill.time(ctx.feel?.timeScale ?? 1);
+    thrill.update(dt);
+    syncBed();
+    for (let i = later.length - 1; i >= 0; i--) {
+      later[i].in -= dt;
+      if (later[i].in <= 0) playCue({ id: later.splice(i, 1)[0].id, volume: 1, pitch: 1 });
+    }
+    senseBody();
+    const rate = slowRate(thrill.scale);
+    if (running) {
+      // The body keeps its own time: a heart does not slow with the world.
+      body.update(bodyState, dt, emitBody);
+      if (!bodyLoops && (body.tension > 0.01 || bodyState.cold > 0.01)) bodyLoops = new BodyLoops(mixer);
+      bodyLoops?.update(body.tension, bodyState.cold, dt, rate);
+    } else {
+      bodyLoops?.update(0, 0, dt);
+    }
+    bed?.update(thrill.setPiece?.age ?? 0, rate, emitGrain);
+    // Slow motion reaches the looping layers at once, not at the next control step.
+    if (rate !== lastRate) {
+      lastRate = rate;
+      controlTimer = CONTROL_STEP;
+    }
   }
 
   function update(dt: number): void {
     if (!audible() || !mixer || !music || !ambience || !ac) return;
+    const paused = gameState() === 'paused';
+    try {
+      if (!paused) advance(Math.min(0.1, dt));
+      updateMix(thrill.hush > 0 || thrill.scale < 1 ? 0.15 : 0.3);
+    } catch (error) {
+      console.warn('[audio] update failed', error);
+    }
     controlTimer += dt;
     if (controlTimer >= CONTROL_STEP) {
       const step = Math.min(1, controlTimer);
@@ -257,11 +440,13 @@ export function createAudio(ctx: GameContext): AudioApi {
         updateMusic();
         senseWorld();
         ambienceTargets(targets, world);
-        ambience.apply(targets, step);
-        if (gameState() !== 'paused') {
+        ambience.apply(targets, step, ac.currentTime, lastRate);
+        mixer.space.set(spaceFor(world.biome, gorge, world.weather === 'snow' || world.weather === 'blizzard'));
+        if (!paused && !thrill.setPiece && !thrill.current) {
           sporadic('birdsong', targets.birds, step);
           sporadic('chime', targets.chimes, step);
           sporadic('iceGroan', targets.groans, step);
+          sporadic('flagFlap', targets.flags, step);
         }
       } catch (error) {
         console.warn('[audio] update failed', error);
@@ -289,7 +474,13 @@ export function createAudio(ctx: GameContext): AudioApi {
             time: ac?.currentTime ?? 0,
             music: music?.state ?? 'silent',
             voices: mixer?.pool.voices.length ?? 0,
-            gains: mixer ? [mixer.music.gain.value, mixer.sfx?.gain.value] : null,
+            sources: mixer?.pool.sourceCount ?? 0,
+            setPiece: bed?.kind ?? null,
+            cinematic: thrill.current,
+            tension: body.tension,
+            body: { ...bodyState },
+            space: mixer?.space.id ?? null,
+            mix: mixer ? { ...mixer.mix } : null,
           }),
           plays,
         };
@@ -321,6 +512,7 @@ export function createAudio(ctx: GameContext): AudioApi {
         document.removeEventListener('visibilitychange', visibility);
       }
       if (suspendTimer !== null) clearTimeout(suspendTimer);
+      leaveRun();
       music?.dispose();
       ambience?.dispose();
       mixer?.pool.clear();

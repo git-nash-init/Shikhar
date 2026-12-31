@@ -1,4 +1,7 @@
-// Screenshot every UI screen: node tests/ui/capture.mjs [sizes] [langs] [only]
+// Screenshot and measure every UI screen:
+//   node tests/ui/capture.mjs [sizes] [langs] [only] [quality] [notch px] [scale]
+// Each screen is also checked for small text, small buttons, clipped text, raw i18n keys
+// and anything outside the safe area.
 import { createRequire } from 'node:module';
 import { createServer } from 'vite';
 import { mkdirSync } from 'node:fs';
@@ -7,6 +10,11 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const sizes = (process.argv[2] ?? '844x390,640x360').split(',');
 const langs = (process.argv[3] ?? 'en,hi').split(',');
 const only = process.argv[4] ? new RegExp(process.argv[4]) : null;
+// 'glass' draws the light scene but the full glass (a software renderer cannot keep up with
+// both); 'frosted' is what a low-tier phone shows.
+const look = process.argv[5] || 'glass';
+const notch = Number(process.argv[6] ?? 0);
+const scale = Number(process.argv[7] ?? 1);
 const port = 5200 + Math.floor(Math.random() * 700);
 const server = await createServer({ server: { port, host: '127.0.0.1', hmr: false }, logLevel: 'error' });
 await server.listen();
@@ -17,29 +25,65 @@ const browser = await chromium.launch({
 mkdirSync('shots', { recursive: true });
 const problems = [];
 
-/** Fills the gaps the placeholder modules leave, so every screen has content. */
-const STUB = `(() => {
-  const c = window.__shikhar;
-  c.save.data.stones = 450; c.save.data.tutorialDone = true;
-  c.save.data.journal = ['j1', 'j3']; c.save.data.bestiary = ['wolf', 'bear', 'yeti'];
-  c.gameplay.meta.listUpgrades = () => ['coat','lungs','vitality','axe','flarePouch','flask'].map((id, i) => ({
-    id, nameKey: 'upgrade.' + id + '.name', descKey: 'upgrade.' + id + '.desc', level: i % 4, maxLevel: 3, cost: i % 4 === 3 ? null : 150 + i * 120 }));
-  c.content.getJournalPages = () => [1,2,3,4,5,6,7,8].map((n) => ({ id: 'j' + n, routeId: 'route1', titleKey: 'journal.j' + n + '.title', bodyKey: 'journal.j' + n + '.body' }));
-  c.content.getNpcLines = (id) => ['npc.' + id + '.line1'];
-  c.i18n.register('en', { 'npc.pema.line1': 'Drink something hot before you go, child. The pass does not forgive an empty stomach.', 'npc.tenzin.line1': 'Every page they left behind is a footprint.', 'npc.sheru.line1': 'Sheru wags and noses at your pack.',
-    'char.tara.bio': 'A mountaineer from the foothills who has walked these trails since childhood.', 'char.tara.perk': 'Balanced in everything.',
-    'journal.j1.title': 'The first camp', 'journal.j1.body': 'We left at dawn. Twelve of us, and the dog.', 'journal.j3.title': 'Lights on the ice', 'upgrade.coat.name': 'Warmer coat', 'upgrade.coat.desc': 'Lose warmth more slowly in wind and snow.',
-    'route.route1.desc': 'River meadows, pine forest, then the first ice. A good place to learn the mountain.' });
-  c.i18n.register('hi', { 'npc.pema.line1': 'जाने से पहले कुछ गरम पी लो, बच्चे। दर्रा खाली पेट वालों को माफ़ नहीं करता।', 'npc.tenzin.line1': 'उनका छोड़ा हर पन्ना एक पदचिह्न है।', 'npc.sheru.line1': 'शेरू पूँछ हिलाता है।',
-    'char.tara.name': 'तारा', 'char.tara.bio': 'तलहटी की पर्वतारोही, जो बचपन से इन रास्तों पर चली है।', 'char.tara.perk': 'हर चीज़ में संतुलित।',
-    'route.route1.name': 'निचली घाटी', 'route.route1.desc': 'नदी के मैदान, देवदार का जंगल, फिर पहली बर्फ़। पहाड़ सीखने की अच्छी जगह।' });
+/** A player some way into the game: stones to spend, pages found, creatures met. */
+const SAVE = `(() => {
+  const c = window.__shikhar; const d = c.save.data;
+  d.stones = 450; d.tutorialDone = true;
+  d.upgrades = { warmCoat: 2, ironLungs: 1, vitality: 5, flarePouch: 1, luckyCharm: 4 };
+  const pages = c.content.getJournalPages().map((p) => p.id);
+  d.journal = [pages[0], pages[1], pages[4]]; d.bestiary = ['wolf', 'yak', 'bear', 'yeti'];
   c.events.emit('meta:changed', {});
 })()`;
 
+/** Runs in the page: what breaks the floor on the screen as it stands. */
+const AUDIT = (inset) => {
+  const bad = [];
+  const seen = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return null;
+    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return null;
+    return r;
+  };
+  const who = (el) => (el.dataset?.action ? `[${el.dataset.action}]` : `${el.tagName.toLowerCase()}.${el.className}`);
+  const inScroller = (el) => el.closest('.sk-scroll');
+  const layer = document.querySelector('.sk-modal:last-child') ?? document.querySelector('.sk');
+  for (const el of layer.querySelectorAll('*')) {
+    if (el.closest('svg') || el.closest('.sk-sr') || el.closest('.sk-loading-art')) continue;
+    const r = seen(el);
+    if (!r) continue;
+    const own = [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim()).map((n) => n.textContent.trim()).join(' ');
+    const style = getComputedStyle(el);
+    if (own) {
+      const size = parseFloat(style.fontSize);
+      if (size < 13) bad.push(`small text ${size}px ${who(el)} "${own.slice(0, 24)}"`);
+      if (/\b(ui|route|char|npc|biome|creature|upgrade|journal|cause|tip|hazard)\.[a-z]/i.test(own)) bad.push(`raw key ${who(el)} "${own}"`);
+      if (style.overflowX !== 'visible' && el.scrollWidth > el.clientWidth + 1) bad.push(`cut text ${who(el)} "${own.slice(0, 30)}"`);
+      if (style.webkitLineClamp !== 'none' && el.scrollHeight > el.clientHeight + 8) bad.push(`clamped ${who(el)} "${own.slice(0, 30)}"`);
+      if (!inScroller(el) && (r.left < inset || r.right > innerWidth - inset || r.top < 0 || r.bottom > innerHeight)) bad.push(`outside ${who(el)} "${own.slice(0, 24)}" ${Math.round(r.left)},${Math.round(r.top)}-${Math.round(r.right)},${Math.round(r.bottom)}`);
+      const box = el.closest('.sk-btn');
+      if (box && !inScroller(el)) { const b = box.getBoundingClientRect(); if (r.right > b.right + 1 || r.left < b.left - 1) bad.push(`spills ${who(box)} "${own}"`); }
+    }
+    if (el.tagName === 'BUTTON' || el.tagName === 'INPUT') {
+      if (!el.disabled && (el.offsetWidth < 44 || el.offsetHeight < 44)) bad.push(`target ${el.offsetWidth}x${el.offsetHeight} ${who(el)}`);
+      if (!inScroller(el) && (r.left < inset - 1 || r.right > innerWidth - inset + 1 || r.top < 0 || r.bottom > innerHeight + 1)) bad.push(`button outside ${who(el)}`);
+    }
+  }
+  for (const line of layer.querySelectorAll('.sk-tile-text > *')) {
+    const edge = line.closest('.sk-tile').querySelector('.sk-tile-buy').getBoundingClientRect().left;
+    const last = Math.max(...[line, ...line.children].map((el) => el.getBoundingClientRect().right));
+    if (last > edge + 0.5 || line.scrollWidth > line.clientWidth + 1) bad.push(`tile text under its button "${line.textContent}"`);
+  }
+  for (const el of layer.querySelectorAll('.sk-glass')) {
+    if (seen(el) && el.scrollHeight > el.clientHeight + 2) bad.push(`overflows ${who(el)} by ${el.scrollHeight - el.clientHeight}`);
+  }
+  return bad;
+};
+
+try {
 for (const size of sizes) {
   for (const lang of langs) {
     const [width, height] = size.split('x').map(Number);
-    const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true });
+    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, hasTouch: true, isMobile: true });
     const page = await context.newPage();
     page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
     page.on('pageerror', (e) => problems.push(e.message));
@@ -53,18 +97,23 @@ for (const size of sizes) {
     };
     const shot = async (name) => {
       if (only && !only.test(name)) return;
-      await pause(350);
+      await pause(550);
+      for (const line of await page.evaluate(AUDIT, notch)) problems.push(`${name} ${size} ${lang}: ${line}`);
       await page.screenshot({ path: `shots/ui-${name}-${size}-${lang}.png` });
     };
     const state = (s) => page.waitForFunction((v) => window.__shikhar.flow.state === v, s, { timeout: 60000 });
     const fake = (js) => run(`(() => { const c = window.__shikhar; ${js} })()`);
 
     await fake(`c.save.data.settings.language='${lang}'; c.events.emit('settings:changed', {});`);
-    await run(STUB);
+    if (look === 'glass') await fake(`Object.defineProperty(c.render, 'tier', { configurable: true, get: () => 'medium' }); c.events.emit('settings:changed', {});`);
+    if (notch) await page.addStyleTag({ content: `.sk { --sal: ${notch}px !important; --sar: ${notch}px !important; }` });
+    await run(SAVE);
     await shot('title');
     await tap('begin');
     await state('camp');
+    await pause(800);
     await shot('camp-expedition');
+    if (process.env.PART !== 'run') {
     await tap('route-route2');
     await shot('camp-locked');
     await tap('tab-climbers');
@@ -78,7 +127,7 @@ for (const size of sizes) {
     await tap('journal-creatures');
     await shot('camp-creatures');
     await tap('journal-pages');
-    await tap('page-j1');
+    await run(`document.querySelector('.sk-slip:not(:disabled)').click()`);
     await shot('journal-reader');
     await tap('close');
     await tap('remove-ads');
@@ -91,8 +140,10 @@ for (const size of sizes) {
     await tap('close');
     await tap('tab-expedition');
     await tap('route-route1');
+    }
+    if (process.env.PART === 'camp') { await context.close(); continue; }
 
-    // Loading screen (the placeholder world builds too fast to catch it).
+    // Loading screen, held still.
     await fake(`c.flow.state='boot'; c.events.emit('state:changed', {from:'camp', to:'boot'});`);
     await shot('loading');
     await fake(`c.flow.state='camp'; c.events.emit('state:changed', {from:'boot', to:'camp'});`);
@@ -102,11 +153,19 @@ for (const size of sizes) {
     await pause(900);
     await shot('hud');
     await fake(`const p=c.player.position; c.vitals.health=18; c.vitals.warmth=12; c.vitals.stamina=55; c.gameplay.run.lanternOn=true; c.gameplay.run.stones=37;
-      const at=p.clone(); at.x+=25; at.z+=4; c.creatures.spawn('wolf', at); const b=p.clone(); b.z+=20; const y=c.creatures.spawn('yeti', b, {boss:true});
+      for (const [dx, dz] of [[9, -3], [-8, 4]]) { const at=p.clone(); at.x+=dx; at.z+=dz; c.creatures.spawn('wolf', at); }
+      Object.defineProperty(c.gameplay, 'interactHint', { configurable: true, get: () => 'ui.act.interact' }); const b=p.clone(); b.z+=20; const y=c.creatures.spawn('yeti', b, {boss:true});
       c.events.emit('hazard:triggered', {kind:'rockfall', position:p.clone()}); c.events.emit('ui:toast', {key:'ui.reset.done'});`);
     await pause(700);
     await fake(`c.events.emit('player:damaged', {amount:8, source:'wolf', healthAfter:18, from:c.player.position.clone().add({x:-6,y:0,z:0})});`);
     await shot('hud-danger');
+    await fake(`c.events.emit('setPiece:started', {kind:'avalancheChase'});`);
+    await pause(300);
+    await fake(`c.events.emit('thrill:nearMiss', {source:'wolf'});`);
+    if (!only || only.test('hud-thrill')) await page.screenshot({ path: `shots/ui-hud-thrill-${size}-${lang}.png` });
+    await fake(`c.events.emit('setPiece:ended', {kind:'avalancheChase', survived:true}); c.events.emit('thrill:cinematic', {kind:'bossIntro', seconds:9, titleKey:'creature.yeti.name'});`);
+    await shot('hud-cinematic');
+    await page.touchscreen.tap(width / 2, height / 2);
     await tap('pause');
     await shot('pause');
     await tap('abandon');
@@ -131,7 +190,7 @@ for (const size of sizes) {
     await fake(`c.save.data.tutorialDone=true;`);
     await tap('retry');
     await state('run');
-    await fake(`c.gameplay.run.journalPages.push('j1'); c.gameplay.run.relics=2; c.gameplay.run.kills=7; c.gameplay.run.stones=140; c.player.position.z = c.gameplay.run.plan.length - 4;`);
+    await fake(`c.creatures.clear(); c.gameplay.run.journalPages.push(c.content.getJournalPages()[2].id); c.gameplay.run.relics=2; c.gameplay.run.kills=7; c.gameplay.run.stones=140; c.gameplay.run.distance = c.gameplay.run.plan.length; c.events.emit('run:summit', {});`);
     await state('runOver');
     await pause(900);
     await shot('results-summit');
@@ -141,7 +200,10 @@ for (const size of sizes) {
     console.log('done', size, lang);
   }
 }
+} catch (error) {
+  problems.unshift(`STOPPED: ${error.message.split('\n')[0]}`);
+}
 await browser.close();
 await server.close();
-console.log(problems.length ? `PROBLEMS:\n${[...new Set(problems)].slice(0, 15).join('\n')}` : 'no console errors');
+console.log(problems.length ? `PROBLEMS:\n${[...new Set(problems)].slice(0, 120).join('\n')}` : 'no console errors');
 process.exit(0);

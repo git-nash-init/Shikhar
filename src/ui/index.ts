@@ -2,10 +2,15 @@
  * The interface: menus, camp, HUD, touch controls, run-over screens, settings
  * and the first-run tutorial, as HTML over the game canvas.
  */
-import './ui.css';
+import './css/tokens.css';
+import './css/kit.css';
+import './css/menus.css';
+import './css/camp.css';
+import './css/hud.css';
+import './css/sheets.css';
 import type { GameContext, GameState, UiApi } from '../core/types';
 import { CampScreen } from './camp';
-import { h } from './dom';
+import { h, iconEl } from './dom';
 import { Hud } from './hud';
 import { Kit, Modals } from './kit';
 import { backAction } from './logic';
@@ -19,12 +24,34 @@ import { Tutorial } from './tutorial';
 const TOAST_MS = 2600;
 const MAX_TOASTS = 2;
 
+/** Fine noise laid over glass, so it reads as a material and not as a flat tint. */
+function grain(): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const g = canvas.getContext('2d');
+  if (!g) return 'none';
+  const image = g.createImageData(128, 128);
+  for (let i = 0; i < image.data.length; i += 4) {
+    const v = Math.random() < 0.5 ? 0 : 255;
+    image.data[i] = image.data[i + 1] = image.data[i + 2] = v;
+    image.data[i + 3] = Math.random() * 11;
+  }
+  g.putImageData(image, 0, 0);
+  return `url(${canvas.toDataURL()})`;
+}
+
 export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
   ctx.i18n.register('en', UI_STRINGS.en);
   ctx.i18n.register('hi', UI_STRINGS.hi);
 
   const kit = new Kit(ctx);
   const app = h('div', 'sk');
+  app.style.setProperty('--grain', grain());
+  /** Real blur only where the phone can pay for it; plain fades when motion is reduced. */
+  const syncLook = () => {
+    app.classList.toggle('is-frosted', ctx.render?.tier === 'low');
+    app.classList.toggle('is-calm', kit.calm);
+  };
   const screenHost = h('div', 'sk-screen-host');
   const modalHost = h('div', 'sk-modal-host');
   const toastHost = h('div', 'sk-toasts');
@@ -44,6 +71,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
     entry.el.remove();
     const i = toasts.indexOf(entry);
     if (i >= 0) toasts.splice(i, 1);
+    app.classList.toggle('has-toast', toasts.length > 0);
   };
   const toast = (key: string, params?: Record<string, string | number>) => {
     // Never put a raw key on screen.
@@ -51,11 +79,12 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
     const text = ctx.i18n.t(key, params);
     const same = toasts.find((entry) => entry.key === text);
     if (same) dropToast(same);
-    const el = h('div', 'sk-toast', text);
+    const el = h('div', 'sk-toast', iconEl('bulb'), h('span', '', text));
     const entry = { key: text, el, timer: 0 };
     entry.timer = window.setTimeout(() => dropToast(entry), TOAST_MS);
     toasts.push(entry);
     toastHost.append(el);
+    app.classList.add('has-toast');
     while (toasts.length > MAX_TOASTS) dropToast(toasts[0]);
   };
 
@@ -87,6 +116,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
     app.lang = ctx.i18n.language;
     app.dataset.lang = ctx.i18n.language;
     app.classList.toggle('is-lefty', ctx.save.data.settings.leftHanded);
+    syncLook();
     let screen: HTMLElement | null = null;
     if (state === 'menu') screen = titleScreen(kit, settings);
     else if (state === 'camp') screen = camp.build();
@@ -111,7 +141,10 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
     }
     // Leaving camp for a run must not clear a stage banner already queued for it.
     if (to === 'menu' || to === 'camp') hud.reset();
+    if (from === 'camp' && to !== 'camp') camp.leave();
     if (to === 'camp' && from !== 'camp') camp.enter();
+    // The picture belongs to one load; the next one names its own.
+    if (to === 'run') kit.loadingRoute = null;
     if (to === 'run') touch.build();
     if (to === 'run') tutorial.relabel();
     render();
@@ -153,7 +186,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
         if (id === 'jump' || id === 'attack' || id === 'dodge' || id === 'tea') tutorial.record(id);
       };
       touch.onLook = (px) => tutorial.record('look', px);
-      app.append(hud.effects, touch.element, hud.element, tutorial.element, screenHost, modalHost, toastHost);
+      app.append(hud.effects, touch.element, hud.element, tutorial.element, hud.over, screenHost, modalHost, toastHost);
       root.replaceChildren(app);
 
       const on = ctx.events.on.bind(ctx.events);
@@ -167,6 +200,10 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
         on('player:damaged', (event) => hud.onDamage(event)),
         on('player:died', ({ cause }) => (runOver.lastCause = cause)),
         on('hazard:triggered', ({ kind, position }) => hud.onHazard(kind, position)),
+        on('thrill:nearMiss', () => hud.nearMiss()),
+        on('thrill:cinematic', (event) => hud.cinematic(event)),
+        on('setPiece:started', ({ kind }) => hud.setPieceStarted(kind)),
+        on('setPiece:ended', ({ kind, survived }) => hud.setPieceEnded(kind, survived)),
         on('player:jump', () => tutorial.record('jump')),
         on('player:attack', () => tutorial.record('attack')),
         on('player:dodge', () => tutorial.record('dodge')),
@@ -186,6 +223,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
           const relabel = ctx.i18n.language !== settingsData.language;
           const mirrored = app.classList.contains('is-lefty') !== settingsData.leftHanded;
           ctx.i18n.language = settingsData.language;
+          syncLook();
           app.classList.toggle('is-lefty', settingsData.leftHanded);
           if (mirrored) touch.releaseAll();
           if (!relabel) return;

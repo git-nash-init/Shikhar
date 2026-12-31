@@ -292,7 +292,9 @@ export class TerrainField {
       // Rolling ground, calm on the trail and freer away from it.
       const away = smoothstep(2.8, 12, a) * (wC > 0 ? smoothstep(9, 26, Math.hypot(x, z)) : 1);
       const roll = 2.0 * weights.valley[r] + 3.6 * wF + 1.1 * wR + 2.2 * wG + 1.6 * wC;
-      h += away * (roll * noise.fbm(x * 0.021, z * 0.021, 3) + 0.3 * noise.get(x * 0.13, z * 0.13));
+      h += away * (roll * noise.fbm(x * 0.021, z * 0.021, 3) + 0.34 * noise.get(x * 0.13, z * 0.13) + 0.13 * noise.get(x * 0.37 + 9, z * 0.37));
+      // Boots have worn the trail into the ground and pushed a low berm to either side.
+      if (a < 5 && wC === 0) h += -0.13 * (1 - smoothstep(0.7, 1.9, a)) + 0.06 * smoothstep(1.4, 2.4, a) * (1 - smoothstep(2.6, 4.6, a));
 
       // Wind-packed ice ridges.
       if (wG > 0.02 && a > 9) {
@@ -318,6 +320,16 @@ export class TerrainField {
         const env = smoothstep(floor - 6, floor + 40, a);
         h += env * (this.softRidge((x + warpZ) * 0.028, (z + warpX) * 0.028, 3) - 0.42) * 16;
         h -= Math.max(0, a - crestU) * 0.75;
+        // Water has cut gullies straight down the walls, with ribs of rock between them.
+        const down = smoothstep(floor + 4, floor + 46, a) * (1 - smoothstep(118, 168, a));
+        // They wander and fork on the way, or the wall would hang in pleats like a curtain.
+        const cut = Math.abs(noise.get((z + warpZ * 1.2) * 0.026 + side * 13 + 1.1 * noise.get(x * 0.021, z * 0.021), (a + warpX) * 0.024));
+        h -= down * 4.2 * (0.5 + 0.6 * noise.get(z * 0.019 + 5, side * 9)) * (1 - smoothstep(0, 0.34, cut));
+        // Harder beds stand out as ledges.
+        const bed = (h - trail) / 13 + 0.35 * noise.get(x * 0.012 + 60, z * 0.012);
+        const f = bed - Math.floor(bed);
+        const hard = smoothstep(-0.05, 0.4, noise.get(Math.floor(bed) * 2.7, z * 0.008 + side * 40));
+        h += down * hard * 13 * 0.62 * (smoothstep(0.34, 0.66, f) - f);
       }
       if (wC > 0) {
         // The camp meadow is sheltered: low hills close it off downstream.
@@ -328,7 +340,11 @@ export class TerrainField {
         const dz = Math.abs(z - cliff.z);
         if (dz > cliff.halfLen + 16 || side !== cliff.side || a < cliff.u0 - 6) continue;
         const u0 = cliff.u0 + 2.2 * noise.get(z * 0.09, cliff.z);
-        h += cliff.height * (0.85 + 0.25 * noise.get(z * 0.06, 7)) * smoothstep(u0, u0 + 5.5, a) * (1 - smoothstep(cliff.halfLen - 4, cliff.halfLen + 15, dz));
+        // Two steps with a ledge between them, and the talus that has piled up below.
+        const ends = 1 - smoothstep(cliff.halfLen - 4, cliff.halfLen + 15, dz);
+        const face = 0.64 * smoothstep(u0, u0 + 3.6, a) + 0.36 * smoothstep(u0 + 5.4, u0 + 8.6, a);
+        h += cliff.height * (0.85 + 0.25 * noise.get(z * 0.06, 7)) * face * ends;
+        h += 1.5 * ends * smoothstep(u0 - 5.5, u0 - 0.5, a) * (1 - smoothstep(u0 + 0.5, u0 + 3, a)) * (0.6 + 0.6 * noise.get(z * 0.11, 23));
       }
       for (const pad of sites.pads) {
         const d = Math.max(Math.abs(u - pad.u) - pad.hu, Math.abs(z - pad.z) - pad.hz);

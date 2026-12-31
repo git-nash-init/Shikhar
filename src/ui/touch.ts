@@ -4,7 +4,7 @@
  * a button can never become a drag. Every pointer is tracked by its id.
  */
 import type { InputAction } from '../core/types';
-import { classToggler, h, iconEl, textSetter } from './dom';
+import { classToggler, h, iconEl, styleSetter, textSetter } from './dom';
 import type { IconName } from './icons';
 import type { Kit } from './kit';
 import { joystickVector } from './logic';
@@ -29,13 +29,16 @@ export class TouchControls {
   private counts = new Map<string, (value: string) => void>();
   private lanternLit: (on: boolean) => void = () => {};
   private interactShown: string | null = null;
+  private interactText: (value: string) => void = () => {};
+  private staminaRing: (value: string) => void = () => {};
+  private tired: (on: boolean) => void = () => {};
   private empty = new Map<string, (on: boolean) => void>();
 
   onPress: (id: ControlId) => void = () => {};
   onLook: (pixels: number) => void = () => {};
 
   constructor(private kit: Kit) {
-    this.base.append(this.knob);
+    this.base.append(h('i', 'sk-stick-dir'), this.knob);
     this.base.setAttribute('aria-hidden', 'true');
     this.element.append(this.surface, this.base, this.actions, this.tools);
     this.surface.dataset.action = 'touch-surface';
@@ -80,6 +83,16 @@ export class TouchControls {
         };
       }
     }
+    // Stamina belongs to sprinting, so it is drawn around that button too.
+    const sprint = this.buttons.get('sprint')!;
+    const ring = h('span', 'sk-ring');
+    ring.innerHTML = '<svg viewBox="0 0 64 64" aria-hidden="true"><circle class="track" cx="32" cy="32" r="29.5"/><circle class="fill" pathLength="100" cx="32" cy="32" r="29.5"/></svg>';
+    sprint.append(ring);
+    this.staminaRing = styleSetter(ring.querySelector<SVGCircleElement>('.fill')!, 'stroke-dashoffset');
+    this.tired = classToggler(sprint, 'is-tired');
+    const interactLabel = h('span', 'sk-pad-label');
+    this.buttons.get('interact')!.append(interactLabel);
+    this.interactText = textSetter(interactLabel);
     this.interactShown = null;
   }
 
@@ -89,7 +102,6 @@ export class TouchControls {
     button.type = 'button';
     button.dataset.action = id;
     button.setAttribute('aria-label', label);
-    if (!['flare', 'tea', 'lantern', 'interact'].includes(id)) button.append(h('span', 'sk-pad-label', label));
     button.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -161,6 +173,8 @@ export class TouchControls {
     if (e.pointerId === this.movePointer) {
       const v = joystickVector(e.clientX - this.originX, e.clientY - this.originY);
       this.knob.style.transform = `translate(${v.knobX}px, ${v.knobY}px)`;
+      this.base.style.setProperty('--dir', `${Math.atan2(v.knobY, v.knobX)}rad`);
+      this.base.classList.toggle('is-pushed', Math.hypot(v.x, v.y) > 0.3);
       this.kit.ctx.input.setMove(v.x, v.y);
       return;
     }
@@ -177,7 +191,7 @@ export class TouchControls {
   private up(e: PointerEvent): void {
     if (e.pointerId === this.movePointer) {
       this.movePointer = null;
-      this.base.classList.remove('is-on');
+      this.base.classList.remove('is-on', 'is-pushed');
       this.kit.ctx.input.setMove(0, 0);
     }
     this.looks.delete(e.pointerId);
@@ -189,7 +203,7 @@ export class TouchControls {
     this.looks.clear();
     for (const button of this.held.values()) button.classList.remove('is-down');
     this.held.clear();
-    this.base.classList.remove('is-on');
+    this.base.classList.remove('is-on', 'is-pushed');
     this.kit.ctx.input.setMove(0, 0);
     this.setSprint(false);
   }
@@ -208,13 +222,19 @@ export class TouchControls {
       this.empty.get(id)?.(count === 0 && !(id === 'lantern' && run.lanternOn));
     }
     this.lanternLit(run.lanternOn);
+    const v = this.kit.ctx.vitals;
+    const left = v.maxStamina > 0 ? Math.max(0, Math.min(1, v.stamina / v.maxStamina)) : 0;
+    this.staminaRing(String(Math.round((1 - left) * 100)));
+    this.tired(left < 0.25);
     // Only offered when gameplay says there is something to do here.
     const hint = (this.kit.ctx.gameplay as { interactHint?: string | null }).interactHint || null;
     if (hint !== this.interactShown) {
       this.interactShown = hint;
       const button = this.buttons.get('interact');
       button?.classList.toggle('is-available', hint !== null);
-      button?.setAttribute('aria-label', (hint && this.kit.name(hint)) || this.kit.t('ui.act.interact'));
+      const text = (hint && this.kit.name(hint)) || this.kit.t('ui.act.interact');
+      button?.setAttribute('aria-label', text);
+      this.interactText(text);
     }
   }
 }

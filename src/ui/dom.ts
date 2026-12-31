@@ -47,3 +47,20 @@ export function styleSetter(element: HTMLElement | SVGElement, property: string)
     element.style.setProperty(property, value);
   };
 }
+
+/** Attribute writer that skips repeats. */
+export function attrSetter(element: Element, name: string): (value: string) => void {
+  let last: string | null = null;
+  return (value) => {
+    if (value === last) return;
+    last = value;
+    element.setAttribute(name, value);
+  };
+}
+
+/** Replays a CSS animation held by a class (one reflow). */
+export function replay(element: HTMLElement, className = 'is-on'): void {
+  element.classList.remove(className);
+  void element.offsetWidth;
+  element.classList.add(className);
+}

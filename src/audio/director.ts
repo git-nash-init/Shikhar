@@ -109,6 +109,8 @@ export interface AmbienceInput {
   /** 0..1: how close a campfire is. */
   fire: number;
   timeOfDay: number;
+  /** 0..1: the relief after danger, when the valley makes itself heard. */
+  calm?: number;
 }
 
 export interface AmbienceTargets {
@@ -121,14 +123,18 @@ export interface AmbienceTargets {
   river: number;
   drone: number;
   fire: number;
+  /** A small nearby stream. */
+  stream: number;
   /** Chance per second of each distant one-shot. */
   birds: number;
   chimes: number;
   groans: number;
+  /** Chance per second of prayer flags snapping. */
+  flags: number;
 }
 
 export function emptyAmbience(): AmbienceTargets {
-  return { wind: 0, windFreq: 500, whistle: 0, gust: 0.2, rustle: 0, river: 0, drone: 0, fire: 0, birds: 0, chimes: 0, groans: 0 };
+  return { wind: 0, windFreq: 500, whistle: 0, gust: 0.2, rustle: 0, river: 0, drone: 0, fire: 0, stream: 0, birds: 0, chimes: 0, groans: 0, flags: 0 };
 }
 
 const clamp01 = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
@@ -177,5 +183,17 @@ export function ambienceTargets(out: AmbienceTargets, input: AmbienceInput): Amb
   out.birds = input.biome === 'forest' && day * calm ? (input.weather === 'clear' ? 0.22 : 0.1) : 0;
   out.chimes = input.biome === 'ruins' ? 0.06 : 0;
   out.groans = input.biome === 'glacier' ? 0.07 : 0;
+  out.flags = input.biome === 'camp' ? 0.08 : input.biome === 'ruins' ? 0.04 : 0;
+  out.stream = 0;
+  const relief = clamp01(input.calm ?? 0) * calm;
+  if (relief > 0) {
+    const low = input.biome === 'valley' || input.biome === 'forest' || input.biome === 'camp';
+    out.birds += low && day ? 0.4 * relief : 0;
+    out.stream = low ? 0.6 * relief : 0;
+    out.rustle = clamp01(out.rustle + (low ? 0.3 * relief : 0));
+    out.chimes += 0.09 * relief;
+    out.flags += 0.22 * relief;
+    out.wind *= 1 - 0.25 * relief;
+  }
   return out;
 }

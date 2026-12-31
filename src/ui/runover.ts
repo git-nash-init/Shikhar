@@ -2,6 +2,7 @@
 import type { RunResult } from '../core/types';
 import { h, iconEl, textSetter } from './dom';
 import type { Kit } from './kit';
+import type { IconName } from './icons';
 import { formatTime } from './logic';
 
 const REVIVE_SECONDS = 10;
@@ -16,6 +17,8 @@ export class RunOverUi {
   private setSeconds: ((value: string) => void) | null = null;
   private setCount: ((value: string) => void) | null = null;
   private tipKey: string | null = null;
+  /** The numbers count up the first time the results are drawn, not on later redraws. */
+  private fresh = false;
 
   constructor(
     private kit: Kit,
@@ -31,6 +34,7 @@ export class RunOverUi {
       this.expired = false;
       this.last = performance.now();
     } else {
+      this.fresh = true;
       const tips = this.kit.ctx.content.getTips().filter((key) => this.kit.ctx.i18n.has(key));
       this.tipKey = tips.length ? tips[Math.floor(Math.random() * tips.length)] : null;
     }
@@ -104,13 +108,14 @@ export class RunOverUi {
       action: 'revive-accept',
       label: kit.t(this.waiting ? 'ui.revive.waiting' : free ? 'ui.revive.free' : 'ui.revive.ad'),
       icon: 'heart',
-      className: 'sk-primary sk-big',
+      className: 'sk-primary sk-hero',
       disabled: this.waiting,
       onTap: () => void this.accept(),
     });
     const decline = kit.button({
       action: 'revive-decline',
       label: kit.t('ui.revive.no'),
+      className: 'sk-quiet',
       sound: 'uiBack',
       disabled: this.waiting,
       onTap: () => {
@@ -119,20 +124,34 @@ export class RunOverUi {
       },
     });
     const cause = this.cause(flow.lastResult);
+    const run = kit.ctx.gameplay.run;
+    const climbed = run ? Math.min(99, Math.floor((run.distance / Math.max(1, run.plan.length)) * 100)) : null;
+    if (run) dial.prepend(kit.portrait(run.characterId, 'is-round', 160));
     return h(
       'div',
       'sk-screen sk-dim sk-center',
       h(
         'section',
-        'sk-panel sk-revive',
+        'sk-glass sk-revive',
         dial,
-        count,
-        h('h2', '', kit.t('ui.revive.title')),
-        cause ? h('p', 'sk-accent', cause) : null,
-        h('p', 'sk-sub', kit.t(this.failed ? 'ui.revive.failed' : 'ui.revive.sub')),
-        h('div', 'sk-actions', decline, accept),
+        h(
+          'div',
+          'sk-revive-main',
+          count,
+          h('h2', '', kit.t('ui.revive.title')),
+          cause ? h('p', 'sk-accent', cause) : null,
+          climbed !== null ? h('div', 'sk-climbed', this.climbBar(climbed / 100), h('small', 'sk-num', kit.t('ui.revive.kept', { p: climbed }))) : null,
+          h('p', 'sk-sub', kit.t(this.failed ? 'ui.revive.failed' : 'ui.revive.sub')),
+          h('div', 'sk-actions', decline, accept),
+        ),
       ),
     );
+  }
+
+  private climbBar(value: number): HTMLElement {
+    const fill = h('i');
+    fill.style.transform = `scaleX(${value})`;
+    return h('span', 'sk-climb-bar', fill);
   }
 
   private async accept(): Promise<void> {
@@ -158,8 +177,11 @@ export class RunOverUi {
   private results(result: RunResult): HTMLElement {
     const kit = this.kit;
     const t = (key: string, params?: Record<string, string | number>) => kit.t(key, params);
+    const fresh = this.fresh;
+    this.fresh = false;
     const summit = result.outcome === 'summit';
-    const headline = summit ? t('ui.result.summit') : t('ui.result.fell', { p: Math.min(99, Math.floor(result.progress * 100)) });
+    const climbed = summit ? 100 : Math.min(99, Math.floor(result.progress * 100));
+    const headline = t(summit ? 'ui.result.summit' : result.outcome === 'abandoned' ? 'ui.result.abandoned' : 'ui.result.fellTitle');
     const cause = summit ? '' : this.cause(result);
     let used = false;
     const once = (fn: () => Promise<void>) => () => {
@@ -167,66 +189,74 @@ export class RunOverUi {
       used = true;
       void fn();
     };
+    const count = (el: HTMLElement, to: number, format: (n: number) => string, ms: number, delay: number) => {
+      if (fresh) kit.countUp(el, 0, to, format, ms, delay);
+      else el.textContent = format(to);
+    };
 
-    const stat = (label: string, value: string) => h('div', 'sk-stat', h('small', '', label), h('b', '', value));
+    const tiles = h('div', 'sk-tiles');
+    const stat = (icon: IconName, label: string, value: number, format: (n: number) => string) => {
+      const number = h('b', 'sk-num');
+      count(number, value, format, 600, 250 + tiles.childElementCount * 90);
+      tiles.append(h('div', `sk-stat is-${icon}`, iconEl(icon), number, h('small', '', label)));
+    };
+    stat('stone', t('ui.result.stones'), result.stones, (n) => `+${kit.num(n)}`);
+    stat('trail', t('ui.result.distance'), result.distance, (n) => t('ui.metres', { n: kit.num(n) }));
+    stat('clock', t('ui.result.time'), result.elapsed, formatTime);
+    stat('claw', t('ui.result.kills'), result.kills, (n) => kit.num(n));
+    stat('relic', t('ui.result.relics'), result.relics, (n) => kit.num(n));
+
     const extras = h('div', 'sk-extras');
+    const found = (icon: IconName, label: string, name: string, className = '') =>
+      extras.append(h('p', `sk-found ${className}`, iconEl(icon), h('span', '', h('small', '', label), h('b', '', name))));
+    for (const key of result.newUnlocks) {
+      const parts = key.split('.');
+      found('unlock', t('ui.result.unlocked'), kit.name(key, parts.length > 1 ? parts[parts.length - 2] : key), 'is-unlock');
+    }
     const pages = kit.ctx.content.getJournalPages();
     for (const id of result.journalPages) {
       const page = pages.find((p) => p.id === id);
-      extras.append(
-        h('p', 'sk-found', iconEl('book'), h('span', '', h('small', '', t('ui.result.page')), h('b', '', kit.name(page?.titleKey ?? `journal.${id}.title`, id)))),
-      );
+      found('book', t('ui.result.page'), kit.name(page?.titleKey ?? `journal.${id}.title`, id));
     }
-    for (const key of result.newUnlocks) {
-      const parts = key.split('.');
-      const fallback = parts.length > 1 ? parts[parts.length - 2] : key;
-      extras.append(
-        h('p', 'sk-found is-unlock', iconEl('lock'), h('span', '', h('small', '', t('ui.result.unlocked')), h('b', '', kit.name(key, fallback)))),
-      );
-    }
-    if (this.tipKey) extras.append(h('p', 'sk-tip', h('b', '', t('ui.tip')), h('span', '', t(this.tipKey))));
+    if (this.tipKey) extras.append(h('p', 'sk-tip', iconEl('bulb'), h('span', '', h('b', 'sk-sr', t('ui.tip')), t(this.tipKey))));
 
-    return h(
+    const score = h('strong', 'sk-num');
+    count(score, result.score, (n) => kit.num(n), 1000, 200);
+    const screen = h(
       'div',
-      'sk-screen sk-dim sk-center',
+      `sk-screen sk-dim sk-center sk-outcome${summit ? ' is-summit' : ''}`,
       h(
         'section',
-        `sk-panel sk-parchment sk-results${summit ? ' is-summit' : ''}`,
+        'sk-glass sk-results',
         h(
           'div',
           'sk-results-main',
+          h('small', 'sk-kicker', `${kit.name(`route.${result.routeId}.name`, result.routeId)}${result.daily ? ` · ${t('ui.daily')}` : ''}`),
           h('h2', '', headline),
-          kit.flags(),
+          summit ? kit.flags() : null,
           cause ? h('p', 'sk-cause', cause) : null,
-          h(
-            'div',
-            'sk-score',
-            h('small', '', t('ui.result.score')),
-            h('strong', '', kit.num(result.score)),
-            result.isBest ? h('em', '', t('ui.result.best')) : null,
-          ),
-          h(
-            'div',
-            'sk-actions',
-            kit.button({ action: 'to-camp', label: t('ui.result.camp'), onTap: once(() => kit.ctx.flow.toCamp()) }),
-            kit.button({ action: 'retry', label: t('ui.result.retry'), className: 'sk-primary', onTap: once(() => kit.ctx.flow.retry()) }),
-          ),
+          h('div', 'sk-climbed', this.climbBar(climbed / 100), h('small', 'sk-num', t('ui.revive.kept', { p: climbed }))),
+          h('div', `sk-score${result.isBest ? ' is-best' : ''}`, h('small', '', t('ui.result.score')), score, result.isBest ? h('em', '', iconEl('trophy'), t('ui.result.best')) : null),
         ),
+        h('div', 'sk-results-side sk-scroll', tiles, extras),
         h(
           'div',
-          'sk-results-side sk-scroll',
-          h(
-            'div',
-            'sk-stats',
-            stat(t('ui.result.stones'), `+${kit.num(result.stones)}`),
-            stat(t('ui.result.relics'), kit.num(result.relics)),
-            stat(t('ui.result.kills'), kit.num(result.kills)),
-            stat(t('ui.result.time'), formatTime(result.elapsed)),
-            stat(t('ui.result.distance'), t('ui.metres', { n: kit.num(result.distance) })),
-          ),
-          extras,
+          'sk-actions',
+          kit.button({ action: 'to-camp', icon: 'tent', label: t('ui.result.camp'), onTap: once(() => kit.ctx.flow.toCamp()) }),
+          kit.button({
+            action: 'retry',
+            icon: 'replay',
+            label: t('ui.result.retry'),
+            className: 'sk-primary sk-hero',
+            onTap: once(() => {
+              kit.loadingRoute = result.routeId;
+              return kit.ctx.flow.retry();
+            }),
+          }),
         ),
       ),
     );
+    if (fresh) screen.classList.add('is-fresh');
+    return screen;
   }
 }
