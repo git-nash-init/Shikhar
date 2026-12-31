@@ -66,3 +66,27 @@ export class Deduper {
     this.last.clear();
   }
 }
+
+/** Low-pass for a sound heard from afar or from behind rock, Hz; 0 for none. */
+export function airCutoff(distance: number, refDistance: number, occluded: boolean): number {
+  const far = distance > refDistance ? Math.max(1500, 16000 / (1 + (distance - refDistance) / 18)) : 0;
+  if (!occluded) return far;
+  return far > 0 ? Math.min(900, far) : 900;
+}
+
+/** True when the ground rises into the straight line between listener and source. */
+export function blocked(
+  heightAt: (x: number, z: number) => number,
+  lx: number,
+  ly: number,
+  lz: number,
+  sx: number,
+  sy: number,
+  sz: number,
+): boolean {
+  for (let i = 1; i <= 3; i++) {
+    const k = i / 4;
+    if (heightAt(lx + (sx - lx) * k, lz + (sz - lz) * k) > ly + (sy + 1 - ly) * k + 0.3) return true;
+  }
+  return false;
+}

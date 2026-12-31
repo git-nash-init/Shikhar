@@ -79,7 +79,7 @@ function fakeContext() {
   return { ac: ac as unknown as BaseAudioContext, sources, params };
 }
 
-const bank = { white: {}, pink: {}, brown: {}, crackle: {}, impulse: {}, reed: {}, string: {} } as unknown as Bank;
+const bank = { white: {}, pink: {}, brown: {}, crackle: {}, reed: {}, string: {} } as unknown as Bank;
 
 describe('every synth, against a recording context', () => {
   for (const id of [...SFX_IDS, ...EXTRA_IDS]) {

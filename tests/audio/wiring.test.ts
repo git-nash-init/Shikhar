@@ -35,7 +35,7 @@ class FakeContext {
   };
   constructor() {
     contexts.push(this);
-    for (const name of ['Gain', 'Oscillator', 'BiquadFilter', 'BufferSource', 'StereoPanner', 'Convolver', 'DynamicsCompressor', 'WaveShaper', 'PeriodicWave']) {
+    for (const name of ['Gain', 'Oscillator', 'BiquadFilter', 'BufferSource', 'StereoPanner', 'Delay', 'DynamicsCompressor', 'WaveShaper', 'PeriodicWave']) {
       (this as any)[`create${name}`] = () => stub();
     }
   }
@@ -46,7 +46,9 @@ const doc = { hidden: false, listeners: new Map<string, () => void>(), addEventL
 function harness(mute = false) {
   const events = new EventBus<GameEvents>();
   const flow = { state: 'run' as GameState };
-  const creatures: { alerted: boolean; boss: boolean; health: number; position: { x: number; y: number; z: number } }[] = [];
+  const creatures: { kind?: string; alerted: boolean; boss: boolean; health: number; maxHealth?: number; position: { x: number; y: number; z: number } }[] = [];
+  const feel = { timeScale: 1 };
+  const vitals = { health: 100, maxHealth: 100, warmth: 100, maxWarmth: 100, stamina: 100, maxStamina: 100 };
   const ctx = {
     events,
     flow,
@@ -54,10 +56,12 @@ function harness(mute = false) {
     save: { data: { settings: { masterVolume: 1, musicVolume: 1, sfxVolume: 1 } } },
     creatures: { list: () => creatures },
     player: { position: { x: 0, y: 0, z: 0 } },
+    feel,
+    vitals,
   } as unknown as GameContext;
   const audio: AudioApi = createAudio(ctx);
   audio.init?.();
-  return { ctx, events, flow, creatures, audio };
+  return { ctx, events, flow, creatures, audio, feel, vitals };
 }
 
 describe('audio module', () => {
@@ -221,4 +225,141 @@ describe('audio module', () => {
     expect(played).toEqual(['death']);
   });
 
+
+  /** Runs the module's clock for `seconds` of real time. */
+  const run = (audio: AudioApi, seconds: number) => {
+    for (let t = 0; t < seconds - 1e-9; t += 0.05) audio.update?.(0.05);
+  };
+  const count = (id: string) => played.filter((p) => p === id).length;
+
+  it('follows the time scale: one hit-stop accent, one drop and one snap back', () => {
+    const { audio, feel } = harness();
+    audio.unlock();
+    feel.timeScale = 0;
+    run(audio, 0.15);
+    feel.timeScale = 1;
+    run(audio, 0.1);
+    expect(count('hitStop')).toBe(1);
+    expect(count('slowIn')).toBe(0);
+    feel.timeScale = 0.35;
+    run(audio, 0.5);
+    feel.timeScale = 0;
+    run(audio, 0.1);
+    feel.timeScale = 0.35;
+    run(audio, 0.3);
+    feel.timeScale = 1;
+    run(audio, 0.3);
+    expect(count('slowIn')).toBe(1);
+    expect(count('slowOut')).toBe(1);
+  });
+
+  it('scores a near miss once however often it is reported', () => {
+    const { events, audio } = harness();
+    audio.unlock();
+    events.emit('thrill:nearMiss', { source: 'rockfall' });
+    events.emit('thrill:nearMiss', { source: 'rockfall' });
+    expect(count('nearMiss')).toBe(1);
+  });
+
+  it('gives a set piece a start, a bed and an ending, and does not double the hazard', () => {
+    const { events, audio } = harness();
+    audio.unlock();
+    const p = undefined as never;
+    events.emit('setPiece:started', { kind: 'avalancheChase' });
+    events.emit('setPiece:started', { kind: 'avalancheChase' });
+    events.emit('hazard:triggered', { kind: 'avalanche', position: p });
+    run(audio, 6);
+    expect(count('stingAvalanche')).toBe(1);
+    expect(count('avalanche')).toBe(0);
+    expect(count('debrisThud')).toBeGreaterThan(2);
+    expect(music[music.length - 1]).toBe('setpiece');
+    events.emit('setPiece:ended', { kind: 'avalancheChase', survived: true });
+    events.emit('setPiece:ended', { kind: 'avalancheChase', survived: true });
+    expect(count('release')).toBe(1);
+    const thuds = count('debrisThud');
+    run(audio, 2);
+    expect(count('debrisThud')).toBe(thuds);
+    expect(music[music.length - 1]).toBe('explore');
+  });
+
+  it('ends a set piece with an impact when the hero falls to it, once', () => {
+    const { events, audio } = harness();
+    audio.unlock();
+    events.emit('setPiece:started', { kind: 'rockslide' });
+    events.emit('player:died', { cause: 'rockfall' });
+    events.emit('setPiece:ended', { kind: 'rockslide', survived: false });
+    expect(count('caughtImpact')).toBe(1);
+  });
+
+  it('holds the boss roar through the hush, then lets the creature use its own voice', () => {
+    const { events, audio, creatures } = harness();
+    audio.unlock();
+    creatures.push({ kind: 'yeti', alerted: true, boss: true, health: 300, maxHealth: 300, position: { x: 8, y: 0, z: 0 } });
+    const p = undefined as never;
+    events.emit('thrill:cinematic', { kind: 'bossIntro', seconds: 3 });
+    events.emit('creature:alert', { kind: 'yeti', position: p });
+    expect(count('roar')).toBe(0);
+    expect(count('bossDrone')).toBe(1);
+    run(audio, 1);
+    expect(music[music.length - 1]).toBe('silent');
+    run(audio, 1.5);
+    expect(count('roar')).toBe(1);
+    expect(count('bossRoar')).toBe(0);
+    expect(music[music.length - 1]).toBe('boss');
+  });
+
+  it('uses its own roar when the boss has no voice, and scores the other cinematics', () => {
+    const { events, audio } = harness();
+    audio.unlock();
+    events.emit('thrill:cinematic', { kind: 'bossIntro', seconds: 2.5 });
+    run(audio, 3);
+    expect(count('bossRoar')).toBe(1);
+    events.emit('thrill:cinematic', { kind: 'bossDown', seconds: 2.5 });
+    expect(count('bossFinal')).toBe(1);
+    expect(count('bossTail')).toBe(1);
+    events.emit('thrill:cinematic', { kind: 'summit', seconds: 4 });
+    expect(count('summitScore')).toBe(1);
+  });
+
+  it('beats and breathes when the hero is failing, and stops when they are well', () => {
+    const { audio, vitals } = harness();
+    audio.unlock();
+    run(audio, 2);
+    expect(count('heartbeat')).toBe(0);
+    vitals.health = 10;
+    vitals.stamina = 5;
+    run(audio, 4);
+    expect(count('heartbeat')).toBeGreaterThanOrEqual(7);
+    expect(count('breathHard')).toBeGreaterThanOrEqual(3);
+    expect(count('breathShiver')).toBe(0);
+    vitals.health = 100;
+    vitals.stamina = 100;
+    vitals.warmth = 5;
+    const beats = count('heartbeat');
+    run(audio, 4);
+    expect(count('heartbeat')).toBe(beats);
+    expect(count('breathShiver')).toBeGreaterThanOrEqual(2);
+  });
+
+  it('keeps quiet while paused', () => {
+    const { audio, flow, vitals } = harness();
+    audio.unlock();
+    vitals.health = 10;
+    flow.state = 'paused';
+    run(audio, 3);
+    expect(played).toEqual([]);
+  });
+
+  it('reveals the results, and marks a new best a moment later', () => {
+    const { events, flow, audio } = harness();
+    audio.unlock();
+    flow.state = 'runOver';
+    events.emit('runOver:phase', { phase: 'results', result: { isBest: true } as never });
+    expect(count('uiReveal')).toBe(1);
+    expect(count('uiBest')).toBe(0);
+    run(audio, 1.2);
+    expect(count('uiBest')).toBe(1);
+    events.emit('ui:toast', { key: 'x' });
+    expect(count('uiToast')).toBe(1);
+  });
 });
