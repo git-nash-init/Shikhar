@@ -1,0 +1,118 @@
+/** A whiteout rolls down on the hero. Warmth drains, wraiths hunt in it, and only shelter helps. */
+import * as THREE from 'three';
+import { clamp } from '../../core/noise';
+import { settle } from '../layout';
+import { hideInstance } from '../visuals';
+import { BLIZZARD } from './plan';
+import { SetPiece } from './piece';
+
+export class BlizzardFront extends SetPiece {
+  private wall!: THREE.InstancedMesh;
+  private readonly rocks: { x: number; z: number; r: number }[] = [];
+  private frontZ = 0;
+  private inside = false;
+  private marked = 0;
+
+  override build(): void {
+    const { plan } = this;
+    const { visuals } = this.world;
+    // Leaning rocks along the way to crouch behind.
+    const mesh = this.instanced(visuals.crag, this.ctx.render.materials.rock(), 6);
+    for (let i = 0; i < 3; i++) {
+      const z = plan.z + 22 + i * 28;
+      const x = this.centre(z) + (i % 2 ? 1 : -1) * 4.2;
+      const r = 1.9;
+      this.rocks.push({ x, z, r });
+      for (let k = 0; k < 2; k++) {
+        const size = k ? 1.2 : r;
+        const xx = x + k * 1.9 * (i % 2 ? 1 : -1);
+        this.q.setFromEuler(this.e.set(this.rng.range(-0.2, 0.2), this.rng.range(0, 6), 0));
+        this.m.compose(this.p.set(xx, this.ground(xx, z) + size * 0.4, z), this.q, this.s.set(size, size * 1.35, size));
+        mesh.setMatrixAt(i * 2 + k, this.m);
+      }
+    }
+    this.wall = this.instanced(visuals.quad, visuals.powder, this.ctx.render.tier === 'low' ? 20 : 36, false);
+    this.wall.renderOrder = 7;
+    this.wall.visible = false;
+  }
+
+  override idle(): void {
+    for (const r of this.rocks) this.solid(r.x, r.z, r.r * 0.85 + 0.4);
+  }
+
+  start(): void {
+    this.frontZ = this.ctx.player.position.z + BLIZZARD.ahead;
+    this.wall.visible = true;
+    this.ctx.world.setWeather('blizzard', 0.95);
+    this.ctx.render.addCameraShake(0.3);
+  }
+
+  override focus(out: THREE.Vector3): THREE.Vector3 {
+    const r = this.rocks[0];
+    return out.set(r.x, this.ground(r.x, r.z), r.z);
+  }
+
+  /** Caves, walls, fires and the leaning rocks keep the wind off. */
+  sheltered(x: number, z: number): boolean {
+    for (const f of this.ctx.world.features) {
+      if (f.kind !== 'cave' && f.kind !== 'ruin' && f.kind !== 'campfire' && f.kind !== 'tent') continue;
+      if (Math.hypot(x - f.position.x, z - f.position.z) < f.radius + 2.5) return true;
+    }
+    return this.rocks.some((r) => Math.hypot(x - r.x, z - r.z) < r.r + 2);
+  }
+
+  step(dt: number): boolean {
+    this.time += dt;
+    const hero = this.ctx.player.position;
+    const speed = BLIZZARD.ahead / BLIZZARD.arrive;
+    this.frontZ -= speed * dt;
+    if (this.frontZ > hero.z - 30) {
+      const n = this.wall.count;
+      for (let i = 0; i < n; i++) {
+        const x = this.centre(this.frontZ) + (((i * 0.618) % 1) * 2 - 1) * 34;
+        const z = this.frontZ + ((i * 7) % 11);
+        const size = 13 + 5 * Math.sin(this.time * 1.2 + i);
+        this.m.compose(this.p.set(x, this.ground(x, z) + size * (0.25 + (i % 4) * 0.22), z), this.ctx.render.camera.quaternion, this.s.setScalar(size));
+        this.wall.setMatrixAt(i, this.m);
+      }
+      this.wall.instanceMatrix.needsUpdate = true;
+    } else if (this.wall.visible) {
+      this.wall.visible = false;
+      for (let i = 0; i < this.wall.count; i++) hideInstance(this.wall, i);
+    }
+    if (!this.inside && this.frontZ < hero.z) {
+      this.inside = true;
+      this.ctx.render.addCameraShake(0.5);
+      const hunters = 1 + Math.round(this.plan.difficulty);
+      for (let i = 0; i < hunters; i++) {
+        const z = hero.z + 17 + i * 5;
+        const spot = settle(this.ctx.world, this.centre(z) + (i % 2 ? 9 : -9), z, 0.7);
+        this.ctx.creatures.spawn('wraith', new THREE.Vector3(spot.x, this.ground(spot.x, spot.z), spot.z), { difficulty: this.plan.difficulty * 0.8 });
+      }
+    }
+    const safe = this.sheltered(hero.x, hero.z);
+    if (this.inside) {
+      const v = this.ctx.vitals;
+      if (safe) v.warmth = Math.min(v.maxWarmth, v.warmth + BLIZZARD.shelterWarmth * dt);
+      else this.world.chill(BLIZZARD.warmthPerSecond * dt);
+      if (v.warmth <= 0) this.caught = true;
+      if (this.time > this.marked) {
+        this.marked = this.time + 1.4;
+        let best = this.rocks[0];
+        for (const r of this.rocks) if (Math.abs(r.z - hero.z) < Math.abs(best.z - hero.z)) best = r;
+        this.world.marks.add(best.x, this.ground(best.x, best.z), best.z, best.r + 1.8, 1.5);
+      }
+    }
+    this.danger = this.inside ? (safe ? 0.25 : 0.7) : clamp(this.time / BLIZZARD.arrive, 0, 0.6);
+    const over = this.time > BLIZZARD.arrive + BLIZZARD.hold || hero.z > this.plan.end + 40;
+    return over;
+  }
+
+  /** The sky goes back to what the route planned. */
+  override stop(): void {
+    const { run } = this.ctx.gameplay;
+    if (!run) return;
+    const { weather } = run.plan.stages[run.stageIndex];
+    this.ctx.world.setWeather(weather, weather === 'clear' ? 0.25 : 0.55);
+  }
+}

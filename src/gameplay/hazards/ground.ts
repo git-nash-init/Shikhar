@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { clamp, lerp } from '../../core/noise';
 import { MIN_WARNING, VITALS } from '../balance';
+import { BRIDGE } from '../setPieces/plan';
 import type { HazardPlacement } from '../layout';
 import { hideInstance, mergeParts, setColor } from '../visuals';
 import { Hazard, type HazardWorld } from './hazard';
@@ -356,7 +357,6 @@ export class ThinIce extends Hazard {
 
 /** Planks over a gorge that fall away behind whoever crosses. */
 export class RopeBridge extends Hazard {
-  private cameFrom = 0;
   private readonly gorge: Crack | null = null;
   private readonly planks: THREE.InstancedMesh;
   private readonly timers: Float32Array;
@@ -377,6 +377,12 @@ export class RopeBridge extends Hazard {
   private sway = 0;
   private rest = 0;
   private gorgeWarn = 0;
+  /** Seconds since the whole bridge began to fail, or -1. */
+  private failing = -1;
+  private failed = 0;
+  private falls = 0;
+  private along = -99;
+  private aboard = false;
 
   constructor(world: HazardWorld, place: HazardPlacement) {
     super(world, place);
@@ -405,6 +411,23 @@ export class RopeBridge extends Hazard {
       this.planks.setColorAt(i, place.onFeature ? colour.set([0x7a5a3c, 0x6b4d33, 0x86684a][i % 3]).multiplyScalar(shade) : colour.setScalar(shade));
     }
     this.planks.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Is the hero on the planks right now? */
+  heroOn(): boolean {
+    return this.aboard;
+  }
+  /** Far enough over that running on is the shorter way. */
+  thirdAcross(): boolean {
+    const done = (this.along * (Math.sign(this.cos) || 1) + this.half) / (this.half * 2);
+    return this.aboard && this.failing < 0 && done >= BRIDGE.trigger && done < 0.6;
+  }
+  /** Everything goes, from the near bank on: keep running. */
+  collapse(): void {
+    this.failing = 0;
+    this.failed = 0;
+    this.sway = 1;
+    this.warn();
   }
 
   private takeOverPlanks(): void {
@@ -496,10 +519,22 @@ export class RopeBridge extends Hazard {
     const dz = hero.z - this.position.z;
     const u = dx * this.cos - dz * this.sin;
     const v = dx * this.sin + dz * this.cos;
-    // The bank they set out from, not the way they face: a dodge or a blow can turn them round.
-    if (Math.abs(v) >= this.half && Math.abs(v) < this.half + 12) this.cameFrom = Math.sign(v);
     const active = this.world.heroActive && this.ctx.player.grounded;
     const onBridge = Math.abs(u) < this.width / 2 + 0.15 && Math.abs(v) < this.half;
+    this.along = v;
+    this.aboard = onBridge && this.world.heroActive;
+    if (this.failing >= 0) {
+      this.failing += dt;
+      this.sway = 1;
+      // The break runs along the bridge at a pace a walker who does not stop can just beat.
+      const reach = ((this.failing - BRIDGE.warning) / (BRIDGE.cross * (this.half / 10))) * this.count;
+      const back = this.cos < 0;
+      for (; this.failed < Math.min(this.count, reach); this.failed++) {
+        const k = back ? this.count - 1 - this.failed : this.failed;
+        this.timers[k] = Math.max(this.timers[k], 0.9);
+        if (this.failed % 4 === 0) this.ctx.render.addCameraShake(0.12);
+      }
+    }
     if (active && onBridge) {
       if (this.phase === 'idle') {
         this.warn();
@@ -550,15 +585,17 @@ export class RopeBridge extends Hazard {
 
   /** The hero went through. They climb out on the far bank, so a broken bridge never closes the way. */
   private drop(): void {
-    this.rest = 2.5;
+    this.rest = 3.5;
     this.phase = 'active';
-    const side = this.cameFrom ? -this.cameFrom : Math.sign(this.cos) || 1;
+    // Always the bank further up the trail: a second try must never carry them back.
+    const side = Math.sign(this.cos) || 1;
     const z = side * (this.half + 1.4);
     this.exit.set(this.position.x + z * this.sin, 0, this.position.z + z * this.cos);
     this.exit.y = this.ground(this.exit.x, this.exit.z);
     const p = this.ctx.player.position;
     this.puff('dust', p.x, p.y, p.z, 10);
     this.puff('splash', p.x, p.y - 0.4, p.z, 10);
-    this.world.fallIn(this.damage, 'ropeBridge', this.exit);
+    // The first fall costs what a fall costs; being knocked back on to a broken bridge does not cost it again.
+    this.world.fallIn(this.falls++ ? Math.round(this.damage * 0.3) : this.damage, 'ropeBridge', this.exit);
   }
 }

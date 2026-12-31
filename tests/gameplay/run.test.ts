@@ -263,7 +263,7 @@ describe('obstacles', () => {
         hit(a);
         exit = to.clone();
       },
-      chill() {}, drain() {}, knock() {},
+      chill() {}, drain() {}, knock() {}, brush() {},
     };
     const field = new HazardField(world);
     field.build([place]);

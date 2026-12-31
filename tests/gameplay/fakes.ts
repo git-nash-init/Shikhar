@@ -3,6 +3,7 @@ import { EventBus } from '../../src/core/events';
 import { I18n } from '../../src/core/i18n';
 import { InputState } from '../../src/core/input';
 import { Rng } from '../../src/core/rng';
+import { Feel } from '../../src/core/feel';
 import { SaveStore } from '../../src/core/save';
 import type { CreatureInfo, CreatureKind, GameContext, GameEvents, SpawnKind, WorldFeature } from '../../src/core/types';
 import { createGameplay } from '../../src/gameplay';
@@ -60,6 +61,7 @@ export function harness(opts: { water?: (x: number, z: number) => number; featur
     i18n: new I18n(),
     debug: { god: opts.god ?? false, enabled: false },
     clock: { now: 10, frame: 0 },
+    feel: new Feel(),
     vitals: { health: 1, maxHealth: 1, warmth: 1, maxWarmth: 1, stamina: 1, maxStamina: 1 },
     flow: { state: 'run' },
     player,
@@ -94,6 +96,7 @@ export function harness(opts: { water?: (x: number, z: number) => number; featur
   const watched: (keyof GameEvents)[] = [
     'player:damaged', 'player:died', 'player:healed', 'run:summit', 'run:ended', 'run:revived', 'run:stageEntered',
     'checkpoint:reached', 'hazard:triggered', 'item:collected', 'item:used', 'meta:changed', 'ui:toast',
+    'thrill:nearMiss', 'setPiece:started', 'setPiece:ended', 'thrill:cinematic',
   ];
   for (const type of watched) events.on(type, (payload) => log.push({ type, payload }));
   const gameplay = createGameplay(ctx);
