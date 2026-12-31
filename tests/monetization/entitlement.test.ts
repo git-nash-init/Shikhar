@@ -29,11 +29,29 @@ describe('entitlement', () => {
     expect(t.entitlement.removed).toBe(true);
   });
 
-  it('treats already owned as purchased', async () => {
+  it.each([
+    ['owned', 'purchased', true],
+    ['pending', 'pending', false],
+    ['not-owned', 'error', false],
+    ['unreachable', 'error', false],
+  ] as const)('on "already owned" asks the store: %s gives %s', async (owned, outcome, removed) => {
     const t = setup();
     t.store.attempt = 'already-owned';
-    expect(await t.entitlement.purchase()).toBe('purchased');
+    t.store.owned = owned;
+    expect(await t.entitlement.purchase()).toBe(outcome);
+    expect(t.entitlement.removed).toBe(removed);
+  });
+
+  it('keeps an entitlement granted meanwhile when "already owned" cannot be checked', async () => {
+    const t = setup();
+    t.store.attempt = 'already-owned';
+    t.store.ownership.mockImplementationOnce(async () => {
+      t.complete();
+      throw new Error('offline');
+    });
+    await t.entitlement.purchase();
     expect(t.entitlement.removed).toBe(true);
+    expect(t.set).not.toHaveBeenCalledWith(false);
   });
 
   it('does not open the store again once removed', async () => {
