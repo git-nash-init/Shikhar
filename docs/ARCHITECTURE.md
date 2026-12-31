@@ -51,7 +51,9 @@ the loop; `src/core/flow.ts` is the state machine. Both are frozen.
    `upgrade.*`, `tool.*`, `item.*`, `hazard.*` (gameplay).
 8. Determinism: anything generated for a run comes from `Rng`/`Noise2D` seeded from `plan.seed`.
    Never `Math.random()` for layout. Same seed, same run.
-9. Everything is generated in code: no downloaded models, textures, fonts or audio files, and no
+9. Models, animation, sound and music are generated in code. The only bundled files are the scanned
+   surface textures and skies in `public/assets/` (Poly Haven, CC0; see `docs/ASSETS.md`) and the two
+   fonts in `public/fonts/` (SIL OFL). Code-generated textures stay as the instant fallback. No
    network requests at runtime. No new npm dependencies without a strong reason (list them).
 10. Clean up: `clear()`/`dispose()` must remove objects and dispose geometries, materials and
     textures you created. A run is rebuilt many times per session; leaks will crash phones.

@@ -6,7 +6,8 @@ phones, played in landscape. Free with ads; a one-time purchase removes ads.
 ## Audience and constraints
 
 - India first, then global. Sessions of 5-8 minutes. Must run at a steady 30 fps on a 4 GB phone.
-- Fully offline. Small download: everything seen and heard is generated in code.
+- Fully offline. Small download: models, sound and music are generated in code; only the surface
+  textures, skies and fonts are bundled files.
 - Tone: awe and tension, not horror. No blood or gore. The valley and its people are fictional and
   treated with respect; no real religious figures, places or living traditions are depicted.
 

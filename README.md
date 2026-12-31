@@ -4,8 +4,8 @@ An original Himalayan expedition game for Android phones, played in landscape. C
 stages (valley, pine forest, old ruins, glacier), fight off or escape eight kinds of creature, get
 past crevasses, rockfall, avalanches and collapsing bridges, and reach the shrine on the pass.
 Five routes, four climbers, camp upgrades, a daily expedition and journal pages to find, in English
-and Hindi. Built with TypeScript, Three.js and Capacitor; the models, textures, sound and music are
-all generated in code.
+and Hindi. Built with TypeScript, Three.js and Capacitor. Models, animation, sound and music are generated in
+code; surface textures and skies are CC0 scans from Poly Haven (see [assets](docs/ASSETS.md)).
 
 The Android app is free with ads (only after a run has ended, plus an optional revive) and has a
 one-time "Remove ads" purchase. The web build has no ads and no store.
@@ -41,3 +41,4 @@ and High quality tiers decide which run. **[See each one before and after](docs/
 - [Releasing on Android](docs/ANDROID_RELEASE.md) and the [release checklist](docs/RELEASE_CHECKLIST.md)
 - [Store listing](docs/STORE_LISTING.md)
 - [Privacy policy](docs/PRIVACY_POLICY.md)
+- [Bundled assets and their licences](docs/ASSETS.md)

@@ -237,6 +237,11 @@ The Remove Ads purchase does come back through "Restore purchase", because Googl
   `gradlew.bat` in `android/`).
 - Ad rules live in `src/monetization/adPolicy.ts`, ids in `src/monetization/config.ts`.
 - The web demo (`npm run build`) has no ads and no store.
+- Owner's preview build, for looking at the whole game on your own phone: ads removed, every climber
+  and route open, 5,000 stones. It installs beside the normal app as "Shikhar Premium". Build it with
+  `VITE_OWNER_PREVIEW=1 npm run android:sync`, then `./gradlew assembleDebug -POWNER_PREVIEW=1` in
+  `android/`. It skips the Play purchase, so never share or upload it: the release build refuses to
+  package it. Run `npm run android:sync` again without the variable before any other build.
 
 ## Web demo
 
