@@ -131,7 +131,7 @@ function rubble(mb: MeshBuilder, rng: Rng, x: number, z: number, spread: number,
     mb.paint(STONES[rng.int(0, 3)], rng.range(0.75, 1.02));
     if (i % 2) {
       const s = rng.range(0.12, 0.42) * (1.2 - (0.5 * r) / spread);
-      mb.at(px, s * 0.25, pz, rng.range(0, 6), [s * 1.2, s * 0.8, s], rng.range(-0.4, 0.4), 0).rock(i % 5, 1, 9, 0.16, 0.85, { round: 0.05 });
+      mb.at(px, s * 0.25, pz, rng.range(0, 6), [s * 1.2, s * 0.8, s], rng.range(-0.4, 0.4), 0).rock(i % 5, masonry.size > 1.3 ? 0 : 1, 9, 0.16, 0.85, { round: 0.05 });
     } else {
       mb.at(px, -0.06, pz, rng.range(0, 6), 1, rng.range(-0.45, 0.45), rng.range(-0.4, 0.4));
       mb.box(0, 0, 0, rng.range(0.35, 0.9), rng.range(0.22, 0.42), rng.range(0.32, 0.6), rng, 0.05);

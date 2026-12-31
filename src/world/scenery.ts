@@ -21,7 +21,7 @@ const TIERS: Record<QualityTier, Reach> = {
   high: { near: 30, mid: 105, far: 600, prop: 64, big: 2.6, keep: 1, melt: 0.16, shadow: 105 },
 };
 /** Too small or too low to be made out in the river. */
-const UNMIRRORED: ReadonlySet<string> = new Set(['scree', 'cairn', 'stump', 'log', 'pole', 'rope', 'juniper', 'boulderB', 'slab', 'iceBlock', 'icicles', 'drift', 'sastrugi', 'crevasse', 'snowSlab', 'snowBoulderB']);
+const UNMIRRORED: ReadonlySet<string> = new Set(['scree', 'cairn', 'stump', 'log', 'pole', 'rope', 'juniper', 'boulderB', 'slab', 'iceBlock', 'icicles', 'drift', 'sastrugi', 'crevasse', 'snowSlab', 'snowBoulderB', 'boulderA', 'snowBoulderA', 'snowOutcrop', 'snag', 'stump']);
 /** On the weakest phones these stones borrow the shape of another, squashed to fit: one draw call for three kinds. */
 const STAND_INS: Partial<Record<PropKind, readonly [PropKind, number]>> = {
   boulderB: ['boulderA', 0.85], slab: ['boulderA', 0.55], snowBoulderB: ['snowBoulderA', 0.85], snowSlab: ['snowBoulderA', 0.55],
