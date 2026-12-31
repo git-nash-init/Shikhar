@@ -244,12 +244,13 @@ export function addEyesAndEars(m: MeshBuilder, spec: HumanSpec, look: HeadLook):
     const c = eyeCentre(s, side);
     const E: Vec = lift([c[0], c[1], c[2]]);
     const [ball, upLid, lowLid, root] = side > 0 ? [B.eyeL, B.lidUpL, B.lidLowL, B.socketL] : [B.eyeR, B.lidUpR, B.lidLowR, B.socketR];
-    // Ball: rings around the line of sight, so the iris has a crisp edge.
+    // Ball: rings around the line of sight, so the iris has a crisp edge. Eyes stay as drawn at any budget.
+    m.whole = true;
     const white = 0xe6ddd2;
     const rings: [number, number, number, number][] = [
       [0.0, 0x050302, 1, 1.035], [0.19, 0x050302, 1, 1.03], [0.19, look.iris, 1.5, 1.03], [0.36, look.iris, 1.25, 1.018], [0.47, look.iris, 0.45, 1.0], [0.5, 0x2a1c16, 0.8, 1.0], [0.53, white, 0.92, 1], [0.85, white, 0.98, 1], [1.25, 0xd8b8a8, 0.85, 1], [1.7, 0xb08070, 0.7, 1],
     ];
-    const segs = level === 1 ? 10 : level === 2 ? 14 : 18;
+    const segs = level === 1 ? 8 : level === 2 ? 14 : 18;
     const mark = m.mark();
     let prev: number[] | null = null;
     rings.forEach(([a, hex, shade, bulge], i) => {
@@ -277,7 +278,7 @@ export function addEyesAndEars(m: MeshBuilder, spec: HumanSpec, look: HeadLook):
     // Lids: shells around the ball, turned open and shut about the line through both corners.
     const lidTone = mixHex(shadeHex(look.skin, 0.86), 0x8a3a30, 0.16);
     const lashTone = mixHex(look.brow ?? look.hair, 0x0a0605, 0.75);
-    const n = level === 1 ? 6 : level === 2 ? 9 : 12;
+    const n = level === 1 ? 5 : level === 2 ? 9 : 12;
     const lid = (bone: number, dir: 1 | -1, reach: number) => {
       // [angle back from the edge, radius, colour, shade]
       const far = level === 1 ? [0.5, 1.2, reach] : [0.22, 0.6, 1.1, reach];
@@ -303,6 +304,7 @@ export function addEyesAndEars(m: MeshBuilder, spec: HumanSpec, look: HeadLook):
     lid(upLid, 1, 1.9);
     lid(lowLid, -1, 1.6);
 
+    m.whole = false;
     // Ear: a dished shell with a rolled rim and a lobe.
     m.surface(SKIN_ROUGH, 1);
     const ear: Vec = lift([0.0765 * s.width * side, -0.007, -0.012]);
@@ -421,6 +423,70 @@ export function addHairCap(m: MeshBuilder, spec: HumanSpec, hex: number, o: { li
   }
   for (let r = 0; r < k; r++) for (let i = 0; i < n; i++) if (shown[r][i] || shown[r + 1][i] || shown[r][i + 1] || shown[r + 1][i + 1]) m.quad(grid[r][i], grid[r + 1][i], grid[r][i + 1], grid[r + 1][i + 1]);
   m.finish(mark);
+  m.bump = true;
+}
+
+export interface HairLayer {
+  /** Height the locks grow from and how far down they reach. */
+  row: number;
+  drop: number;
+  /** How far they stand off the skin at their fullest. */
+  lift: number;
+  /** Bare angle around the face, to each side of the middle. */
+  open: number;
+  locks: number;
+  /** 0..1: how flat the ends lie, for hair that hugs the neck. */
+  tuck?: number;
+  /** Sideways sweep along the way, in radians. */
+  sweep?: number;
+}
+
+/** Layers of locks over the cap, lowest first, so each layer lies on the one below. */
+export function addHairLayers(m: MeshBuilder, spec: HumanSpec, hex: number, layers: readonly HairLayer[], seed: number): void {
+  const s = spec.face;
+  const rng = new Rng(seed);
+  const level = faceLevel(m.detail);
+  m.bump = false;
+  m.surface(HAIR_ROUGH, 0);
+  for (const layer of layers) {
+    const locks = level === 1 ? Math.ceil(layer.locks * 0.7) : layer.locks;
+    const long = Array.from({ length: locks + 1 }, () => rng.range(0.78, 1.18)), tone = Array.from({ length: locks + 1 }, () => rng.range(0.82, 1.32));
+    const stray = Array.from({ length: locks + 1 }, () => rng.range(-0.06, 0.06));
+    m.shag(locks, B.head, (u, v, ridge, lock) => {
+      // From one temple round the back to the other.
+      const turn = lerp(layer.open, Math.PI * 2 - layer.open, u);
+      const away = turn > Math.PI ? turn - Math.PI * 2 : turn;
+      const az = away + (layer.sweep ?? 0) * v * Math.sign(away) + stray[lock] * v * ridge;
+      const row = layer.row - layer.drop * v * (ridge ? long[lock] : 0.62);
+      const full = v === 0 ? 0.25 : v === 0.5 ? (ridge ? 1 : 0.35) : (ridge ? 0.55 : 0.2) * (1 - (layer.tuck ?? 0));
+      const q = onSkin(s, Math.atan2(Math.sin(az), Math.cos(az)), clamp(row, -0.13, 0.122), 0.002 + layer.lift * full);
+      return { p: lift(q.p), n: q.n, hex, shade: ridge ? tone[lock] * lerp(0.95, 1.2, v) : lerp(0.62, 0.5, v) };
+    });
+  }
+  m.bump = true;
+}
+
+/** Fine short strands growing out of the skin along the hairline, so hair does not start with an edge. */
+export function addHairline(m: MeshBuilder, spec: HumanSpec, hex: number, skin: number, line: (az: number) => number, o: { count: number; to: number; rise: number; lift: number; lean: number }, seed: number): void {
+  const s = spec.face;
+  const rng = new Rng(seed);
+  const count = faceLevel(m.detail) === 1 ? Math.ceil(o.count * 0.6) : o.count;
+  m.bump = false;
+  m.surface(HAIR_ROUGH, 0);
+  for (let i = 0; i < count; i++) {
+    const az = lerp(-o.to, o.to, (i + rng.range(0.2, 0.8)) / count);
+    const y = line(az) - rng.range(0.001, 0.007), up = o.rise * rng.range(0.7, 1.2), lean = o.lean * Math.sign(az || 1) * rng.range(0.6, 1.3);
+    const base = onSkin(s, az, y, 0.0006), top = onSkin(s, az + lean, Math.min(0.12, y + up), o.lift);
+    const from = lift(base.p), to = lift(top.p);
+    const w = rng.range(0.0035, 0.006);
+    const cx = Math.cos(az) * w, cz = -Math.sin(az) * w;
+    const tone = rng.range(0.85, 1.25);
+    const mark = m.mark();
+    // A point at the skin that widens into the hair.
+    const p = m.point(from, mixHex(skin, hex, 0.6), 1, B.head), a = m.point([to[0] - cx, to[1], to[2] - cz], hex, tone, B.head), b = m.point([to[0] + cx, to[1], to[2] + cz], hex, tone, B.head);
+    m.triangle(p, b, a);
+    m.finish(mark);
+  }
   m.bump = true;
 }
 

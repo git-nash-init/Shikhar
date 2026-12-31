@@ -1,15 +1,29 @@
 /** Shared plumbing for skinned figures: materials, detail levels, skeleton set-up. */
 import * as THREE from 'three';
 import { Noise2D } from '../core/noise';
-import type { GameContext } from '../core/types';
-import type { Vec } from './meshBuilder';
+import type { GameContext, QualityTier } from '../core/types';
+import type { Fit, Vec } from './meshBuilder';
 
-/** How finely a figure is modelled, per tier: the hero is closest to the camera. */
-export function detailFor(ctx: GameContext, hero: boolean): number {
-  const tier = ctx.render.tier;
-  if (hero) return tier === 'high' ? 0.92 : tier === 'medium' ? 0.72 : 0.52;
-  return tier === 'high' ? 0.56 : tier === 'medium' ? 0.48 : 0.34;
+/** How finely a figure is modelled, and what it may cost. */
+export interface Grade {
+  /** Scales segment counts and leaves small parts out below 0.5; also picks how finely the face is cut. */
+  detail: number;
+  fit: Fit;
 }
+
+/** `hero` is seen from behind on the trail; `close` fills the screen at camp; the rest is company. */
+export type Role = 'hero' | 'close' | 'company' | 'dog';
+
+const grade = (detail: number, triangles: number, shadow: number, influences: number): Grade => ({ detail, fit: { triangles, shadow, influences } });
+
+/** The axe adds about 200 to the hero. */
+export const GRADES: Record<QualityTier, Record<Role, Grade>> = {
+  low: { hero: grade(0.52, 9600, 900, 2), close: grade(0.52, 9500, 700, 2), company: grade(0.34, 5000, 600, 2), dog: grade(0.5, 4000, 500, 2) },
+  medium: { hero: grade(0.72, 14000, 1400, 4), close: grade(0.72, 14000, 1400, 4), company: grade(0.34, 5000, 800, 3), dog: grade(0.5, 4000, 700, 3) },
+  high: { hero: grade(0.92, 23000, 5000, 4), close: grade(0.92, 23000, 5000, 4), company: grade(0.56, 14000, 2500, 4), dog: grade(0.7, 8000, 2000, 4) },
+};
+
+export const gradeFor = (ctx: GameContext, role: Role): Grade => GRADES[ctx.render.tier][role];
 
 /** Tiling bump texture of soft cloth folds and weave, as a tangent-space normal map. */
 function makeClothNormals(): THREE.DataTexture {
@@ -58,7 +72,9 @@ function teachFigures(material: THREE.MeshStandardMaterial): void {
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 figure;\nvarying vec3 vFigure;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFigure = figure;');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFigure = figure;')
+      // Four texture reads per bone: do not fetch the ones with no say.
+      .replace('#include <skinbase_vertex>', THREE.ShaderChunk.skinbase_vertex.replace(/mat4 (boneMat[ZW]) = getBoneMatrix\( skinIndex\.([zw]) \);/g, 'mat4 $1 = mat4( 0.0 );\n\tif ( skinWeight.$2 > 0.0 ) $1 = getBoneMatrix( skinIndex.$2 );'));
     const lights = THREE.ShaderChunk.lights_physical_pars_fragment.replace(
       'reflectedLight.directDiffuse += irradiance * diffuseBRDF * ( 1.0 - F );',
       `reflectedLight.directDiffuse += irradiance * diffuseBRDF * ( 1.0 - F );
@@ -130,6 +146,8 @@ export interface SkinnedFigure {
   mesh: THREE.SkinnedMesh;
 }
 
+const noop = (): void => {};
+
 export function assembleFigure(name: string, geometry: THREE.BufferGeometry, material: THREE.Material, layout: readonly { parent: number; p: Vec }[], radius: number): SkinnedFigure {
   const object = new THREE.Group();
   object.name = name;
@@ -140,6 +158,8 @@ export function assembleFigure(name: string, geometry: THREE.BufferGeometry, mat
   layout.forEach(({ parent, p }) => {
     const bone = new THREE.Bone();
     const q = parent >= 0 ? layout[parent].p : ([0, 0, 0] as Vec);
+    // Bones are turned by quaternion only; keeping the Euler angles in step costs more than the turn.
+    (bone.quaternion as unknown as { _onChange(done: () => void): void })._onChange(noop);
     bone.position.set(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
     bones.push(bone);
     (parent >= 0 ? bones[parent] : inner).add(bone);
@@ -151,9 +171,26 @@ export function assembleFigure(name: string, geometry: THREE.BufferGeometry, mat
   mesh.bind(new THREE.Skeleton(bones, inverses), new THREE.Matrix4());
   // Fixed generous bounds: recomputing them from the pose every frame is wasteful.
   mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.8, 0), radius);
+  castLightShadow(mesh);
   object.add(mesh);
   return { object, inner, bones, mesh };
 }
+
+/** Draws the few triangles made for it into the shadow map, not the whole figure. */
+function castLightShadow(mesh: THREE.SkinnedMesh): void {
+  const { geometry } = mesh;
+  const light = geometry.userData.shadow as { start: number; count: number } | undefined;
+  if (!light) return;
+  const { start, count } = geometry.drawRange;
+  mesh.onBeforeShadow = () => geometry.setDrawRange(light.start, light.count);
+  mesh.onAfterShadow = () => geometry.setDrawRange(start, count);
+}
+
+/** Triangles of the visible figure. */
+export const visibleTriangles = (mesh: THREE.Mesh): number => {
+  const { index, drawRange } = mesh.geometry;
+  return Math.min(index?.count ?? 0, drawRange.count) / 3;
+};
 
 /** Critically tame spring used for flinches, landings and dangling hair. */
 export class Spring {
