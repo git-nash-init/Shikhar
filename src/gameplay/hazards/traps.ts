@@ -118,6 +118,8 @@ export class SpikeTrap extends Hazard {
 
 /** Fast water. The flow lines show where it pulls and which way. */
 export class RiverCurrent extends Hazard {
+  /** Metres a second. Well under wading speed, so a ford never closes the trail. */
+  static readonly DRIFT = 1.1;
   private readonly lines: THREE.InstancedMesh;
   private readonly count = 34;
   private readonly seeds: { u: number; phase: number; speed: number; length: number }[] = [];
@@ -159,7 +161,7 @@ export class RiverCurrent extends Hazard {
         continue;
       }
       this.p.set(x, this.ground(x, z) + depth + 0.05 + Math.sin(now * 3 + i) * 0.02, z).sub(this.position);
-      this.m.compose(this.p, this.q, this.s.set(0.35 + 0.45 * fade, 1, s.length * fade + 0.01));
+      this.m.compose(this.p, this.q, this.s.set(0.2 + 0.25 * fade, 1, s.length * fade + 0.01));
       this.lines.setMatrixAt(i, this.m);
     }
     this.lines.instanceMatrix.needsUpdate = true;
@@ -179,7 +181,9 @@ export class RiverCurrent extends Hazard {
     this.inside += dt;
     // The pull builds over the warning time, so there is time to turn back.
     const pull = clamp(this.inside / 0.9, 0, 1);
-    pushAlong(this.ctx, this.flow, 2.6 * pull, dt);
+    // A drift on top of the hero's own steps: it pulls them off line but can always be waded against.
+    hero.x += this.flow.x * RiverCurrent.DRIFT * pull * dt;
+    hero.z += this.flow.y * RiverCurrent.DRIFT * pull * dt;
     if (this.inside > 0.9) {
       this.phase = 'active';
       // Beyond wading depth the run controller's deep-water rule takes over.

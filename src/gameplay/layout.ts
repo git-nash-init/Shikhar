@@ -498,7 +498,7 @@ export function planHazards(plan: RunPlan, world: TerrainProbe): { hazards: Haza
     }
     const free = (placed: HazardPlacement): boolean =>
       clearOfWorld(world, placed) &&
-      !hazards.some((h) => h.stageIndex === stage.index && Math.abs(h.z - placed.z) < (h.kind === 'avalanche' || placed.kind === 'avalanche' ? h.size + placed.size : 12));
+      !hazards.some((h) => h.stageIndex === stage.index && Math.abs(h.z - placed.z) < (h.kind === 'avalanche' || placed.kind === 'avalanche' ? h.size + placed.size : h.kind === 'ropeBridge' && placed.kind === 'ropeBridge' ? 60 : 12));
     /** The beat's own spot, or the nearest free one a little before or after it. */
     const placeNear = (kind: HazardKind, z: number): HazardPlacement | null => {
       const reach = kind === 'avalanche' ? 40 : 26;

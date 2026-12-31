@@ -268,6 +268,24 @@ describe('obstacles', () => {
     expect(away).toBeGreaterThan(1.5);
   });
 
+  it('a ford drags the hero downstream more slowly than they can wade', () => {
+    const h = harness({
+      water: (_x, z) => (Math.abs(z - 100) < 7 ? 0.45 : 0),
+      features: [{ kind: 'river', position: new THREE.Vector3(0, 0, 100), radius: 8, stageIndex: 0, heading: 0.6 }],
+    });
+    h.start();
+    const current = h.gameplay.run!;
+    const p = h.player.position;
+    p.set(h.ctx.world.pathCenterX(96), 0, 96);
+    const from = p.clone();
+    h.step(2);
+    // Downstream is against the feature's heading: back towards -Z and -X here.
+    expect(p.z).toBeLessThan(from.z - 0.8);
+    expect(p.x).toBeLessThan(from.x - 0.5);
+    expect(from.z - p.z).toBeLessThan(2 * 1.2);
+    expect(current.down).toBe(false);
+  });
+
   it('a runner crosses the rope bridge and thin ice unharmed', () => {
     expect(walkInto('ropeBridge', 7, false).hurt).toBe(-1);
     expect(walkInto('thinIce', 9, false).hurt).toBe(-1);

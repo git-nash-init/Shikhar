@@ -400,7 +400,7 @@ export class RopeBridge extends Hazard {
     else this.buildRopes();
     for (let i = 0; i < this.count; i++) {
       this.setPlank(i, 0, 0);
-      const shade = this.rng.range(place.onFeature ? 0.82 : 0.6, 1.05);
+      const shade = place.onFeature ? this.rng.range(1.5, 1.95) : this.rng.range(0.6, 1.05);
       this.planks.setColorAt(i, place.onFeature ? colour.set([0x7a5a3c, 0x6b4d33, 0x86684a][i % 3]).multiplyScalar(shade) : colour.setScalar(shade));
     }
     this.planks.instanceMatrix.needsUpdate = true;
