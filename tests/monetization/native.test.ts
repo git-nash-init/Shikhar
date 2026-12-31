@@ -22,7 +22,7 @@ afterEach(() => {
 const died = { outcome: 'died', elapsed: 90 } as RunResult;
 const openConsent: ConsentState = { canRequestAds: true, formRequired: false, privacyOptionsRequired: false, nonPersonalized: false };
 
-async function setup(options: { removed?: boolean; store?: Ownership; consent?: ConsentState; state?: GameState } = {}) {
+async function setup(options: { hang?: 'consentInfo' | 'initialize'; removed?: boolean; store?: Ownership; consent?: ConsentState; state?: GameState } = {}) {
   const save = new SaveStore(null);
   save.data.adsRemoved = options.removed ?? false;
   const events = new EventBus<GameEvents>();
@@ -42,6 +42,7 @@ async function setup(options: { removed?: boolean; store?: Ownership; consent?: 
     show: vi.fn(async (_kind: AdKind): Promise<void> => {}),
     onEvent: (listener: typeof emit) => void (emit = listener),
   };
+  if (options.hang) ads[options.hang].mockImplementationOnce(() => new Promise<never>(() => {}));
   const store = {
     owned: options.store ?? (options.removed ? 'owned' : 'not-owned'),
     price: async () => '₹499.00',
@@ -512,6 +513,48 @@ describe('changing consent through the privacy options', () => {
     expect(t.money.canOfferRevive).toBe(false);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(t.money.canOfferRevive).toBe(true);
+  });
+});
+
+describe('a hung SDK call', () => {
+  it.each(['consentInfo', 'initialize'] as const)('%s times out and a fresh attempt follows', async (hang) => {
+    const t = await setup({ hang });
+    expect(t.ads[hang]).toHaveBeenCalledTimes(1);
+    expect(t.money.canOfferRevive).toBe(false);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.money.canOfferRevive).toBe(false);
+    // The network or the app coming back does not have to sit out the backoff.
+    t.target.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.ads[hang]).toHaveBeenCalledTimes(2);
+    expect(t.money.canOfferRevive).toBe(true);
+  });
+
+  it('retries by itself after the timeout', async () => {
+    const t = await setup({ hang: 'initialize' });
+    await vi.advanceTimersByTimeAsync(30_010);
+    expect(t.money.canOfferRevive).toBe(true);
+  });
+
+  it('gives the player as long as they need for the form', async () => {
+    const t = await setup({ consent: { ...openConsent, canRequestAds: false, formRequired: true }, state: 'run' });
+    let answer!: () => void;
+    t.ads.showConsentForm.mockImplementation(() => new Promise((resolve) => (answer = () => resolve(openConsent))));
+    t.flow.state = 'menu';
+    t.events.emit('state:changed', { from: 'run', to: 'menu' });
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(t.ads.showConsentForm).toHaveBeenCalledTimes(1);
+    answer();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.money.canOfferRevive).toBe(true);
+  });
+
+  it('tells the player when the privacy options hang', async () => {
+    const t = await setup({ consent: { ...openConsent, canRequestAds: false }, hang: 'consentInfo' });
+    t.ads.consentInfo.mockImplementation(() => new Promise<never>(() => {}));
+    void t.money.openPrivacyOptions();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.toast).toHaveBeenCalledWith('ui.privacy.failed');
   });
 });
 
