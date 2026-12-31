@@ -1,7 +1,7 @@
 /** Collects coloured triangles and turns them into one BufferGeometry. */
 import * as THREE from 'three';
-import { Noise2D } from '../../core/noise';
-import { Rng } from '../../core/rng';
+import type { Rng } from '../../core/rng';
+import { rockForm, type RockOptions } from './rock';
 
 const A = new THREE.Vector3();
 const B = new THREE.Vector3();
@@ -14,20 +14,41 @@ const NORMAL_MATRIX = new THREE.Matrix3();
 export type P3 = readonly [number, number, number];
 export type P2 = readonly [number, number];
 
+export const WOOD_GAIN: P3 = [2.5, 3.3, 4.1];
+export const BARK_GAIN: P3 = [1.7, 1.9, 2.1];
+
 export class MeshBuilder {
   readonly matrix = new THREE.Matrix4();
   private position: number[] = [];
   private normal: number[] = [];
   private color: number[] = [];
   private uv: number[] = [];
+  private index: number[] = [];
   private tint = new THREE.Color(1, 1, 1);
 
   get empty(): boolean {
     return this.position.length === 0;
   }
 
+  /**
+   * Paints multiply a material's own colour. `gain` lifts them per channel, and
+   * paints that are lifted lose most of their hue first, or brown on brown turns red.
+   */
+  constructor(private gain: P3 | null = null) {}
+
   paint(color: THREE.ColorRepresentation, scale = 1): this {
     this.tint.set(color).multiplyScalar(scale);
+    if (this.gain) {
+      const { r, g, b } = this.tint;
+      const grey = 0.65 * (0.3 * r + 0.6 * g + 0.1 * b);
+      this.tint.setRGB((0.35 * r + grey) * this.gain[0], (0.35 * g + grey) * this.gain[1], (0.35 * b + grey) * this.gain[2]);
+    }
+    return this;
+  }
+
+  /** Paint given in linear light. */
+  tone(r: number, g: number, b: number): this {
+    this.tint.setRGB(r, g, b);
     return this;
   }
 
@@ -57,6 +78,7 @@ export class MeshBuilder {
     for (let i = 0; i < 3; i++) {
       const p = points[i];
       this.position.push(p.x, p.y, p.z);
+      this.index.push(this.position.length / 3 - 1);
       const n = normals[i];
       if (n) N.set(n[0], n[1], n[2]).applyMatrix3(NORMAL_MATRIX).normalize();
       else N.copy(face);
@@ -87,11 +109,21 @@ export class MeshBuilder {
         z + (i & 4 ? sz / 2 : -sz / 2) + j(),
       ]);
     }
-    this.quad(v[2], v[6], v[7], v[3]);
-    this.quad(v[4], v[5], v[7], v[6]);
-    this.quad(v[1], v[0], v[2], v[3]);
-    this.quad(v[5], v[1], v[3], v[7]);
-    this.quad(v[0], v[4], v[6], v[2]);
+    // Worn blocks catch light on their edges: corner normals lean outwards.
+    const soft = skew > 0 ? 0.34 : 0;
+    const face = (i: number, k: number, l: number, m: number, nx: number, ny: number, nz: number) => {
+      if (!soft) {
+        this.quad(v[i], v[k], v[l], v[m]);
+        return;
+      }
+      const n = (q: number): P3 => [nx + (nx ? 0 : (q & 1 ? soft : -soft)), ny + (ny ? 0 : (q & 2 ? soft : -soft)), nz + (nz ? 0 : (q & 4 ? soft : -soft))];
+      this.tri(v[i], v[k], v[l], n(i), n(k), n(l)).tri(v[i], v[l], v[m], n(i), n(l), n(m));
+    };
+    face(2, 6, 7, 3, 0, 1, 0);
+    face(4, 5, 7, 6, 0, 0, 1);
+    face(1, 0, 2, 3, 0, 0, -1);
+    face(5, 1, 3, 7, 1, 0, 0);
+    face(0, 4, 6, 2, -1, 0, 0);
     if (bottom) this.quad(v[0], v[1], v[5], v[4]);
     return this;
   }
@@ -143,46 +175,74 @@ export class MeshBuilder {
   }
 
   /**
-   * Faceted rock: a sphere pushed about by noise, then sliced by random planes
-   * the way frost splits stone. Radius about 1 before the current matrix.
+   * Shared-vertex triangles with their own normals and per-vertex tints
+   * (multiplied by the current paint). Texture coordinates default to a flat
+   * projection; the rock and snow materials project their own detail.
    */
-  rock(seed: number, detail: number, cuts = 9, rough = 0.28, squash = 0.75): this {
-    const noise = new Noise2D(seed);
-    const rng = new Rng(seed);
-    const planes: [number, number, number, number][] = [];
-    for (let i = 0; i < cuts; i++) {
-      const y = rng.range(-0.35, 1);
-      const t = rng.range(0, Math.PI * 2);
-      const r = Math.sqrt(Math.max(0, 1 - y * y));
-      planes.push([Math.cos(t) * r, y, Math.sin(t) * r, rng.range(0.55, 0.86)]);
+  mesh(position: readonly number[], normal: readonly number[], index: readonly number[], color?: readonly number[], uv?: readonly number[]): this {
+    const base = this.position.length / 3;
+    NORMAL_MATRIX.getNormalMatrix(this.matrix);
+    for (let i = 0; i < position.length; i += 3) {
+      A.set(position[i], position[i + 1], position[i + 2]).applyMatrix4(this.matrix);
+      N.set(normal[i], normal[i + 1], normal[i + 2]).applyMatrix3(NORMAL_MATRIX).normalize();
+      this.position.push(A.x, A.y, A.z);
+      this.normal.push(N.x, N.y, N.z);
+      this.color.push(this.tint.r * (color ? color[i] : 1), this.tint.g * (color ? color[i + 1] : 1), this.tint.b * (color ? color[i + 2] : 1));
+      if (uv) this.uv.push(uv[(i / 3) * 2], uv[(i / 3) * 2 + 1]);
+      else this.uv.push((A.x + A.y * 0.3) * 0.5, (A.z + A.y * 0.7) * 0.5);
     }
-    const sphere = new THREE.IcosahedronGeometry(1, detail);
-    const p = sphere.attributes.position;
-    const corner: P3[] = [];
-    for (let i = 0; i < p.count; i++) {
-      let x = p.getX(i);
-      let y = p.getY(i);
-      let z = p.getZ(i);
-      const k = 1 + rough * noise.get(x * 1.3 + z * 0.7, y * 1.3 - z * 0.9) + rough * 0.4 * noise.get(x * 3.1 - z, y * 3.1 + z * 2.3);
-      x *= k;
-      y *= k;
-      z *= k;
-      for (const [nx, ny, nz, d] of planes) {
-        const over = x * nx + y * ny + z * nz - d;
-        if (over > 0) {
-          x -= nx * over * 0.94;
-          y -= ny * over * 0.94;
-          z -= nz * over * 0.94;
-        }
-      }
-      corner.push([x, y * squash, z]);
-      if (corner.length === 3) {
-        this.tri(corner[0], corner[1], corner[2]);
-        corner.length = 0;
-      }
-    }
-    sphere.dispose();
+    for (const i of index) this.index.push(base + i);
     return this;
+  }
+
+  /** Multiplies every colour so far. */
+  shaded(k: number): this {
+    for (let i = 0; i < this.color.length; i++) this.color[i] *= k;
+    return this;
+  }
+
+  /** Smooth sheet over a grid of points; `shade` tints each one. Normals point along (row direction) x (column direction). */
+  patch(cols: number, rows: number, point: (s: number, t: number) => P3, shade?: (s: number, t: number) => number): this {
+    const position: number[] = [];
+    const normal: number[] = [];
+    const color: number[] = [];
+    const index: number[] = [];
+    const e = 0.01;
+    for (let j = 0; j <= rows; j++) {
+      for (let i = 0; i <= cols; i++) {
+        const u = i / cols;
+        const v = j / rows;
+        position.push(...point(u, v));
+        const a = point(Math.max(0, u - e), v);
+        const b = point(Math.min(1, u + e), v);
+        const c = point(u, Math.max(0, v - e));
+        const d = point(u, Math.min(1, v + e));
+        E1.set(d[0] - c[0], d[1] - c[1], d[2] - c[2]);
+        E2.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+        N.crossVectors(E1, E2);
+        if (N.lengthSq() < 1e-16) N.set(0, 1, 0);
+        N.normalize();
+        normal.push(N.x, N.y, N.z);
+        const k = shade ? shade(u, v) : 1;
+        color.push(k, k, k);
+        if (i === cols || j === rows) continue;
+        const p = j * (cols + 1) + i;
+        index.push(p, p + cols + 1, p + cols + 2, p, p + cols + 2, p + 1);
+      }
+    }
+    return this.mesh(position, normal, index, color);
+  }
+
+  /** A quad with chosen texture coordinates, normals and shades at its corners (a b c d, counter-clockwise). */
+  card(p: readonly [P3, P3, P3, P3], n: readonly [P3, P3, P3, P3], t: readonly [P2, P2, P2, P2], shade: readonly [number, number, number, number]): this {
+    const flat = (v: readonly P3[]) => v.flatMap((q) => [q[0], q[1], q[2]]);
+    return this.mesh(flat(p), flat(n), [0, 1, 2, 0, 2, 3], shade.flatMap((k) => [k, k, k]), t.flatMap((q) => [q[0], q[1]]));
+  }
+
+  /** Weathered rock: see `rockForm`. Radius about 1 before the current matrix. */
+  rock(seed: number, detail: number, cuts = 9, rough = 0.28, squash = 0.75, options: RockOptions = {}): this {
+    const form = rockForm(seed, detail, { cuts, rough, squash, ...options });
+    return this.mesh(form.position, form.normal, form.index, form.color);
   }
 
   get size(): number {
@@ -198,6 +258,8 @@ export class MeshBuilder {
 
   /** Copies another builder's triangles in, shifted. */
   append(other: MeshBuilder, x: number, y: number, z: number): this {
+    const base = this.position.length / 3;
+    for (const i of other.index) this.index.push(base + i);
     for (let i = 0; i < other.position.length; i += 3) this.position.push(other.position[i] + x, other.position[i + 1] + y, other.position[i + 2] + z);
     for (const v of other.normal) this.normal.push(v);
     for (const v of other.color) this.color.push(v);
@@ -211,6 +273,7 @@ export class MeshBuilder {
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(this.normal, 3));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(this.color, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    geometry.setIndex(this.index);
     geometry.computeBoundingSphere();
     return geometry;
   }

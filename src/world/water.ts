@@ -1,5 +1,7 @@
 /** River and lake surfaces. Shapes follow the same tables as `waterDepthAt`. */
 import * as THREE from 'three';
+import { lerp, smoothstep } from '../core/noise';
+import { Rng } from '../core/rng';
 import type { GameContext } from '../core/types';
 import { ROW, type TerrainField } from './terrain';
 
@@ -83,8 +85,10 @@ export function buildIce(ctx: GameContext, field: TerrainField, group: THREE.Gro
     const index: number[] = [];
     const y = field.lakeLevels[k] + 0.03;
     const cx = field.pathCenterX(lake.z) + lake.u;
-    const rings = 5;
-    const sides = 28;
+    const rings = 22;
+    const sides = 72;
+    const color: number[] = [];
+    const { noise } = field;
     for (let i = 0; i <= rings; i++) {
       for (let j = 0; j < sides; j++) {
         const t = (j / sides) * Math.PI * 2;
@@ -93,13 +97,42 @@ export function buildIce(ctx: GameContext, field: TerrainField, group: THREE.Gro
         position.push(x, y, z);
         normal.push(0, 1, 0);
         uv.push(x * 0.12, z * 0.12);
+        // Clear black ice in the middle, clouded and dusted with snow in drifts and at the shore.
+        const cloud = smoothstep(-0.25, 0.45, noise.fbm(x * 0.07 + 5, z * 0.05, 3) + 0.55 * smoothstep(0.45, 0.85, i / rings) - 0.1);
+        color.push(lerp(0.34, 1.9, cloud), lerp(0.42, 1.42, cloud), lerp(0.5, 1.22, cloud));
         if (i === rings) continue;
         const a = i * sides + j;
         const b = i * sides + ((j + 1) % sides);
         index.push(a, a + sides, b + sides, a, b + sides, b);
       }
     }
-    const mesh = new THREE.Mesh(toGeometry(position, normal, uv, index), ctx.render.materials.ice());
+    // Cracks: pale ribbons that fork as they run, lying just above the sheet.
+    const rng = new Rng(field.spec.seed ^ 0x1ce);
+    const run = (x: number, z: number, heading: number, length: number, width: number, depth: number): void => {
+      let last: [number, number] | null = null;
+      const steps = Math.ceil(length / 1.3);
+      for (let s = 0; s <= steps; s++) {
+        const w = width * (1 - (s / steps) * 0.85) * rng.range(0.6, 1.3);
+        const nx = Math.cos(heading) * w;
+        const nz = -Math.sin(heading) * w;
+        const at = position.length / 3;
+        position.push(x - nx, y + 0.012, z - nz, x + nx, y + 0.012, z + nz);
+        normal.push(0, 1, 0, 0, 1, 0);
+        uv.push(x * 0.12, z * 0.12, x * 0.12, z * 0.12);
+        color.push(2, 1.6, 1.35, 2, 1.6, 1.35);
+        if (last) index.push(last[0], at, last[1], last[1], at, at + 1);
+        last = [at, at + 1];
+        x += Math.sin(heading) * 1.3;
+        z += Math.cos(heading) * 1.3;
+        heading += rng.range(-0.28, 0.28);
+        if (Math.hypot((x - cx) / lake.ru, (z - lake.z) / lake.rz) > 0.98) break;
+        if (depth > 0 && rng.chance(0.16)) run(x, z, heading + (rng.chance(0.5) ? 1 : -1) * rng.range(0.5, 1.2), length * 0.5, w * 0.7, depth - 1);
+      }
+    };
+    for (let i = 0; i < 9; i++) run(cx + rng.range(-0.6, 0.6) * lake.ru, lake.z + rng.range(-0.6, 0.6) * lake.rz, rng.range(0, 6.283), rng.range(14, 34), rng.range(0.03, 0.075), 2);
+    const geometry = toGeometry(position, normal, uv, index);
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
+    const mesh = new THREE.Mesh(geometry, ctx.render.materials.ice());
     mesh.receiveShadow = true;
     group.add(mesh);
     return mesh;
