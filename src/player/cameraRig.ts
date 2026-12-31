@@ -141,7 +141,19 @@ export class CameraRig {
     if (this.mode !== 'follow') return;
     const dx = hero.x - target.x, dz = hero.z - target.z;
     const apart = Math.hypot(dx, dz) > 0.5;
-    this.scene = { kind, target: target.clone(), seconds, t: 0, toHero: apart ? Math.atan2(dx, dz) : facing, rise: 0 };
+    // A creature keeps moving while it is on show: follow it, not the place it was named at.
+    let live: THREE.Vector3 | null = null;
+    if (kind === 'bossIntro' || kind === 'bossDown') {
+      let best = 4;
+      for (const c of this.ctx.creatures.list()) {
+        const d = c.position.distanceTo(target);
+        if (d < best) {
+          best = d;
+          live = c.position;
+        }
+      }
+    }
+    this.scene = { kind, target: live ?? target.clone(), seconds, t: 0, toHero: apart ? Math.atan2(dx, dz) : facing, rise: 0 };
   }
 
   get directing(): boolean {

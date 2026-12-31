@@ -55,8 +55,8 @@ export function cinematicShot(kind: CinematicKind, k: number, toHero: number, ou
       break;
     case 'summit':
       out.angle = toHero + lerp(-0.55, 1.75, k);
-      out.distance = lerp(3.4, 6.6, k);
-      out.height = lerp(1.35, 2.9, k);
+      out.distance = lerp(2.5, 5.4, k);
+      out.height = lerp(1.4, 2.5, k);
       out.aim = lerp(1.5, 1.35, k);
       out.fov = lerp(46, 58, k);
       break;

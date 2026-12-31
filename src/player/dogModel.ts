@@ -134,7 +134,7 @@ export function buildDogGeometry(detail: number): THREE.BufferGeometry {
     const ty = b[1] - a[1], tz = b[2] - a[2], tl = Math.hypot(ty, tz);
     const n: Vec = [Math.cos(ang), (Math.sin(ang) * tz) / tl, (-Math.sin(ang) * ty) / tl];
     const inside = n[1] * (k < 3 ? 0 : -1) + n[2] * (k < 3 ? 1 : 0) > 0.4;
-    m.clump([n[0] * 0.052, lerp(a[1], b[1], f) + n[1] * 0.052, lerp(a[2], b[2], f) + n[2] * 0.052], [n[0] * 0.5, n[1] * 0.5 + ty / tl, n[2] * 0.5 + tz / tl], n, rng.range(0.13, 0.18), 0.028 * broad, shadeHex(inside ? mixHex(BLACK, CREAM, 0.7) : BLACK, rng.range(0.75, 1.15)), tailSkin, { droop: 0.1, tip: 1.25 });
+    m.clump([n[0] * 0.052, lerp(a[1], b[1], f) + n[1] * 0.052, lerp(a[2], b[2], f) + n[2] * 0.052], [n[0] * 0.2, n[1] * 0.2 + ty / tl, n[2] * 0.2 + tz / tl], n, rng.range(0.085, 0.125), 0.028 * broad, shadeHex(inside ? mixHex(BLACK, CREAM, 0.7) : BLACK, rng.range(0.75, 1.15)), tailSkin, { droop: 0.1, tip: 1.25 });
   }
 
   // Coat: rows of overlapping clumps lying back and down, laid from the tail forward.
@@ -161,8 +161,8 @@ export function buildDogGeometry(detail: number): THREE.BufferGeometry {
       const a = ((i + (row % 2) * 0.5 + rng.range(-0.2, 0.2)) / count) * Math.PI * 2;
       const n: Vec = [Math.cos(a), Math.sin(a) * 0.62, -Math.sin(a) * 0.75];
       const front = smoothstep(0.1, -0.35, n[1]);
-      const tone = mixHex(BLACK, mixHex(TAN, mixHex(CREAM, WHITE, row < 2 ? 0.6 : 0), row < 4 ? 0.75 : 0.1), front * (row === 4 ? 0.8 : 1));
-      m.clump([n[0] * r, y + n[1] * r, z + n[2] * r], [n[0] * 0.5, n[1] * 0.3 - 0.85 - front * 0.2, n[2] * 0.35 - (1 - front) * 0.75 + front * 0.12], n, rng.range(0.14, 0.22) * (1 + front * 0.1), 0.025 * broad, shadeHex(tone, rng.range(0.9, 1.1)), row < 2 ? ruffSkin : row < 4 ? D.neck : (_x, _y, _z, o) => headFur(o), { droop: 0.12, tip: 1.2 });
+      const tone = mixHex(BLACK, mixHex(TAN, mixHex(CREAM, WHITE, row < 2 ? 0.12 : 0), row < 2 ? 0.7 : row < 4 ? 0.5 : 0.1), front * (row === 4 ? 0.8 : 1));
+      m.clump([n[0] * r, y + n[1] * r, z + n[2] * r], [n[0] * 0.5, n[1] * 0.3 - 0.85 - front * 0.2, n[2] * 0.35 - (1 - front) * 0.75 + front * 0.12], n, rng.range(0.12, 0.19) * (1 + front * 0.1), 0.025 * broad, shadeHex(tone, rng.range(0.9, 1.1)), row < 2 ? ruffSkin : row < 4 ? D.neck : (_x, _y, _z, o) => headFur(o), { droop: 0.12, tip: 1.08 });
     }
   }
   // A red wool cord lost in the ruff, and the brass bell on it.
@@ -255,7 +255,7 @@ function dogHead(m: MeshBuilder, rng: Rng, some: (n: number) => number, broad: n
     // Brow: the tan spot that does most of the talking.
     m.surface(0.92);
     m.ellipsoid([0.046 * s, 0.95, 0.567], [0.0235, 0.0125, 0.016], BLACK, brow, { segs: m.segs(11, 7), rows: m.segs(7, 5), rot: [-0.5, 0, -0.18 * s] });
-    m.ellipsoid([0.043 * s, 0.949, 0.579], [0.0125, 0.0085, 0.0085], TAN, brow, { segs: m.segs(9, 6), rows: 5, rot: [-0.5, 0, -0.18 * s], shade: 1.15 });
+    m.ellipsoid([0.043 * s, 0.949, 0.574], [0.0125, 0.0075, 0.007], TAN, brow, { segs: m.segs(9, 6), rows: 5, rot: [-0.5, 0, -0.18 * s], shade: 1.15 });
     // Heavy dropped ears, set high, velvety, with a feathered edge.
     m.surface(0.85);
     m.loft([[0.058, 0.978, 0.468, 0.03, 0.014], [0.085, 0.982, 0.474, 0.046, 0.016], [0.108, 0.962, 0.481, 0.055, 0.015], [0.122, 0.922, 0.489, 0.056, 0.012], [0.127, 0.875, 0.495, 0.048, 0.01], [0.126, 0.832, 0.499, 0.032, 0.008], [0.124, 0.806, 0.5, 0.01, 0.004]].map(([x, y, z, w, t], i) => ({ c: [x * s, y, z] as Vec, u: [0, 0, w] as Vec, v: [t * s * (i < 2 ? 0.4 : 1), t * (i < 2 ? 1 : 0.25), 0] as Vec, p: 2.3, color: DEEP, shade: i < 2 ? 1.25 : 1 })), { skin: ear, segs: m.segs(12, 7), capStart: true, capEnd: true });

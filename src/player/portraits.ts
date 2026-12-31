@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import type { CharacterId, ExpressionId, GameContext, NpcId } from '../core/types';
 import { DogRig } from './dogRig';
-import type { FigureMaterials } from './figure';
+import { detailFor, type FigureMaterials } from './figure';
 import { HumanRig } from './humanRig';
 import { getHumanSpec } from './skeleton';
 
@@ -80,24 +80,27 @@ export class Portraits {
   private render(id: PortraitId, expression: ExpressionId, size: number): string | null {
     const { scene, camera, quad, flat } = this.setStage();
     const { renderer } = this.ctx.render;
-    const rig = id === 'sheru' ? new DogRig(this.materials(), 0.8) : new HumanRig(id, this.materials(), 0.85, 'none');
+    // The detail the camp uses for the climber on show, so both share one sculpted figure.
+    const detail = Math.max(0.72, detailFor(this.ctx, true));
+    const rig = id === 'sheru' ? new DogRig(this.materials(), detail) : new HumanRig(id, this.materials(), detail, 'none');
     const wide = size * 2;
     const large = new THREE.WebGLRenderTarget(wide, wide, { type: renderer.extensions.has('EXT_color_buffer_float') ? THREE.HalfFloatType : THREE.UnsignedByteType });
     const small = new THREE.WebGLRenderTarget(size, size, { depthBuffer: false });
     const before = { target: renderer.getRenderTarget(), color: renderer.getClearColor(new THREE.Color()), alpha: renderer.getClearAlpha(), autoClear: renderer.autoClear, tone: renderer.toneMapping };
     const shadows = renderer.shadowMap.autoUpdate;
     try {
-      rig.object.rotation.y = -0.42;
+      // Turned away a little; the dog less, so that its tail stays behind its head.
+      rig.object.rotation.y = id === 'sheru' ? -0.13 : -0.42;
       const eye = new THREE.Vector3();
       if (rig instanceof HumanRig) {
         const s = getHumanSpec(rig.id).scale;
         camera.fov = 15.5;
-        camera.position.set(0.02, 1.62 * s, 1.95);
-        camera.lookAt(0.02, 1.605 * s, 0);
+        camera.position.set(-0.008, 1.62 * s, 1.95);
+        camera.lookAt(-0.008, 1.605 * s, 0);
       } else {
         camera.fov = 19;
-        camera.position.set(-0.05, 0.98, 2.5);
-        camera.lookAt(-0.17, 0.89, 0.2);
+        camera.position.set(-0.02, 1.0, 2.5);
+        camera.lookAt(-0.07, 0.86, 0.3);
       }
       eye.copy(camera.position);
       camera.updateProjectionMatrix();

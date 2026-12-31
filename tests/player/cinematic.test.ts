@@ -28,7 +28,7 @@ describe('directed camera moments', () => {
       let before: Shot | null = null;
       for (let k = 0; k <= 1.0001; k += 0.02) {
         const s = { ...cinematicShot(kind, k, 0.7, { angle: 0, distance: 0, height: 0, aim: 0, fov: 0 }) };
-        expect(s.distance).toBeGreaterThan(3);
+        expect(s.distance).toBeGreaterThan(2.4);
         expect(s.height).toBeGreaterThan(0.4);
         expect(s.fov).toBeGreaterThan(30);
         expect(s.fov).toBeLessThan(70);

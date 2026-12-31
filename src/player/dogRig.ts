@@ -145,7 +145,7 @@ export class DogRig implements CharacterRig {
     const back = Math.max(id === 'afraid' ? k : 0, id === 'hurt' ? k : 0, id === 'angry' ? 0.6 * k : 0, id === 'exhausted' ? 0.4 * k : 0, id === 'cold' ? 0.5 * k : 0);
     const alert = id === 'focused' ? k : id === 'joy' ? 0.45 * k : 0;
     const tuck = id === 'afraid' ? k : id === 'hurt' ? 0.8 * k : id === 'cold' ? 0.45 * k : id === 'exhausted' ? 0.35 * k : 0;
-    return { ears: alert * 0.42 - back * 0.1, earsFlat: back * 0.75 - alert * 0.25, tail: -tuck * 1.5, wag: id === 'joy' ? k : id === 'calm' ? 0.25 * k : -1 };
+    return { ears: alert * 0.2 - back * 0.1, earsFlat: back * 0.75 - alert * 0.25, tail: -tuck * 1.5, wag: id === 'joy' ? k : id === 'calm' ? 0.25 * k : -1 };
   }
 
   private write(p: Float32Array): void {

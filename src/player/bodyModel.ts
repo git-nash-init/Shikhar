@@ -24,8 +24,8 @@ export const torsoSkin: Skin = (x, y, _z, out) => {
   else if (y > 1.14) mix2(B.spine, B.chest, smoothstep(1.14, 1.3, y), out);
   else if (y > 0.95) mix2(B.hips, B.spine, smoothstep(0.98, 1.12, y), out);
   else {
-    const leg = smoothstep(0.95, 0.8, y) * 0.5;
-    const left = smoothstep(-0.1, 0.1, x);
+    const leg = smoothstep(0.97, 0.81, y) * 0.62;
+    const left = smoothstep(-0.07, 0.07, x);
     out.i = [B.hips, B.uLegL, B.uLegR, 0];
     out.w = [1 - leg, leg * left, leg * (1 - left), 0];
   }
@@ -272,7 +272,7 @@ export function jacketKeys(spec: HumanSpec, hex: number, yoke: number): RingY[] 
   const g = spec.girth;
   const s = spec.shoulder / 0.185;
   return [
-    { y: 0.83, rx: Math.max(0.187, 0.172 * g), rz: 0.137 * g, p: 2.5, color: hex },
+    { y: 0.83, rx: Math.max(0.192, 0.177 * g), rz: 0.143 * g, p: 2.5, color: hex },
     { y: 0.91, rx: Math.max(0.183, 0.173 * g), rz: 0.136 * g, p: 2.3, color: hex },
     { y: 1.03, rx: 0.15 * g, rz: 0.12 * g, p: 2.3, color: hex },
     { y: 1.17, rx: 0.164 * lerp(g, s, 0.5), rz: 0.128 * g, cz: 0.002, p: 2.35, color: hex },
