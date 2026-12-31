@@ -213,4 +213,12 @@ describe('audio module', () => {
     events.emit('player:died', { cause: 'fall' });
     expect(to('runOver')).toBe('defeat');
   });
+  it('gives the blow that downs the hero one sound, not a grunt on top of it', () => {
+    const { events, audio } = harness();
+    audio.unlock();
+    events.emit('player:damaged', { amount: 10, source: 'wolf', healthAfter: 0 });
+    events.emit('player:died', { cause: 'wolf' });
+    expect(played).toEqual(['death']);
+  });
+
 });
