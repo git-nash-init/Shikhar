@@ -170,9 +170,11 @@
         if (kind === 'avalancheChase') {
           rush = true;
           if (!piece.passed) {
-            tx = safeX - p.x;
-            tz = safeZ + 3 - p.z;
-            if (tz < 1 && Math.abs(tx) < 2) moving = 0;
+            // Round a rock of the world by the gap under the flags, then in behind it.
+            const round = piece.plan.natural && p.z < safeZ + 2;
+            tx = safeX - (round ? piece.plan.side * 3.4 : 0) - p.x;
+            tz = (round ? Math.max(2.5, safeZ - p.z) : safeZ + 4.5 - p.z);
+            if (!round && tz < 1 && Math.abs(tx) < 2) moving = 0;
           }
         } else if (kind === 'stampede') {
           // Off the trail, to the nearer side.

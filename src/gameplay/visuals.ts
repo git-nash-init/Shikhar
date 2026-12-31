@@ -64,6 +64,12 @@ function chasmMaterial(): THREE.MeshStandardMaterial {
         // Snow on the lip of an ice crack, bare earth on a gorge.
         vec3 lip = mix(vColor.rgb * 1.15, mix(vColor.rgb, vec3(1.0), 0.62), step(vColor.r, vColor.b));
         vec3 wall = mix(lip, vColor.rgb * (0.75 + 0.5 * ribs), smoothstep(0.02, 0.34, d));
+        float ice = step(vColor.r, vColor.b);
+        // A gorge: ledges of dark rock, sinking into shadow right from the lip, however low the eye.
+        float ledge = sin(d * 21.0 + ribs * 5.0 + sin(u * 0.9) * 2.0);
+        vec3 rock = vColor.rgb * (0.12 + 0.24 * ribs + 0.07 * ledge) * (1.0 - 0.75 * smoothstep(0.0, 0.7, d));
+        rock *= 0.45 + 0.55 * smoothstep(0.0, 0.5, abs(fract(u * 0.31 + sin(u) * 0.12) - 0.5) * 2.0);
+        wall = mix(rock, wall, ice);
         diffuseColor.rgb = mix(wall, vColor.rgb * 0.035, smoothstep(0.28, 1.0, d));
       }`,
       );
@@ -277,6 +283,7 @@ export function hideInstance(mesh: THREE.InstancedMesh, index: number): void {
 export class Visuals {
   readonly boulder = cragGeometry(11, 2);
   readonly crag = cragGeometry(31, 5);
+  readonly edgeStone = cragGeometry(17, 1);
   readonly snowLump = lumpGeometry(23, 1, 0.2, true);
   readonly icicle: THREE.BufferGeometry;
   readonly spikes: THREE.BufferGeometry;
@@ -336,7 +343,7 @@ export class Visuals {
   }
 
   dispose(): void {
-    for (const g of [this.boulder, this.snowLump, this.crag, this.icicle, this.spikes, this.plank, this.plate, this.quad, this.ring, this.streak]) g.dispose();
+    for (const g of [this.boulder, this.snowLump, this.crag, this.edgeStone, this.icicle, this.spikes, this.plank, this.plate, this.quad, this.ring, this.streak]) g.dispose();
     for (const m of [this.painted, this.ground, this.cover, this.glaze, this.crackLines, this.plankWood, this.chasm, this.powder, this.whiteout, this.foam, this.warn, this.halo]) m.dispose();
     this.glow.dispose();
     this.billow.dispose();

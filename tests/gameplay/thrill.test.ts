@@ -4,10 +4,11 @@ import { ROUTES } from '../../src/core/constants';
 import type { DamageSource, SetPieceKind, WorldFeature } from '../../src/core/types';
 import { PIECE_CALM, PIECE_LEAD, planLayout } from '../../src/gameplay/layout';
 import { buildRunPlan } from '../../src/gameplay/plan';
+import { Rng } from '../../src/core/rng';
 import { SetPieces } from '../../src/gameplay/setPieces';
 import type { PieceWorld } from '../../src/gameplay/setPieces/piece';
 import {
-  AVALANCHE, BRIDGE, HERO, ICE, ROCKSLIDE, avalancheArrival, bridgeMargin, heroArrival, planSetPieces, type SetPiecePlan,
+  AVALANCHE, BRIDGE, HERO, ICE, ROCKSLIDE, avalancheArrival, bridgeMargin, heroArrival, placeSetPiece, planSetPieces, type SetPiecePlan,
 } from '../../src/gameplay/setPieces/plan';
 import { THRILL, blowStop, chainFactor, coldAmount, isNearMiss, lowHealthAmount } from '../../src/gameplay/thrill';
 import { Visuals, WarningMarks } from '../../src/gameplay/visuals';
@@ -248,6 +249,51 @@ describe('set piece fairness', () => {
     director.clear();
     return { hits, ended, health: h.ctx.vitals.health, z: p.z };
   }
+
+  it('always says that a set piece is over: on death, at the summit, and when the run is left', () => {
+    for (const end of ['death', 'summit', 'camp'] as const) {
+      const h = harness();
+      h.start();
+      const visuals = new Visuals();
+      const piece = {
+        ctx: h.ctx, visuals, marks: new WarningMarks(visuals), hazards: null, heroActive: true,
+        hurt: () => 0, fallIn() {}, chill() {}, drain() {}, knock() {}, brush() {},
+      } as unknown as PieceWorld;
+      const log: string[] = [];
+      h.ctx.events.on('setPiece:started', ({ kind }) => log.push(`start ${kind}`));
+      h.ctx.events.on('setPiece:ended', ({ kind, survived }) => log.push(`end ${kind} ${survived}`));
+      const director = new SetPieces(piece, { started() {}, ended() {} });
+      director.begin([{ kind: 'stampede', stageIndex: 0, difficulty: 0.3, z: 100, end: 160, safeX: 0, safeZ: 160, side: -1, reach: 25, seed: 3 }]);
+      h.player.position.set(h.ctx.world.pathCenterX(100), 0, 100.5);
+      for (let i = 0; i < 6; i++) director.update(1 / 30);
+      expect(log).toEqual(['start stampede']);
+      if (end === 'death') (h.ctx.gameplay.run as unknown as { down: boolean }).down = true;
+      if (end === 'summit') (h.ctx.flow as unknown as { state: string }).state = 'runOver';
+      if (end === 'camp') director.clear();
+      else for (let i = 0; i < 3; i++) director.update(1 / 30);
+      director.clear();
+      expect(log, end).toEqual(['start stampede', 'end stampede false']);
+    }
+  });
+
+  it('runs to a rock of the world where there is one, never to a long cliff', () => {
+    const base = rich();
+    const world = {
+      ...base,
+      features: [
+        ...base.features.filter((f) => f.kind !== 'lake' && f.kind !== 'bridge'),
+        { kind: 'cliff', position: at(-6, 240), radius: 4, stageIndex: 0, heading: Math.PI / 2 },
+        { kind: 'cliff', position: at(8, 230), radius: 14, stageIndex: 0, heading: -Math.PI / 2 },
+      ] as WorldFeature[],
+    };
+    const stage = { index: 0, biome: 'glacier', zStart: 0, zEnd: 400, difficulty: 0.3 } as unknown as Parameters<typeof placeSetPiece>[2];
+    const placed = placeSetPiece(world, 'avalancheChase', stage, false, new Rng(4));
+    expect(placed).toMatchObject({ natural: true, safeZ: 240.4, side: -1 });
+    expect(placed!.safeX).toBeLessThan(-6);
+    // By way of the flags, then in behind the rock.
+    const run = Math.hypot(placed!.safeX + 3.4, placed!.safeZ + 2 - placed!.z) + 4.5;
+    expect(heroArrival(run, HERO.sprint)).toBeLessThan(avalancheArrival(placed!.safeZ - placed!.z) - 0.5);
+  });
 
   const start = AVALANCHE.look + HERO.react;
 

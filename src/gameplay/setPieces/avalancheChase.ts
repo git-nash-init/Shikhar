@@ -25,14 +25,15 @@ export class AvalancheChase extends SetPiece {
     const { visuals } = this.world;
     const low = this.ctx.render.tier === 'low';
     const { safeX, safeZ } = this.plan;
-    const rock = this.instanced(visuals.crag, this.ctx.render.materials.rock(), 6);
+    const natural = this.plan.natural === true;
+    const rock = natural ? null : this.instanced(visuals.crag, this.ctx.render.materials.rock(), 6);
     const lay = (i: number, x: number, z: number, r: number, tall: number) => {
       this.q.setFromEuler(this.e.set(this.rng.range(-0.2, 0.2), this.rng.range(0, 6), this.rng.range(-0.15, 0.15)));
       this.m.compose(this.p.set(x, this.ground(x, z) + r * 0.35, z), this.q, this.s.set(r, r * tall, r * 0.9));
-      rock.setMatrixAt(i, this.m);
+      rock?.setMatrixAt(i, this.m);
     };
     // Two leaning outcrops with a gap to run through, and smaller ones at their feet.
-    [-1, 1].forEach((side, i) => {
+    if (!natural) [-1, 1].forEach((side, i) => {
       const x = safeX + side * 3.9;
       const r = 2.45 + this.rng.range(-0.1, 0.15);
       this.rocks.push({ x, z: safeZ, r });
@@ -42,7 +43,6 @@ export class AvalancheChase extends SetPiece {
     });
     // Prayer flags strung over the gap: the one bright thing on the slope.
     const parts: THREE.BufferGeometry[] = [];
-    const y = this.ground(safeX, safeZ);
     for (const side of [-1, 1]) {
       const pole = new THREE.CylinderGeometry(0.05, 0.07, 5.4, 6);
       pole.translate(side * 1.75, 2.6, -0.4);
@@ -56,7 +56,9 @@ export class AvalancheChase extends SetPiece {
       parts.push(setColor(flag, FLAGS[i % 5]));
     }
     const gate = new THREE.Mesh(this.own(mergeParts(parts)), visuals.painted);
-    gate.position.set(safeX, y, safeZ);
+    // Beside the world's rock the flags stand on the trail side of it.
+    const gateX = natural ? safeX - this.plan.side * 3.4 : safeX;
+    gate.position.set(gateX, this.ground(gateX, safeZ), safeZ);
     gate.castShadow = true;
     this.group.add(gate);
     this.beacon = this.instanced(visuals.quad, visuals.halo, 2, false);
@@ -101,7 +103,7 @@ export class AvalancheChase extends SetPiece {
   /** Behind the outcrops, on the side away from the wall. */
   sheltered(x: number, z: number): boolean {
     const { safeX, safeZ } = this.plan;
-    return z > safeZ - 0.6 && z < safeZ + 8 && Math.abs(x - safeX) < 6.6;
+    return z > safeZ - 0.6 && z < safeZ + 8 && Math.abs(x - safeX) < (this.plan.natural ? 5.4 : 6.6);
   }
 
   private frontAt(t: number): number {

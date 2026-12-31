@@ -18,6 +18,8 @@ export interface SetPiecePlan {
   /** Where to run to. */
   safeX: number;
   safeZ: number;
+  /** Avalanche: cover is a rock of the world's own, not a pair of outcrops set up for it. */
+  natural?: boolean;
   /** The side the danger comes from; for a stampede, -1 comes towards the hero and 1 from behind. */
   side: -1 | 1;
   /** Rockslide: how far away the slope stands. */
@@ -37,6 +39,8 @@ export const AVALANCHE = {
   behind: 56,
   speed: 13.4,
   shelter: 50,
+  /** A rock of the world stands beside the trail: the way round behind it is longer, so the run is shorter. */
+  rock: 43,
   damage: 40,
   /** Never more than this share of full health. */
   share: 0.45,
@@ -102,6 +106,18 @@ function openTrail(world: TerrainProbe, kind: SetPieceKind, from: number, to: nu
   return true;
 }
 
+/** A rock of the world's own to hide behind, with an open run up to it. Real cliffs are far longer. */
+function findShelter(world: TerrainProbe, stage: number, ideal: number, from: number, to: number) {
+  let best = null;
+  for (const f of world.features) {
+    if (f.kind !== 'cliff' || f.radius > 5 || f.stageIndex !== stage) continue;
+    const z = f.position.z - AVALANCHE.rock;
+    if (z < from || z > to || !openTrail(world, 'avalancheChase', z, z + LENGTH.avalancheChase)) continue;
+    if (!best || Math.abs(z - ideal) < Math.abs(best.position.z - AVALANCHE.rock - ideal)) best = f;
+  }
+  return best;
+}
+
 export function placeSetPiece(world: TerrainProbe, kind: SetPieceKind, stage: StageDef, last: boolean, rng: Rng, early = false): SetPiecePlan | null {
   const side = rng.chance(0.5) ? 1 : -1;
   const base: SetPiecePlan = {
@@ -128,6 +144,19 @@ export function placeSetPiece(world: TerrainProbe, kind: SetPieceKind, stage: St
   const to = limit - length;
   if (to <= from) return null;
   const ideal = early ? from + 24 : from + (to - from) * rng.range(0.3, 0.75);
+  if (kind === 'avalancheChase') {
+    const shelter = findShelter(world, stage.index, ideal, from, to);
+    if (shelter) {
+      const out = Math.sign(-(shelter.heading ?? 0)) || 1;
+      base.natural = true;
+      base.side = out as 1 | -1;
+      base.safeX = shelter.position.x + out * 1.4;
+      base.safeZ = shelter.position.z + 0.4;
+      base.z = shelter.position.z - AVALANCHE.rock;
+      base.end = base.z + length;
+      return base;
+    }
+  }
   for (let off = 0; off < to - from + 40; off += 5) {
     for (const sign of off === 0 ? [1] : [1, -1]) {
       const z = ideal + sign * off;

@@ -397,7 +397,7 @@ export class RopeBridge extends Hazard {
       // Our own gorge. It ends a few metres either side, so the trail is never closed.
       this.gorge = new Crack(this, 13, this.half * 2 - 1.4, 0.35, true);
       addMesh(this.group, this.own(this.gorge.opening(0x6b6255)), v.chasm, 1);
-      addMesh(this.group, this.own(this.gorge.rim(0.5, 0.1, 0x9a8f7e, 0x7d7668)), v.ground, 3);
+      this.edgeStones(this.gorge);
     }
     // On the world's bridge the posts, ropes and deck height are the world's; only the planks are ours.
     this.width = 2.8;
@@ -414,6 +414,27 @@ export class RopeBridge extends Hazard {
       this.planks.setColorAt(i, place.onFeature ? colour.set([0x7a5a3c, 0x6b4d33, 0x86684a][i % 3]).multiplyScalar(shade) : colour.setScalar(shade));
     }
     this.planks.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Broken rock along both lips, so the gorge looks torn open and not cut out. */
+  private edgeStones(gorge: Crack): void {
+    const low = this.ctx.render.tier === 'low';
+    const count = low ? 34 : 64;
+    const stones = this.instanced(this.world.visuals.edgeStone, this.ctx.render.materials.rock(), count);
+    for (let i = 0; i < count; i++) {
+      const side = i % 2 ? 1 : -1;
+      const t = ((i >> 1) + this.rng.range(0.1, 0.9)) / Math.ceil(count / 2);
+      const k = Math.min(gorge.n - 1, Math.floor(t * gorge.n));
+      const u = (t - 0.5) * gorge.length;
+      // Small on the way to the planks, where boots pass; big out at the ends.
+      const path = Math.abs(u) < this.width / 2 + 0.7;
+      const r = path ? this.rng.range(0.12, 0.2) : this.rng.range(0.24, 0.75);
+      const v = gorge.offset[k] + side * (gorge.half[k] + r * this.rng.range(0.05, 0.5));
+      const [x, y, z] = gorge.at(u, v, path ? -r * 0.5 : -r * 0.25);
+      this.m.compose(this.at.set(x, y, z), this.q.setFromEuler(this.e.set(this.rng.range(-0.3, 0.3), this.rng.range(0, 6), this.rng.range(-0.3, 0.3))), this.s.set(r * this.rng.range(0.9, 1.6), r * this.rng.range(0.6, 1), r));
+      stones.setMatrixAt(i, this.m);
+    }
+    stones.instanceMatrix.needsUpdate = true;
   }
 
   /** Is the hero on the planks right now? */

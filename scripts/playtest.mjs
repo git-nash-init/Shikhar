@@ -311,6 +311,23 @@ async function boss() {
   await game.close();
 }
 
+/** Every obstacle of a kind on a route, seen from just before it. */
+async function hazards() {
+  const game = await open({ query: `debug=1&mute=1&god=1&quality=${opt('quality', 'high')}` });
+  await game.start(opt('route', 'route1'), Number(opt('seed', '7')));
+  await game.hud(false);
+  const kind = opt('kind', 'ropeBridge');
+  const at = await game.page.evaluate((k) => __shikharGameplay.layout.hazards.filter((h) => h.kind === k).map((h) => h.z), kind);
+  for (const z of at.slice(0, Number(opt('count', '3')))) {
+    await game.page.evaluate((to) => {
+      __bot.teleport(to - 12);
+      __bot.frames(30);
+    }, z);
+    console.log(await game.shot(`hazard-${kind}-${Math.round(z)}`, 3));
+  }
+  await game.close();
+}
+
 /** Pictures of a set piece while it runs. */
 async function pieces() {
   const where = { avalancheChase: 'route1', stampede: 'route1', bridgeCollapse: 'route1', rockslide: 'route2', iceBreakup: 'route1', blizzardFront: 'route4' };
@@ -438,10 +455,10 @@ async function portraits() {
   await game.close();
 }
 
-const commands = { walk, runs, soak, budget, portraits, campaign, pieces, boss };
+const commands = { walk, runs, soak, budget, portraits, campaign, pieces, boss, hazards };
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const command = commands[args[0]];
-  if (!command) console.log('usage: playtest.mjs walk | runs | soak | budget | portraits | campaign | pieces | boss');
+  if (!command) console.log('usage: playtest.mjs walk | runs | soak | budget | portraits | campaign | pieces | boss | hazards');
   else await command();
   process.exit(0);
 }

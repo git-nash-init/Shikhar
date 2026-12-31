@@ -560,7 +560,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
         layout.setPieces = [];
         for (const stage of plan.stages) {
           if (!BIOMES[pieceTest].includes(stage.biome)) continue;
-          const placed = placeSetPiece(ctx.world, pieceTest, stage, false, new Rng(plan.seed), true);
+          const placed = placeSetPiece(ctx.world, pieceTest, stage, stage.index === plan.stages.length - 1, new Rng(plan.seed), true);
           if (!placed) continue;
           layout.setPieces.push(placed);
           layout.hazards = layout.hazards.filter((h) => h.onFeature || h.z < placed.z - 20 || h.z > placed.end + 30);

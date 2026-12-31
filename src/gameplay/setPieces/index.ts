@@ -67,7 +67,10 @@ export class SetPieces {
     if (this.current) {
       const piece = this.current;
       piece.idle(dt);
-      const down = this.world.ctx.gameplay.run?.down !== false;
+      const { run } = this.world.ctx.gameplay;
+      // A fall in health, the summit, or leaving for camp ends it: whoever was told it began hears that it is over.
+      const { state } = this.world.ctx.flow;
+      const down = run?.down !== false || (state !== 'run' && state !== 'paused');
       if (down || piece.step(dt)) this.finish(piece, !down && !piece.caught);
       return;
     }
@@ -113,9 +116,9 @@ export class SetPieces {
   }
 
   clear(): void {
-    this.current?.stop();
-    for (const piece of [this.current, this.ready, ...this.past]) piece?.dispose();
-    this.current = this.ready = null;
+    if (this.current) this.finish(this.current, false);
+    for (const piece of [this.ready, ...this.past]) piece?.dispose();
+    this.ready = null;
     this.past.length = 0;
     this.queue = [];
   }
