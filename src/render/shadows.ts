@@ -37,6 +37,8 @@ export class KeyLightSystem {
   /** Light direction used for shadows; follows the sun in small steps so shadows do not shimmer. */
   private readonly heldDirection = new THREE.Vector3(0, 1, 0);
 
+  private reach = 1;
+
   constructor(private readonly scene: THREE.Scene) {}
 
   configure(config: TierConfig['shadow']): void {
@@ -55,8 +57,6 @@ export class KeyLightSystem {
     } else {
       const light = new THREE.DirectionalLight(0xffffff, 1);
       const camera = light.shadow.camera;
-      camera.left = camera.bottom = -config.reach;
-      camera.right = camera.top = config.reach;
       camera.near = 1;
       camera.far = 320;
       light.shadow.mapSize.set(config.mapSize, config.mapSize);
@@ -68,6 +68,23 @@ export class KeyLightSystem {
     }
     this.light.name = 'keyLight';
     this.scene.add(this.light);
+    this.fit();
+  }
+
+  /** Shrinks the covered area (1 = as configured): fewer casters to draw. */
+  setReach(share: number): void {
+    if (this.reach === share) return;
+    this.reach = share;
+    this.fit();
+  }
+
+  private fit(): void {
+    const { light, config } = this;
+    if (!light || !config || config.cascades === 2) return;
+    const camera = (light as THREE.DirectionalLight).shadow.camera;
+    camera.left = camera.bottom = -config.reach * this.reach;
+    camera.right = camera.top = config.reach * this.reach;
+    camera.updateProjectionMatrix();
   }
 
   update(camera: THREE.PerspectiveCamera, direction: THREE.Vector3, color: readonly number[], intensity: number, shadows: boolean): void {
@@ -82,13 +99,14 @@ export class KeyLightSystem {
       light.position.copy(this.heldDirection);
       return;
     }
+    const reach = config.reach * this.reach;
     const e = camera.matrixWorld.elements;
     this.forward.set(-e[8], 0, -e[10]);
     if (this.forward.lengthSq() > 1e-6) this.forward.normalize();
-    this.center.set(e[12], e[13], e[14]).addScaledVector(this.forward, config.reach * 0.68);
+    this.center.set(e[12], e[13], e[14]).addScaledVector(this.forward, reach * 0.68);
     // Looking down (or orbiting from above), stay near what is in view.
     this.center.y += Math.max(-12, -e[9] * 8);
-    snapToTexels(this.center, this.heldDirection, (config.reach * 2) / config.mapSize);
+    snapToTexels(this.center, this.heldDirection, (reach * 2) / config.mapSize);
     const target = (light as THREE.DirectionalLight).target;
     target.position.copy(this.center);
     light.position.copy(this.center).addScaledVector(this.heldDirection, 160);

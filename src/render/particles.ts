@@ -90,8 +90,28 @@ float skSprite( float shape, vec2 q, float seed ) {
 }
 `;
 
-const BURST_VERTEX = /* glsl */ `
+/** Haze and glare are worked out per corner: a sprite is small, or as smooth as mist. */
+const PARTICLE_FOG = /* glsl */ `
+#define SK_UNSCALED
 ${GLOBALS_GLSL}
+${FOG_FUNCTIONS_GLSL}
+uniform vec3 uFog;
+uniform vec2 uFogRange;
+// haze colour times its share; what is left of the sprite's own colour
+varying vec4 vHaze;
+varying float vToSun;
+void skAir( vec3 ray, float focus ) {
+	float dist = length( ray );
+	vec3 dir = ray / max( dist, 1e-3 );
+	float t = max( dist - uFogRange.x, 0.0 ) / max( uFogRange.y - uFogRange.x, 1.0 );
+	float thick = 1.0 - exp( - t * ( 0.6 + 2.6 * t ) );
+	vHaze = vec4( skFogColor( uFog, dir ) * thick, 1.0 - thick );
+	vToSun = pow( max( dot( dir, uSk[2].xyz ), 0.0 ), focus );
+}
+`;
+
+const BURST_VERTEX = /* glsl */ `
+${PARTICLE_FOG}
 attribute vec4 aStart; // position, birth time
 attribute vec4 aVelocity; // velocity, life
 attribute vec4 aColor; // rgb, alpha
@@ -102,7 +122,6 @@ uniform float uTime;
 varying vec2 vQ;
 varying vec4 vColor;
 varying vec3 vLook;
-varying vec3 vRay;
 varying float vGround;
 varying vec2 vLit;
 void main() {
@@ -110,7 +129,7 @@ void main() {
 	float life = age / max( aVelocity.w, 1e-3 );
 	if ( life < 0.0 || life >= 1.0 ) {
 		gl_Position = vec4( 0.0, 0.0, -2.0, 1.0 );
-		vQ = vec2( 0.0 ); vColor = vec4( 0.0 ); vLook = vec3( 0.0 ); vRay = vec3( 0.0, 0.0, 1.0 ); vGround = 0.0; vLit = vec2( 0.0 );
+		vQ = vec2( 0.0 ); vColor = vec4( 0.0 ); vLook = vec3( 0.0 ); vHaze = vec4( 0.0 ); vToSun = 0.0; vGround = 0.0; vLit = vec2( 0.0 );
 		return;
 	}
 	float drag = aMotion.w;
@@ -150,20 +169,7 @@ void main() {
 	vColor.a *= smoothstep( 0.4, 1.4, - view.z );
 	if ( aLook.x > 4.5 ) vColor.a *= pow( 0.5 + 0.5 * sin( age * ( 2.0 + aLook.z * 3.0 ) + aLook.z * 30.0 ), 3.0 );
 	vLook = aLook.xyz;
-	vRay = view.xyz * mat3( viewMatrix );
-}
-`;
-
-const PARTICLE_FOG = /* glsl */ `
-#define SK_UNSCALED
-${GLOBALS_GLSL}
-${FOG_FUNCTIONS_GLSL}
-uniform vec3 uFog;
-uniform vec2 uFogRange;
-vec3 skParticleFog( vec3 color, vec3 ray ) {
-	float dist = length( ray );
-	float t = max( dist - uFogRange.x, 0.0 ) / max( uFogRange.y - uFogRange.x, 1.0 );
-	return mix( color, skFogColor( uFog, ray / max( dist, 1e-3 ) ), 1.0 - exp( - t * ( 0.6 + 2.6 * t ) ) );
+	skAir( view.xyz * mat3( viewMatrix ), 6.0 );
 }
 `;
 
@@ -172,13 +178,14 @@ const BURST_FRAGMENT = /* glsl */ `
 varying vec2 vQ;
 varying vec4 vColor;
 varying vec3 vLook;
-varying vec3 vRay;
 varying float vGround;
+varying vec4 vHaze;
+varying float vToSun;
+${GLOBALS_GLSL}
 varying vec2 vLit;
 uniform vec3 uLight;
 uniform vec3 uKey;
 ${SHAPES_GLSL}
-${PARTICLE_FOG}
 void main() {
 	float a = vColor.a * skSprite( vLook.x, vQ, vLook.z );
 	if ( vLook.x < 0.5 ) a *= smoothstep( 0.0, 1.0, vGround );
@@ -188,10 +195,9 @@ void main() {
 	vec3 light = uLight * shade;
 	if ( vLook.x < 0.5 ) light = uLight * ( 0.72 + 0.28 * vLit.y ) + uKey * 0.17 * clamp( vLit.x + ( a / max( vColor.a, 1e-3 ) - 0.5 ) * 0.6, -0.6, 1.0 );
 	// Drops and thin puffs pass light on: bright against the sun, dull with it behind the viewer.
-	float toSun = pow( max( dot( normalize( vRay ), uSk[2].xyz ), 0.0 ), 6.0 );
-	light += uKey * toSun * ( vLook.x > 0.5 && vLook.x < 1.5 ? 0.6 : 0.3 );
+	light += uKey * vToSun * ( vLook.x > 0.5 && vLook.x < 1.5 ? 0.6 : 0.3 );
 	vec3 color = vColor.rgb * mix( light, vec3( 3.4 ), glow );
-	color = mix( skParticleFog( color, vRay ), color, glow );
+	color = mix( color * vHaze.a + vHaze.rgb, color, glow );
 	// Premultiplied: glow removes the background darkening, which makes it additive.
 	gl_FragColor = vec4( color * a * uSk[6].w, a * ( 1.0 - glow ) );
 }
@@ -199,7 +205,8 @@ void main() {
 
 const WEATHER_VERTEX = /* glsl */ `
 attribute vec4 aSeed;
-${GLOBALS_GLSL}
+${PARTICLE_FOG}
+uniform vec2 uWisps; // share of the mist wisps that are drawn, and how dense to make up for the rest
 uniform vec3 uFlakeShift;
 uniform vec3 uMoteShift;
 uniform vec3 uMistShift;
@@ -227,7 +234,7 @@ void main() {
 		float size = 5.0 + 7.0 * k;
 		offset = corner * vec2( size * 1.7, size * 0.55 );
 		float d = length( local );
-		alpha = clamp( uWeather.w * 1.3 + uWeather.y * 0.8 - k * 0.6, 0.0, 1.0 ) * 0.17 * smoothstep( 5.0, 14.0, d ) * ( 1.0 - smoothstep( 24.0, 34.0, d ) );
+		alpha = step( k, uWisps.x ) * clamp( uWeather.w * 1.3 + uWeather.y * 0.8 - k * 0.6, 0.0, 1.0 ) * uWisps.y * smoothstep( 5.0, 14.0, d ) * ( 1.0 - smoothstep( 24.0, 34.0, d ) );
 		shape = 0.0;
 	} else {
 		float k = ( kind - 0.05 ) / 0.95;
@@ -263,6 +270,8 @@ void main() {
 	vQ = corner;
 	vData = vec4( shape, alpha, aSeed.x, aSeed.y );
 	vRay = kind < 0.05 ? local + rightUp : local;
+	skAir( vRay, 5.0 );
+	if ( kind < 0.05 ) vHaze.rgb = skFogColor( uFog, normalize( vRay ) ) * 1.08;
 }
 `;
 
@@ -271,12 +280,14 @@ const WEATHER_FRAGMENT = /* glsl */ `
 varying vec2 vQ;
 varying vec4 vData;
 varying vec3 vRay;
+varying vec4 vHaze;
+varying float vToSun;
+${GLOBALS_GLSL}
 uniform vec3 uLight;
 uniform vec3 uSun;
 uniform sampler2D tGround;
 uniform vec4 uGround;
 ${SHAPES_GLSL}
-${PARTICLE_FOG}
 void main() {
 	float mote = step( 3.5, vData.x );
 	float a = vData.y * skSprite( min( vData.x, 3.0 ), vQ, vData.z );
@@ -288,11 +299,10 @@ void main() {
 		a *= smoothstep( 0.0, 2.2, over ) * ( 1.0 - smoothstep( 5.0, 9.5, over ) );
 	}
 	if ( a < 0.003 ) discard;
-	float toSun = pow( max( dot( normalize( vRay ), uSk[2].xyz ), 0.0 ), 5.0 );
 	vec3 color = vec3( 0.93, 0.96, 1.0 ) * uLight;
-	if ( vData.x < 0.5 ) color = skFogColor( uFog, normalize( vRay ) ) * 1.08 + uSun * toSun * 0.1;
+	if ( vData.x < 0.5 ) color = vHaze.rgb + uSun * vToSun * 0.1;
 	// Motes only shine where they catch the light.
-	color = mix( color, uSun * ( 0.12 + toSun * 0.55 ) + uLight * 0.25, mote );
+	color = mix( color, uSun * ( 0.12 + vToSun * 0.55 ) + uLight * 0.25, mote );
 	gl_FragColor = vec4( color * a * uSk[6].w, a * ( 1.0 - mote * 0.7 ) );
 }
 `;
@@ -386,6 +396,7 @@ export class ParticleSystem {
           uMistShift: { value: new THREE.Vector3() },
           uFlakeVelocity: { value: new THREE.Vector3() },
           uWeather: { value: new THREE.Vector4() },
+          uWisps: { value: new THREE.Vector2(1, 0.17) },
         },
         vertexShader: WEATHER_VERTEX,
         fragmentShader: WEATHER_FRAGMENT,
@@ -400,7 +411,10 @@ export class ParticleSystem {
     this.objects.push(this.burstMesh, this.weatherMesh);
   }
 
-  setCapacity(bursts: number, weather: number): void {
+  /** `wisps` is the share of the large mist sprites that is drawn: they cover the screen several times over. */
+  setCapacity(bursts: number, weather: number, wisps = 1): void {
+    this.ground.rowsPerFrame = wisps < 1 ? 1 : 2;
+    (this.weatherMesh.material.uniforms.uWisps.value as THREE.Vector2).set(wisps, 0.17 / Math.sqrt(wisps));
     this.capacity = Math.min(bursts, this.maxBursts);
     if (this.cursor >= this.capacity) this.cursor = 0;
     this.burstMesh.geometry.instanceCount = Math.min(this.burstMesh.geometry.instanceCount, this.capacity);

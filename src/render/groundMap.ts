@@ -5,7 +5,6 @@
 import * as THREE from 'three';
 
 const SIZE = 40;
-const ROWS_PER_FRAME = 2;
 
 export class GroundMap {
   readonly texture: THREE.IUniform<THREE.DataTexture>;
@@ -14,6 +13,8 @@ export class GroundMap {
   private readonly work = new Float32Array(SIZE * SIZE);
   private readonly next = new THREE.Vector4();
   private row = SIZE;
+  /** Rows of heights asked from the world per frame. */
+  rowsPerFrame = 2;
 
   constructor(private readonly groundAt: (x: number, z: number) => number) {
     const texture = new THREE.DataTexture(new Uint16Array(SIZE * SIZE), SIZE, SIZE, THREE.RedFormat, THREE.HalfFloatType);
@@ -30,7 +31,7 @@ export class GroundMap {
       this.row = 0;
       this.next.set(camera.x, camera.z, side, camera.y);
     }
-    const end = fresh ? SIZE : Math.min(SIZE, this.row + ROWS_PER_FRAME);
+    const end = fresh ? SIZE : Math.min(SIZE, this.row + this.rowsPerFrame);
     if (fresh) {
       this.row = 0;
       this.next.set(camera.x, camera.z, side, camera.y);

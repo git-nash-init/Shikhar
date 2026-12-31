@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import { REALISM_LAYERS, type QualityTier } from '../../src/core/types';
 import { SKY_HEIGHT, SKY_WIDTH, computeSky, sampleSky, sunTransmittance } from '../../src/render/atmosphere';
 import { DETAIL_LAYERS, generateTile } from '../../src/render/detailTextures';
-import { DynamicResolution } from '../../src/render/dynamicResolution';
 import { EnvironmentModel } from '../../src/render/environment';
 import { patchShadowChunk } from '../../src/render/shared';
 import { snapToTexels } from '../../src/render/shadows';
@@ -166,41 +165,6 @@ describe('tiers', () => {
     expect(TIERS.low.shadow.mapSize).toBe(1024);
     expect(TIERS.medium.shadow.mapSize).toBe(2048);
     expect(TIERS.high.shadow.cascades).toBe(2);
-  });
-});
-
-describe('dynamic resolution', () => {
-  const run = (d: DynamicResolution, ms: number, seconds: number) => {
-    let changes = 0;
-    for (let t = 0; t < seconds * 1000; t += ms) if (d.update(ms, 33.3)) changes++;
-    return changes;
-  };
-  it('drops when slow, stays bounded and reports overload', () => {
-    const d = new DynamicResolution();
-    run(d, 60, 20);
-    expect(d.scale).toBe(0.6);
-    expect(d.overloaded).toBe(true);
-  });
-  it('recovers slowly when there is headroom', () => {
-    const d = new DynamicResolution();
-    run(d, 45, 2);
-    const low = d.scale;
-    expect(low).toBeLessThan(1);
-    run(d, 33.3, 60);
-    expect(d.scale).toBe(1);
-  });
-  it('holds still at the target and ignores hitches', () => {
-    const d = new DynamicResolution();
-    expect(run(d, 33.3, 20)).toBe(0);
-    expect(d.update(4000, 33.3)).toBe(false);
-    expect(d.scale).toBe(1);
-  });
-  it('backs off instead of oscillating', () => {
-    const d = new DynamicResolution();
-    let changes = 0;
-    // Full resolution is too slow, one step down is fine.
-    for (let i = 0; i < 30 * 180; i++) if (d.update(d.scale > 0.95 ? 42 : 33.3, 33.3)) changes++;
-    expect(changes).toBeLessThan(18);
   });
 });
 

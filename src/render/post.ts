@@ -181,7 +181,9 @@ uniform float uGrade;
 uniform vec3 uLift;
 uniform vec3 uGamma;
 uniform vec3 uGain;
+uniform vec3 uSharp; // size of a drawn pixel, strength
 uniform vec2 uLook; // saturation, contrast
+uniform vec2 uCurve; // low tier: contrast and encoding as one power, and its factor
 #ifdef USE_AUX
 	uniform sampler2D tAux;
 	uniform vec2 uAuxTexel;
@@ -206,6 +208,23 @@ float ign( vec2 p ) { return fract( 52.9829189 * fract( dot( p, vec2( 0.06711056
 // Filmic curve (ACES fit by K. Narkowicz), applied per channel.
 vec3 filmic( vec3 x ) { return clamp( x * ( 2.51 * x + 0.03 ) / ( x * ( 2.43 * x + 0.59 ) + 0.14 ), 0.0, 1.0 ); }
 vec3 encode( vec3 c ) { return mix( c * 12.92, 1.055 * pow( max( c, 0.0 ), vec3( 1.0 / 2.4 ) ) - 0.055, step( 0.0031308, c ) ); }
+/** Brightness about as the eye gets it after tone mapping, 0..1. */
+float seen( vec3 c ) { float l = dot( c, vec3( 0.25, 0.65, 0.1 ) ) * uInverseScale * uExposure; return l / ( 1.0 + l ); }
+/**
+ * Contrast-adaptive sharpening while the picture is enlarged: undoes the softness of the
+ * linear filter where contrast is low, and holds back at edges that are sharp already, so
+ * nothing rings. Works on brightness only: four extra lookups.
+ */
+vec3 crisp( vec3 c, vec2 uv ) {
+	float m = seen( c );
+	vec4 n = vec4( seen( texture2D( tScene, uv + vec2( uSharp.x, 0.0 ) ).rgb ), seen( texture2D( tScene, uv - vec2( uSharp.x, 0.0 ) ).rgb ),
+		seen( texture2D( tScene, uv + vec2( 0.0, uSharp.y ) ).rgb ), seen( texture2D( tScene, uv - vec2( 0.0, uSharp.y ) ).rgb ) );
+	float low = min( m, min( min( n.x, n.y ), min( n.z, n.w ) ) );
+	float high = max( m, max( max( n.x, n.y ), max( n.z, n.w ) ) );
+	float w = - uSharp.z * sqrt( clamp( min( low, 1.0 - high ) / max( high, 1e-3 ), 0.0, 1.0 ) );
+	float better = clamp( ( m + w * dot( n, vec4( 1.0 ) ) ) / ( 1.0 + 4.0 * w ), low * 0.9, min( high * 1.06, 0.99 ) );
+	return c * ( better * ( 1.0 - m ) / max( m * ( 1.0 - better ), 1e-4 ) );
+}
 void main() {
 	vec3 color;
 	vec2 uv = vUv;
@@ -222,7 +241,7 @@ void main() {
 		}
 		vec2 out_ = ( vUv - vec2( 0.5, 0.47 ) ) * vec2( uAspect, 1.0 );
 		// Sharp centre: the hero and whatever is ahead stay readable.
-		float edge = smoothstep( 0.22, 0.95, length( out_ ) ) * uBlur;
+		float edge = smoothstep( 0.42, 1.05, length( out_ ) ) * uBlur;
 		if ( edge > 0.004 ) {
 			vec2 dir = ( vUv - vec2( 0.5, 0.47 ) ) * edge * 0.16;
 			float offset = ign( gl_FragCoord.xy );
@@ -232,7 +251,7 @@ void main() {
 				color += min( texture2D( tScene, vUv - dir * t ).rgb, vec3( 24.0 ) );
 			}
 			color /= float( BLUR_TAPS );
-		} else color = texture2D( tScene, uv ).rgb;
+		} else color = crisp( texture2D( tScene, uv ).rgb, uv );
 		if ( uMood.z > 0.01 ) {
 			// Slow motion: the edges soften and the colours part a little.
 			float part = min( rim, 1.4 ) * uMood.z;
@@ -245,7 +264,7 @@ void main() {
 			color = mix( vec3( r, color.g, b ), wide, clamp( part * 0.6, 0.0, 0.6 ) );
 		}
 	#else
-		color = texture2D( tScene, vUv ).rgb;
+		color = crisp( texture2D( tScene, vUv ).rgb, vUv );
 	#endif
 	color *= uInverseScale;
 	#ifdef USE_AUX
@@ -267,6 +286,17 @@ void main() {
 		float strong = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) );
 		color = mix( color, vec3( strong ), 0.34 * strong / ( strong + 1.1 ) );
 		color = filmic( color * 0.82 );
+		#ifdef SK_LITE
+			// Contrast and encoding are both powers: one instead of two, and one for the gamma.
+			color = pow( max( color * uGain + uLift * ( 1.0 - color ), 0.0 ), 1.0 / uGamma );
+			float luma = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) );
+			color = max( mix( vec3( luma ), color, uLook.x ), 0.0 );
+			vec2 v = ( vUv - 0.5 ) * vec2( 1.12, 1.0 );
+			color *= uCurve.y * ( 1.0 - smoothstep( 0.2, 0.95, dot( v, v ) * 2.0 ) * 0.32 );
+			// 1.055 x^(1/2.4) - 0.055 without its straight foot, which only shows below 1/255.
+			color = clamp( 1.055 * pow( color, vec3( uCurve.x ) ) - 0.055, 0.0, 1.0 );
+			color += ( ign( gl_FragCoord.xy + fract( uTime * 7.13 ) * 61.7 ) - 0.5 ) * 0.02;
+		#else
 		color = pow( max( color * uGain + uLift * ( 1.0 - color ), 0.0 ), 1.0 / uGamma );
 		float luma = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) );
 		color = max( mix( vec3( luma ), color, uLook.x ), 0.0 );
@@ -277,12 +307,13 @@ void main() {
 		color = encode( clamp( color, 0.0, 1.0 ) );
 		float grain = fract( sin( dot( gl_FragCoord.xy + fract( uTime * 7.13 ) * 61.7, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) - 0.5;
 		color += grain * 0.022 * ( 1.0 - luma * 0.6 );
+		#endif
 	} else {
 		// Plain Reinhard with a white point; no look.
 		color = color * ( 1.0 + color / 9.0 ) / ( 1.0 + color );
 		color = encode( clamp( color, 0.0, 1.0 ) );
 	}
-	if ( dot( uMood, vec4( 1.0 ) ) > 0.004 ) {
+	if ( uMood.x + uMood.y + uMood.z + uMood.w > 0.004 ) {
 		// On the finished picture, so a mood looks the same at noon and at midnight.
 		float grey = dot( color, vec3( 0.3, 0.6, 0.1 ) );
 		color = mix( color, vec3( grey ), uMood.z * 0.38 + uMood.x * 0.22 + uMood.y * 0.12 );
@@ -303,11 +334,15 @@ void main() {
 }
 `;
 
+/** Quarter, eighth, sixteenth, and the eighth again on the way up. */
+const GLOW_PARTS = [4, 8, 16, 8] as const;
+
 export interface PostSettings {
   shafts: boolean;
   occlusion: boolean;
   blur: number;
   grade: boolean;
+  bloom: boolean;
   /** Factor applied to scene light when the target is 8 bit. */
   scale: number;
   /** Low health, cold, slow motion, danger; 0..1 each. */
@@ -334,6 +369,8 @@ export class PostChain {
   private aux: THREE.ShaderMaterial | null = null;
   target: THREE.WebGLRenderTarget | null = null;
   private auxTarget: THREE.WebGLRenderTarget | null = null;
+  private readonly output = new THREE.Vector2();
+  private samples = 0;
   private readonly sun = new THREE.Vector3();
   private time = 0;
   private config: TierConfig | null = null;
@@ -343,6 +380,8 @@ export class PostChain {
   constructor(
     private readonly type: THREE.TextureDataType,
     private readonly detail: THREE.IUniform<THREE.DataArrayTexture>,
+    /** Can the browser draw into packed 11-11-10 bit floats? */
+    private readonly compact = false,
   ) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
@@ -356,6 +395,7 @@ export class PostChain {
     if (this.config === config) return;
     this.disposeTierResources();
     this.config = config;
+    this.samples = config.samples;
     const useAux = config.auxScale > 0;
     const common = { vertexShader: FULLSCREEN_VERTEX, depthTest: false, depthWrite: false, fog: false, toneMapped: false, blending: THREE.NoBlending };
     this.composite = new THREE.ShaderMaterial({
@@ -368,6 +408,7 @@ export class PostChain {
         CLOUD_LAYER: `${detailIndex('cloud')}.0`,
         ...(useAux ? { USE_AUX: 1 } : {}),
         ...(config.bloom ? { USE_GLOW: 1 } : {}),
+        ...(config.surfaces === 'lite' ? { SK_LITE: 1 } : {}),
       },
       uniforms: {
         tScene: { value: null },
@@ -379,7 +420,9 @@ export class PostChain {
         uLift: { value: new THREE.Vector3() },
         uGamma: { value: new THREE.Vector3(1, 1, 1) },
         uGain: { value: new THREE.Vector3(1, 1, 1) },
+        uSharp: { value: new THREE.Vector3() },
         uLook: { value: new THREE.Vector2(1, 1) },
+        uCurve: { value: new THREE.Vector2(1 / 2.4, 1) },
         uAuxTexel: { value: new THREE.Vector2() },
         uShaftColor: { value: new THREE.Color() },
         uAuxOn: { value: new THREE.Vector3() },
@@ -430,14 +473,26 @@ export class PostChain {
     }
   }
 
+  /** Smoothed edges cost memory traffic: fewer samples when the device cannot afford them. */
+  setSamples(samples: number): void {
+    if (this.samples === samples) return;
+    this.samples = samples;
+    if (!this.target) return;
+    this.target.samples = samples;
+    this.target.dispose();
+  }
+
   resize(width: number, height: number): void {
     const config = this.config;
     if (!config) return;
     if (!this.target) {
       const eightBit = this.type === THREE.UnsignedByteType;
+      // The low tier's target takes four bytes a pixel instead of eight: a phone's memory is its bottleneck.
+      const compact = this.compact && config.surfaces === 'lite';
       this.target = new THREE.WebGLRenderTarget(width, height, {
-        type: this.type,
-        samples: config.samples,
+        type: compact ? THREE.UnsignedInt101111Type : this.type,
+        format: compact ? THREE.RGBFormat : THREE.RGBAFormat,
+        samples: this.samples,
         colorSpace: eightBit ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace,
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
@@ -459,8 +514,7 @@ export class PostChain {
       } else this.auxTarget.setSize(w, h);
     }
     if (config.bloom) {
-      // quarter, eighth, sixteenth, and the eighth again on the way up
-      [4, 8, 16, 8].forEach((part, i) => {
+      GLOW_PARTS.forEach((part, i) => {
         const w = Math.max(1, Math.round(width / part));
         const h = Math.max(1, Math.round(height / part));
         if (this.glowTargets[i]) this.glowTargets[i].setSize(w, h);
@@ -512,7 +566,7 @@ export class PostChain {
       }
     }
     const u = composite.uniforms;
-    if (this.glow && settings.grade) {
+    if (this.glow && settings.grade && settings.bloom) {
       const [quarter, eighth, sixteenth, up] = this.glowTargets;
       // The threshold follows the exposure: what is near white on screen glows.
       this.blurInto(renderer, target, quarter, 1.5, 1.7 / env.exposure, 1 / settings.scale, null, 0);
@@ -534,6 +588,12 @@ export class PostChain {
     (u.uGamma.value as THREE.Vector3).fromArray(env.gamma);
     (u.uGain.value as THREE.Vector3).fromArray(env.gain);
     (u.uLook.value as THREE.Vector2).set(env.saturation, env.contrast);
+    // 0.18 ( x / 0.18 )^c = ( x 0.18^(1/c - 1) )^c
+    (u.uCurve.value as THREE.Vector2).set(env.contrast / 2.4, 0.18 ** (1 / env.contrast - 1));
+    // More where the picture is enlarged; a little always, since filtering softens it anyway.
+    renderer.getDrawingBufferSize(this.output);
+    const enlarged = Math.min(1, Math.max(0, this.output.x / target.width - 1) / 0.4);
+    (u.uSharp.value as THREE.Vector3).set(1 / target.width, 1 / target.height, 0.1 + 0.08 * enlarged);
     u.uBlur.value = settings.blur * 0.55;
     u.uAspect.value = camera.aspect;
     if (auxTarget) {
