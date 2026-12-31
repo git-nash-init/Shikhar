@@ -213,6 +213,7 @@
 .sk-detail-body > * { flex: none; }
 .sk-detail h2 { font-size: 18px; }
 .sk-detail > .sk-btn { flex: none; width: 100%; }
+.sk-detail > .sk-lock { flex: none; font-size: 13px; }
 .sk-biomes { display: flex; flex-wrap: wrap; gap: 4px; }
 .sk-biome { padding: 2px 10px; border-radius: 10px; font-size: 12px; background: #3d5a42; }
 .sk-biome.is-forest { background: #27473a; }
