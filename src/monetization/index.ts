@@ -1,29 +1,30 @@
 /**
- * PLACEHOLDER monetization: no ads, no store; a revive is simply granted. The
- * monetization owner replaces the internals (AdMob, Play Billing, consent, ad
- * policy) while keeping `createMonetization` and the MonetizationApi contract.
+ * Monetization: AdMob and Google Play Billing in the Android app, a no-op on the
+ * web demo. The Capacitor plugins are only downloaded on a native platform.
  */
-import { REMOVE_ADS_FALLBACK_PRICE } from '../core/constants';
+import { Capacitor } from '@capacitor/core';
 import type { GameContext, MonetizationApi } from '../core/types';
+import { createAdmobPort } from './admobPort';
+import { createPlayStore } from './billingStore';
+import { loadAdConfig } from './config';
+import { createCapacitorApp } from './lifecycle';
+import { createNativeMonetization } from './native';
+import { createWebMonetization } from './web';
 
 export function createMonetization(ctx: GameContext): MonetizationApi {
-  return {
-    available: false,
-    get adsRemoved() {
-      return ctx.save.data.adsRemoved;
-    },
-    canOfferRevive: true,
-    async onRunEnded() {},
-    async showRewardedRevive() {
-      return true;
-    },
-    async purchaseRemoveAds() {
-      return 'unavailable';
-    },
-    async restorePurchases() {
-      return false;
-    },
-    getRemoveAdsPrice: () => REMOVE_ADS_FALLBACK_PRICE,
-    async openPrivacyOptions() {},
-  };
+  if (!Capacitor.isNativePlatform()) return createWebMonetization(ctx);
+  ctx.i18n.register('en', {
+    'ui.privacy.notRequired': 'No ad privacy choices are needed where you are.',
+    'ui.privacy.failed': 'Could not open the privacy options. Check your connection.',
+  });
+  ctx.i18n.register('hi', {
+    'ui.privacy.notRequired': 'आपके क्षेत्र में विज्ञापन गोपनीयता विकल्प की ज़रूरत नहीं है।',
+    'ui.privacy.failed': 'गोपनीयता विकल्प नहीं खुल सके। इंटरनेट कनेक्शन जाँचें।',
+  });
+  return createNativeMonetization(ctx, {
+    ads: createAdmobPort(loadAdConfig()),
+    store: createPlayStore(),
+    app: createCapacitorApp(),
+    target: window,
+  });
 }

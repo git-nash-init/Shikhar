@@ -1,0 +1,106 @@
+name: Android
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Repository variables (or secrets) with your real ids; unset means Google's test ids.
+      ADMOB_APP_ID: ${{ vars.ADMOB_APP_ID || secrets.ADMOB_APP_ID }}
+      VITE_ADMOB_INTERSTITIAL_ID: ${{ vars.VITE_ADMOB_INTERSTITIAL_ID || secrets.VITE_ADMOB_INTERSTITIAL_ID }}
+      VITE_ADMOB_REWARDED_ID: ${{ vars.VITE_ADMOB_REWARDED_ID || secrets.VITE_ADMOB_REWARDED_ID }}
+      VITE_ADMOB_TEST_DEVICES: ${{ vars.VITE_ADMOB_TEST_DEVICES }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24 # the Capacitor 9 CLI needs Node 24
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            android/*.gradle
+            android/app/*.gradle
+            android/gradle/wrapper/gradle-wrapper.properties
+            package-lock.json
+      # Accepts the SDK licences; Gradle then fetches the platform it compiles against.
+      - uses: android-actions/setup-android@v4
+
+      - name: Check ad ids
+        run: |
+          if [ -z "$ADMOB_APP_ID" ] && [ -z "$VITE_ADMOB_INTERSTITIAL_ID$VITE_ADMOB_REWARDED_ID" ]; then
+            echo "::warning::Building with Google's TEST ads. They earn nothing; see docs/ANDROID_RELEASE.md."
+          elif [ -z "$ADMOB_APP_ID" ] || [ -z "$VITE_ADMOB_INTERSTITIAL_ID" ] || [ -z "$VITE_ADMOB_REWARDED_ID" ]; then
+            echo "::error::Set all of ADMOB_APP_ID, VITE_ADMOB_INTERSTITIAL_ID and VITE_ADMOB_REWARDED_ID, or none."
+            exit 1
+          fi
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run android:sync
+
+      - name: Pass version and app id to Gradle
+        run: |
+          # Every run gets a higher versionCode, so uploads to Play are never refused as duplicates.
+          echo "ORG_GRADLE_PROJECT_VERSION_CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          if [ -n "$ADMOB_APP_ID" ]; then echo "ORG_GRADLE_PROJECT_ADMOB_APP_ID=$ADMOB_APP_ID" >> "$GITHUB_ENV"; fi
+
+      - name: Build the debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Restore the upload key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: the release bundle will be unsigned."
+            exit 0
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload.jks"
+          echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+
+      - name: Build the release bundle
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew bundleRelease --no-daemon
+
+      - name: Remove the upload key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.jks"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: shikhar-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: shikhar-release-aab
+          path: android/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+      # Needed to read crash reports from a minified build.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: shikhar-release-mapping
+          path: android/app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: warn

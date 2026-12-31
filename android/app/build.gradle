@@ -1,0 +1,84 @@
+apply plugin: 'com.android.application'
+
+def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
+def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
+def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+
+// A value from -P, gradle.properties or ORG_GRADLE_PROJECT_<name>; blank counts as unset.
+def setting = { String name, String fallback ->
+    def value = project.findProperty(name)?.toString()?.trim()
+    value ? value : fallback
+}
+
+// The AdMob *app* id. The default is Google's public test app id.
+def admobAppId = setting('ADMOB_APP_ID', 'ca-app-pub-3940256099942544~3347511713')
+if (!(admobAppId ==~ /ca-app-pub-\d{16}~\d{10}/)) {
+    throw new GradleException("ADMOB_APP_ID must look like ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY, got '${admobAppId}'")
+}
+
+// Upload key: environment variables first, then the untracked android/keystore.properties.
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file('keystore.properties')
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+def signingValue = { String envName, String propertyName ->
+    System.getenv(envName) ?: keystoreProperties.getProperty(propertyName)
+}
+def releaseStoreFile = signingValue('ANDROID_KEYSTORE_FILE', 'storeFile')
+def releaseStorePassword = signingValue('ANDROID_KEYSTORE_PASSWORD', 'storePassword')
+def releaseKeyAlias = signingValue('ANDROID_KEY_ALIAS', 'keyAlias')
+def releaseKeyPassword = signingValue('ANDROID_KEY_PASSWORD', 'keyPassword')
+if (releaseStoreFile && !(releaseStorePassword && releaseKeyAlias && releaseKeyPassword)) {
+    throw new GradleException('A keystore is configured but its password, key alias or key password is missing')
+}
+
+android {
+    namespace = "com.gitnashinit.shikhar"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.gitnashinit.shikhar"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode setting('VERSION_CODE', '1') as Integer
+        versionName setting('VERSION_NAME', '1.0.0')
+        manifestPlaceholders = [ADMOB_APP_ID: admobAppId]
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    signingConfigs {
+        if (releaseStoreFile) {
+            release {
+                // Relative paths are resolved from the android/ folder.
+                storeFile rootProject.file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // Without a configured key the bundle is built unsigned.
+            if (releaseStoreFile) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+}
+
+apply from: 'capacitor.build.gradle'
