@@ -421,7 +421,8 @@ export class SkySystem {
       let change = 0;
       for (let i = 0; i < this.current.length; i++) change += Math.abs(this.current[i] - this.baked[i]);
       const first = this.baked[0] > 1e8;
-      if (!first && (change < 0.45 || this.sinceBake < this.env.every)) return;
+      // Small drifts can wait their turn; a different sky (night after day, a new picture) cannot.
+      if (!first && (change < 0.45 || this.sinceBake < Math.min(this.env.every, 1 / change))) return;
       for (let i = 0; i < this.current.length; i++) this.baked[i] = this.current[i];
       this.sinceBake = 0;
       this.bakes++;

@@ -480,6 +480,8 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       const { state } = ctx.flow;
       // One upload per frame while playing: a sky picture or a file of a surface, not both.
       if (!skyPhotos.upload(renderer)) scans.update(renderer, state === 'run');
+      // Behind the loading screen everything that has been decoded goes up at once.
+      if (warmUp) for (let i = 0; i < 12; i++) scans.update(renderer);
       renderer.info.reset();
       time = (time + dt) % 3600;
       testScene?.apply(dt);
