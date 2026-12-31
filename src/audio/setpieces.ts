@@ -1,18 +1,16 @@
 /**
- * The six set pieces as data and the bed that plays them: looping layers that
- * build, small sounds scattered over them at a rising rate, and a tidy end.
+ * The six set pieces as data: looping layers that build (baked into two loops
+ * each, see loopBake.ts) and small sounds scattered over them at a rising rate.
  */
 import type { SetPieceKind } from '../core/types';
-import { Loop } from './loops';
-import type { Mixer } from './mixer';
+import type { NoiseKind } from './dsp';
 import type { AnySfxId } from './sfx';
-import type { Bank, NoiseColor } from './synth';
 
 /** [at the start, when fully built] */
 type Ramp = readonly [number, number];
 
 export interface BedLayer {
-  noise?: NoiseColor | 'crackle';
+  noise?: NoiseKind;
   wave?: OscillatorType;
   pitch?: number;
   type: BiquadFilterType;
@@ -170,54 +168,3 @@ export class GrainClock {
 
 /** Longest a bed may run if 'setPiece:ended' never arrives. */
 export const SET_PIECE_TIMEOUT = 60;
-
-export class SetPieceBed {
-  private readonly loops: Loop[];
-  private readonly clock: GrainClock;
-  readonly spec: SetPieceSpec;
-
-  constructor(
-    private mixer: Mixer,
-    readonly kind: SetPieceKind,
-    rand: () => number = Math.random,
-  ) {
-    this.spec = SET_PIECES[kind];
-    this.loops = this.spec.layers.map(
-      (layer) =>
-        new Loop(
-          mixer.ac,
-          mixer.bed,
-          {
-            buffer: layer.noise ? mixer.bank[layer.noise as keyof Bank & NoiseColor] : undefined,
-            wave: layer.wave,
-            pitch: layer.pitch,
-            type: layer.type,
-            freq: layer.freq[0],
-            q: layer.q,
-          },
-          rand,
-        ),
-    );
-    this.clock = new GrainClock(this.spec, rand);
-  }
-
-  /** `age` in seconds since it began, `rate` below 1 in slow motion. */
-  update(age: number, rate: number, emit: (id: AnySfxId, volume: number) => void, when?: number): void {
-    const k = buildUp(this.spec, age);
-    const time = when ?? this.mixer.ac.currentTime;
-    for (let i = 0; i < this.loops.length; i++) {
-      const layer = this.spec.layers[i];
-      let level = rampAt(layer.level, k);
-      if (layer.swell) level *= 1 + layer.swell[1] * Math.sin(age * layer.swell[0] * Math.PI * 2 + i * 1.7);
-      this.loops[i].set(level * BED_LEVEL, rampAt(layer.freq, k), rate, time);
-    }
-    this.clock.tick(age, emit);
-  }
-
-  stop(fade: number): void {
-    for (const loop of this.loops) loop.stop(fade);
-  }
-}
-
-/** Overall level of the set-piece layers, set from offline measurements. */
-const BED_LEVEL = 0.42;
