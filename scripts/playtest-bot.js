@@ -36,7 +36,7 @@
     };
     const note = (type, data) => bot.log.push({ t: +ctx.clock.now.toFixed(2), z: +ctx.player.position.z.toFixed(1), type, ...data });
     const e = ctx.events;
-    e.on('player:damaged', (d) => note('damage', { source: d.source, amount: +d.amount.toFixed(1), left: Math.round(d.healthAfter) }));
+    e.on('player:damaged', (d) => note('damage', { source: d.source, amount: +d.amount.toFixed(1), left: Math.round(d.healthAfter), ...(d.source === 'ropeBridge' ? { trail: (bot.trail ?? []).slice(-8).join(' ') } : {}) }));
     e.on('player:died', (d) => note('died', { cause: d.cause }));
     e.on('run:stageEntered', (d) => note('stage', { index: d.index, biome: d.biome }));
     e.on('checkpoint:reached', (d) => note('checkpoint', { index: d.index }));
@@ -109,13 +109,19 @@
       if (bot.done || ctx.flow.state !== 'run' || (gameplay.run && gameplay.run.down)) break;
       const p = player.position;
       if (p.z >= (o.until ?? Infinity)) break;
+      // The last steps, to tell from the log how a fall came about.
+      if (frame % 6 === 0) {
+        const c = creatures.list().reduce((n, k) => (!n || k.distance < n.distance ? k : n), null);
+        (bot.trail ??= []).push(`${p.x.toFixed(1)},${p.z.toFixed(1)},${player.state}${c && c.distance < 12 ? `,${c.kind}${c.distance.toFixed(0)}${c.state}` : ''}`);
+        if (bot.trail.length > 24) bot.trail.shift();
+      }
       const lead = Math.max(3, Math.hypot(player.velocity.x, player.velocity.z));
       let tx = world.pathCenterX(p.z + lead) - p.x;
       let tz = lead;
       // At the shrine with its guard still up: turn and face it.
       let foe = null;
       for (const c of creatures.list()) if (!foe || c.distance < foe.distance) foe = c;
-      const threat = creatures.list().find((c) => c.state === 'windup' && c.distance < 9);
+      const threat = creatures.list().find((c) => (c.state === 'windup' || (c.state === 'travel' && c.attack.travel > 0.5)) && c.distance < (c.attack.maxRange > 9 && c.attack.travel > 0.5 ? 16 : 9));
       strike -= 1 / 30;
       // Cross a bridge first; what lies on the other bank is reached from there.
       const crossing = world.features.some((f) => f.kind === 'bridge' && Math.abs(f.position.z - p.z) < f.radius + 6);
@@ -217,7 +223,9 @@
           seen = threat.attackSeq * 1000 + threat.id;
           willDodge = random() < o.dodge;
         }
-        const left = threat.stateSpan - threat.stateTime + (threat.attack?.travel ?? 0) * 0.5;
+        // A leap is dodged where it lands, everything else as the blow starts.
+        const travel = threat.attack?.travel ?? 0;
+        const left = threat.stateSpan - threat.stateTime + (threat.state === 'travel' ? 0 : travel > 0.5 ? travel : travel * 0.5);
         if (willDodge && left < 0.2) {
           const s = (threat.id % 2) * 2 - 1;
           const ax = p.x - threat.position.x, az = p.z - threat.position.z;

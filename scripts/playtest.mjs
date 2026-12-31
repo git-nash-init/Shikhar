@@ -130,6 +130,7 @@ async function runs() {
     await game.page.evaluate(() => __shikhar.flow.declineRevive());
     await game.until(`__shikhar.flow.runOverPhase === 'results'`, 8000);
     const result = await game.page.evaluate(() => __shikhar.flow.lastResult);
+    if (args.includes('--falls')) for (const e of log.filter((x) => x.trail)) console.log(`   fell at ${Math.round(e.z)}: ${e.trail}`);
     const perStage = {};
     for (const e of log.filter((x) => x.type === 'damage')) {
       const s = Math.floor(e.z / 400);

@@ -355,6 +355,9 @@ export class ThinIce extends Hazard {
   }
 }
 
+/** How hard the hand ropes push back, in m/s per second. */
+const ROPE_PUSH = 30;
+
 /** Planks over a gorge that fall away behind whoever crosses. */
 export class RopeBridge extends Hazard {
   private readonly gorge: Crack | null = null;
@@ -397,7 +400,7 @@ export class RopeBridge extends Hazard {
       addMesh(this.group, this.own(this.gorge.rim(0.5, 0.1, 0x9a8f7e, 0x7d7668)), v.ground, 3);
     }
     // On the world's bridge the posts, ropes and deck height are the world's; only the planks are ours.
-    this.width = place.onFeature ? 2.8 : 2.2;
+    this.width = 2.8;
     this.board = place.onFeature ? 0.3 : 0.46;
     this.count = Math.max(6, Math.round((this.half * 2) / (place.onFeature ? 0.36 : 0.56)));
     this.timers = new Float32Array(this.count).fill(-1);
@@ -520,7 +523,13 @@ export class RopeBridge extends Hazard {
     const u = dx * this.cos - dz * this.sin;
     const v = dx * this.sin + dz * this.cos;
     const active = this.world.heroActive && this.ctx.player.grounded;
-    const onBridge = Math.abs(u) < this.width / 2 + 0.15 && Math.abs(v) < this.half;
+    const onBridge = Math.abs(u) < this.width / 2 + 0.35 && Math.abs(v) < this.half;
+    // The hand ropes turn a hero back who drifts against them.
+    const lean = Math.abs(u) - (this.width / 2 - 0.45);
+    if (active && onBridge && lean > 0 && Math.abs(v) < this.half - 0.3) {
+      const push = -Math.sign(u) * Math.min(1, lean / 0.4) * ROPE_PUSH * dt;
+      this.ctx.player.applyImpulse(this.at.set(push * this.cos, 0, -push * this.sin));
+    }
     this.along = v;
     this.aboard = onBridge && this.world.heroActive;
     if (this.failing >= 0) {

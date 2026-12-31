@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { CreatureInfo, CreatureKind } from '../core/types';
 import { Rng, hash32, hashString } from '../core/rng';
-import { BOSS_HEALTH, KINDS, cadenceScale, powerScale, type AttackDef, type KindDef } from './kinds';
+import { bossHealth, KINDS, cadenceScale, powerScale, type AttackDef, type KindDef } from './kinds';
 
 export type StateName =
   | 'dormant'
@@ -121,9 +121,9 @@ export class Creature implements CreatureInfo {
     this.position = new THREE.Vector3().copy(at);
     this.home = new THREE.Vector3().copy(at);
     this.rng = new Rng(hash32(seed, id, hashString(kind)));
-    this.damageScale = powerScale(difficulty);
+    this.damageScale = boss ? 1 + 0.45 * (powerScale(difficulty) - 1) : powerScale(difficulty);
     this.cadence = cadenceScale(difficulty);
-    this.maxHealth = Math.round((boss ? Math.max(BOSS_HEALTH, this.def.health * 2) : this.def.health) * this.damageScale);
+    this.maxHealth = boss ? bossHealth(difficulty) : Math.round(this.def.health * this.damageScale);
     this.health = this.maxHealth;
     this.heading = this.rng.range(-Math.PI, Math.PI);
     this.side = this.rng.chance(0.5) ? 1 : -1;

@@ -178,6 +178,11 @@ export function powerScale(difficulty: number): number {
   return 1 + 0.8 * Math.min(1, Math.max(0, Number.isFinite(difficulty) ? difficulty : 0));
 }
 
+/** The boss hits harder on a hard route, but does not grow as much: a long fight is not a better one. */
+export function bossHealth(difficulty: number): number {
+  return Math.round(BOSS_HEALTH * (1 + 0.45 * (powerScale(difficulty) - 1)));
+}
+
 /** Multiplier on the pause between attacks: a little shorter on hard routes. */
 export function cadenceScale(difficulty: number): number {
   return 1 - 0.25 * (powerScale(difficulty) - 1) / 0.8;
