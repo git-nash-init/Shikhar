@@ -13,7 +13,7 @@ export const BOULDERS: Record<string, { seed: number; cuts: number; rough: numbe
 
 export function boulder(kind: keyof typeof BOULDERS, detail: number): MeshBuilder {
   const { seed, cuts, rough, squash, options } = BOULDERS[kind];
-  return new MeshBuilder([1.08, 1.13, 1.2]).paint(0xf4ede2).rock(seed, detail, cuts, rough, squash, options);
+  return new MeshBuilder([1.1, 1.1, 1.1]).paint(0xf4ede2).rock(seed, detail, cuts, rough, squash, options);
 }
 
 /** The snow that lies on that same rock. */
@@ -24,7 +24,7 @@ export function snowCap(kind: keyof typeof BOULDERS, detail: number): MeshBuilde
 
 /** A spill of broken stones about 2.4 m across: a few large, many small. */
 export function scree(seed: number, count: number, detail: number): MeshBuilder {
-  const mb = new MeshBuilder([1.4, 1.4, 1.4]);
+  const mb = new MeshBuilder([1.2, 1.2, 1.2]);
   const rng = new Rng(seed);
   for (let i = 0; i < count; i++) {
     const a = rng.range(0, Math.PI * 2);
@@ -39,7 +39,7 @@ export function scree(seed: number, count: number, detail: number): MeshBuilder 
 
 /** River cobbles: rounded, half sunk. */
 export function cobbles(seed: number): MeshBuilder {
-  const mb = new MeshBuilder([1.4, 1.4, 1.4]);
+  const mb = new MeshBuilder([1.2, 1.2, 1.2]);
   const rng = new Rng(seed);
   for (let i = 0; i < 7; i++) {
     const a = rng.range(0, 6.283);
@@ -53,7 +53,7 @@ export function cobbles(seed: number): MeshBuilder {
 
 /** Trail cairn: flat stones stacked by hand. */
 export function cairn(seed: number, detail: number): MeshBuilder {
-  const mb = new MeshBuilder([1.4, 1.4, 1.4]);
+  const mb = new MeshBuilder([1.2, 1.2, 1.2]);
   const rng = new Rng(seed);
   let y = -0.06;
   let r = 0.6;

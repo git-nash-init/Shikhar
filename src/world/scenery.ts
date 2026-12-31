@@ -14,7 +14,7 @@ import type { TerrainField } from './terrain';
 
 /** Ends of the three tree levels, the prop range, and the share of far trees kept outside the corridor. */
 const TIERS: Record<QualityTier, { near: number; mid: number; far: number; prop: number; keep: number }> = {
-  low: { near: 15, mid: 44, far: 270, prop: 22, keep: 0.62 },
+  low: { near: 14, mid: 42, far: 270, prop: 22, keep: 0.6 },
   medium: { near: 20, mid: 68, far: 420, prop: 42, keep: 0.9 },
   high: { near: 30, mid: 105, far: 600, prop: 64, keep: 1 },
 };

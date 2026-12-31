@@ -16,7 +16,7 @@ export const TILE = 6;
 /** Numbers per plant: kind, x, y, z, yaw, width, height, rank, r, g, b. */
 const STRIDE = 11;
 const TIERS: Record<QualityTier, { reach: number; density: number; perFrame: number }> = {
-  low: { reach: 15, density: 0.42, perFrame: 1 },
+  low: { reach: 15, density: 0.36, perFrame: 1 },
   medium: { reach: 26, density: 0.68, perFrame: 2 },
   high: { reach: 38, density: 1, perFrame: 3 },
 };

@@ -12,7 +12,7 @@ import { BARK_GAIN, WOOD_GAIN, MeshBuilder, type P3 } from './builder';
 /** `glow` is for flames in lamps and live coals. */
 export type KitMaterial = 'stone' | 'wood' | 'bark' | 'rock' | 'painted' | 'ice' | 'snow' | 'glow';
 
-const GAIN: Partial<Record<KitMaterial, P3>> = { wood: WOOD_GAIN, bark: BARK_GAIN, stone: [1.35, 1.35, 1.35], rock: [1.5, 1.5, 1.5] };
+const GAIN: Partial<Record<KitMaterial, P3>> = { wood: WOOD_GAIN, bark: BARK_GAIN, stone: [1.2, 1.2, 1.2], rock: [1.3, 1.3, 1.3] };
 
 export class Kit {
   readonly parts = new Map<KitMaterial, MeshBuilder>();

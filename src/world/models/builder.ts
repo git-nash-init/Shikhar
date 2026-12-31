@@ -14,8 +14,8 @@ const NORMAL_MATRIX = new THREE.Matrix3();
 export type P3 = readonly [number, number, number];
 export type P2 = readonly [number, number];
 
-export const WOOD_GAIN: P3 = [2.5, 3.3, 4.1];
-export const BARK_GAIN: P3 = [1.7, 1.9, 2.1];
+export const WOOD_GAIN: P3 = [2.2, 2.2, 2.2];
+export const BARK_GAIN: P3 = [2.3, 2.3, 2.3];
 
 export class MeshBuilder {
   readonly matrix = new THREE.Matrix4();
