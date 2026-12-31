@@ -120,7 +120,8 @@ export class TouchControls {
 
   private button(id: ControlId, iconName: IconName, className: string): HTMLElement {
     const label = this.kit.t(`ui.act.${id}`);
-    const button = h('button', `sk-pad ${className}`, iconEl(iconName));
+    // Interact carries its own, longer label.
+    const button = h('button', `sk-pad ${className}`, iconEl(iconName), id === 'interact' || id === 'attack' ? null : h('small', '', label));
     button.type = 'button';
     button.dataset.action = id;
     button.setAttribute('aria-label', label);
@@ -205,7 +206,7 @@ export class TouchControls {
   private up(e: PointerEvent): void {
     if (e.pointerId === this.movePointer) {
       this.movePointer = null;
-      this.base.classList.remove('is-on');
+      this.rest();
       this.pushed(false);
       this.kit.ctx.input.setMove(0, 0);
     }
@@ -218,10 +219,18 @@ export class TouchControls {
     this.looks.clear();
     for (const button of this.held.values()) button.classList.remove('is-down');
     this.held.clear();
-    this.base.classList.remove('is-on');
+    this.rest();
     this.pushed(false);
     this.kit.ctx.input.setMove(0, 0);
     this.setSprint(false);
+  }
+
+  /** Between touches the stick waits, faintly, where the thumb usually lands. */
+  private rest(): void {
+    this.base.classList.remove('is-on');
+    this.base.style.transform = '';
+    this.knobX = this.knobY = 0;
+    this.knobMoved = true;
   }
 
   /** Coach mark ring on one control (or none). */

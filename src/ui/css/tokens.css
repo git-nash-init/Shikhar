@@ -100,7 +100,7 @@
 @keyframes sk-fade { from { opacity: 0; } }
 @keyframes sk-sheen { from { transform: translateX(-130%) skewX(-18deg); } to { transform: translateX(330%) skewX(-18deg); } }
 @keyframes sk-pop { 0% { transform: scale(1); } 35% { transform: scale(1.16); } 100% { transform: scale(1); } }
-.sk .is-still, .sk .is-still *:not(.is-changed):not(.sk-card) { animation-duration: 0s !important; animation-delay: 0s !important; }
+.sk .is-still, .sk .is-still *:not(.is-changed) { animation-duration: 0s !important; animation-delay: 0s !important; }
 .sk.is-calm *, .sk.is-calm *::before, .sk.is-calm *::after { transition-duration: 0s !important; transition-delay: 0s !important; animation-delay: 0s !important; }
 .sk.is-calm .sk-screen > *, .sk.is-calm .sk-modal > * { animation: sk-fade 0.2s both !important; }
 .sk.is-calm .sk-hero::after, .sk.is-calm .sk-burst { display: none; }

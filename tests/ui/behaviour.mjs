@@ -24,6 +24,8 @@ await click('begin'); await state('camp'); await page.waitForTimeout(500);
 check('no blurred surface', await run(`return [...document.querySelectorAll('.sk *')].every((el) => getComputedStyle(el).backdropFilter === 'none')`));
 check('null portrait falls back to a drawn face', await run(`return !!$('.sk-speech .sk-portrait svg')`));
 await click('tab-climbers');
+// Pictures are made one per frame, and frames are slow here.
+await page.waitForFunction(() => document.querySelectorAll('.sk-roster img').length === 4 && document.querySelector('.sk-speech .sk-portrait')?.firstChild, null, { timeout: 60000 }).catch(() => {});
 check('climbers tab asks for the showcase', (await run(`return window.modes.at(-1)`)) === 'showcase');
 check('real portraits in the roster', await run(`return document.querySelectorAll('.sk-roster img').length === 4`));
 check('a failing portrait falls back too', await run(`return !!$('.sk-speech .sk-portrait svg')`));
@@ -79,6 +81,16 @@ await page.setViewportSize({ width: 360, height: 800 }); await page.waitForTimeo
 check('an upright phone gets the turn-me screen and the run pauses', await run(`return $('.sk-rotate').checkVisibility() && c.flow.state === 'paused' && !$('.sk-hud')?.checkVisibility({ visibilityProperty: true })`));
 await page.setViewportSize({ width: 800, height: 360 }); await page.waitForTimeout(900);
 check('turned back: the pause screen waits', await run(`return !$('.sk-rotate').checkVisibility() && $('[data-action="resume"]').checkVisibility({ visibilityProperty: true })`));
+await click('resume');
+await state('run');
+await page.keyboard.press('KeyJ'); await page.waitForTimeout(300);
+const keyed = () => run(`const seen = (s) => $(s)?.checkVisibility({ visibilityProperty: true }) ?? false; return { touch: seen('.sk-attack'), keys: seen('.sk-key-strip') || seen('.sk-key-tools'), caps: document.querySelectorAll('.sk-key-strip kbd').length }`);
+let hints = await keyed();
+check('a key press swaps the touch controls for key hints', hints.keys && !hints.touch && hints.caps >= 9, JSON.stringify(hints));
+check('the picture itself takes the mouse', await run(`return document.elementFromPoint(400, 200).tagName === 'CANVAS'`));
+await page.touchscreen.tap(300, 200); await page.waitForTimeout(300);
+hints = await keyed();
+check('a finger brings them back', hints.touch && !hints.keys, JSON.stringify(hints));
 await browser.close(); await server.close();
 console.log(failed ? `${failed} FAILED` : 'all checks passed');
 process.exit(failed ? 1 : 0);

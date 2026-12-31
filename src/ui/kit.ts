@@ -30,6 +30,8 @@ interface FaceJob {
 }
 
 export class Kit {
+  /** The last thing used was a mouse or a keyboard, not a finger. */
+  keyboard = false;
   private known = new Set<string>();
   private jobs: FaceJob[] = [];
   private jobWait = 0;
@@ -210,6 +212,8 @@ export class Modals {
   constructor(
     private host: HTMLElement,
     private changed: () => void,
+    /** Heard when a panel is closed by tapping beside it. */
+    private closed?: () => void,
   ) {}
 
   get open(): boolean {
@@ -222,8 +226,16 @@ export class Modals {
     this.changed();
   }
 
-  push(build: () => Child, onClose?: () => void): void {
+  /** `light` panels also close with a tap beside them. */
+  push(build: () => Child, onClose?: () => void, light = false): void {
     const layer = h('div', 'sk-modal');
+    if (light) {
+      layer.addEventListener('click', (e) => {
+        if (e.target !== layer) return;
+        this.closed?.();
+        this.pop();
+      });
+    }
     const content = build();
     if (content) layer.append(content);
     this.host.append(layer);

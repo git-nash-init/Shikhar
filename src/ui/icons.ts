@@ -73,6 +73,7 @@ const PATHS = {
   screen: `<rect ${d} x="2.5" y="5" width="19" height="13" rx="3"/><rect x="2.5" y="5" width="19" height="13" rx="3"/><path d="M6.5 15l3.5-5 2.5 3 1.5-2 3.5 4M9 21h6"/>`,
   sound: `<path ${d} d="M3.5 9.500h4L13 5v14l-5.5-4.500h-4z"/><path d="M3.5 9.500h4L13 5v14l-5.5-4.500h-4zM16.5 9c1.5 1.8 1.5 4.2 0 6M19.3 6.500c3 3.3 3 7.7 0 11"/>`,
   pad: `<rect ${d} x="2" y="7" width="20" height="11" rx="5.5"/><rect x="2" y="7" width="20" height="11" rx="5.5"/><path d="M7.5 10.500v4M5.5 12.500h4M15 13.500v0M18 11.500v0"/>`,
+  mouse: '<rect x="6.5" y="3" width="11" height="18" rx="5.5"/><path d="M12 3v7M6.5 10h11"/>',
   expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   shrink: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
   chip: `<rect ${d} x="6" y="6" width="12" height="12" rx="2.5"/><rect x="6" y="6" width="12" height="12" rx="2.5"/><path d="M9.5 6V3M14.5 6V3M9.5 21v-3M14.500 21v-3M6 9.500H3M6 14.500H3M21 9.500h-3M21 14.500h-3"/>`,

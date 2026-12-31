@@ -13,7 +13,7 @@ const problems = [];
 page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
 page.on('pageerror', (e) => problems.push(e.message));
 await page.goto(url);
-await page.waitForFunction(() => window.__shikhar?.flow?.state === 'menu', null, { timeout: 60000 });
+await page.waitForFunction(() => window.__shikhar?.flow?.state === 'menu', null, { timeout: 180000 });
 const cdp = await context.newCDPSession(page);
 const wait = (ms) => page.waitForTimeout(ms);
 const run = (js) => page.evaluate(js);
@@ -55,7 +55,7 @@ await wait(500);
 check('title again', (await state()) === 'menu');
 await tap('begin');
 await tap('set-out');
-await page.waitForFunction(() => window.__shikhar.flow.state === 'run', null, { timeout: 60000 });
+await page.waitForFunction(() => window.__shikhar.flow.state === 'run', null, { timeout: 180000 });
 await wait(800);
 const coach = () => run(`document.querySelector('.sk-tutorial.is-on .sk-coach small')?.textContent ?? null`);
 // Steps count game time, which a software renderer plays more slowly than the clock on the wall.
@@ -195,7 +195,7 @@ await page.screenshot({ path: 'shots/ui-thanks-844x390-en.png' });
 await tap('close');
 await tap('abandon');
 await tap('abandon-confirm');
-await page.waitForFunction(() => window.__shikhar.flow.state === 'camp', null, { timeout: 60000 });
+await page.waitForFunction(() => window.__shikhar.flow.state === 'camp', null, { timeout: 180000 });
 check('abandon returns to camp', true);
 
 // Reset progress keeps settings and the purchase.
@@ -207,12 +207,14 @@ await tap('reset-confirm');
 const after = await run(`(() => { const d = window.__shikhar.save.data; return [d.stones, d.settings.leftHanded, d.adsRemoved]; })()`);
 check('reset wipes progress, keeps settings and purchase', JSON.stringify(after) === '[0,true,true]', JSON.stringify(after));
 
-// Tablet layout.
+// Tablet layout. (The first tap put the page in full screen, where the size is fixed.)
+await run(`document.fullscreenElement ? document.exitFullscreen() : null`);
+await wait(600);
 await page.setViewportSize({ width: 1280, height: 800 });
 await wait(800);
 await page.screenshot({ path: 'shots/ui-camp-1280x800.png' });
 await tap('set-out');
-await page.waitForFunction(() => window.__shikhar.flow.state === 'run', null, { timeout: 60000 });
+await page.waitForFunction(() => window.__shikhar.flow.state === 'run', null, { timeout: 180000 });
 await wait(1200);
 await page.screenshot({ path: 'shots/ui-hud-1280x800.png' });
 
@@ -224,29 +226,29 @@ await page.waitForFunction(() => window.__shikhar.flow.state === 'run');
 await tap('pause');
 await tap('abandon');
 await tap('abandon-confirm');
-await page.waitForFunction(() => window.__shikhar.flow.state === 'camp', null, { timeout: 60000 });
+await page.waitForFunction(() => window.__shikhar.flow.state === 'camp', null, { timeout: 180000 });
 await tap('tab-gear');
 check('cannot-afford state', await run(`!!document.querySelector('.sk-buy.is-poor') && document.querySelector('.sk-short').textContent.includes('170')`));
 await page.screenshot({ path: 'shots/ui-gear-poor-932x430.png' });
 await tap('tab-expedition');
 const die = async () => {
   // A revived hero is briefly invulnerable, in (slow) game time.
-  await page.waitForFunction(() => !window.__shikhar.player.invulnerable, null, { timeout: 60000 });
+  await page.waitForFunction(() => !window.__shikhar.player.invulnerable, null, { timeout: 180000 });
   await run(`window.__shikhar.gameplay.damagePlayer(9999, 'wolf')`);
   await page.waitForFunction(() => window.__shikhar.flow.runOverPhase === 'reviveOffer', null, { timeout: 30000 });
   await wait(300);
 };
 await tap('set-out');
-await page.waitForFunction(() => window.__shikhar.flow.state === 'run', null, { timeout: 60000 });
+await page.waitForFunction(() => window.__shikhar.flow.state === 'run', null, { timeout: 180000 });
 await die();
 await tap('revive-accept');
 check('revive returns to the run with controls', (await state()) === 'run' && (await run(`!!document.querySelector('.sk[data-state=run] .sk-touch')`)));
 await tap('pause');
 await tap('abandon');
 await tap('abandon-confirm');
-await page.waitForFunction(() => window.__shikhar.flow.state === 'camp', null, { timeout: 60000 });
+await page.waitForFunction(() => window.__shikhar.flow.state === 'camp', null, { timeout: 180000 });
 await tap('set-out');
-await page.waitForFunction(() => window.__shikhar.flow.state === 'run', null, { timeout: 60000 });
+await page.waitForFunction(() => window.__shikhar.flow.state === 'run', null, { timeout: 180000 });
 await die();
 const t0 = Date.now();
 await page.waitForFunction(() => window.__shikhar.flow.runOverPhase === 'results', null, { timeout: 30000 });

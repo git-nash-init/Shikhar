@@ -6,7 +6,9 @@ import { h, iconEl } from './dom';
 import { dialog, type Kit, type Modals } from './kit';
 import { formatTime } from './logic';
 import { fullscreenButton } from './screenmode';
+import { keyLine, type KeyId } from './keys';
 import type { SettingsUi } from './settings';
+
 
 declare const __APP_VERSION__: string;
 export const VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev';
@@ -45,6 +47,8 @@ export function titleScreen(kit: Kit, settings: SettingsUi): HTMLElement {
 }
 
 /** The biomes of a route as a line of stops. */
+const PAUSE_KEYS: readonly KeyId[] = ['move', 'look', 'sprint', 'jump', 'attack', 'dodge', 'interact', 'flare', 'tea', 'lantern'];
+
 export function journey(kit: Kit, biomes: readonly BiomeId[], reached = -1): HTMLElement {
   const row = h('ol', 'sk-journey');
   biomes.forEach((biome, i) => {
@@ -140,7 +144,7 @@ export function pauseScreen(kit: Kit, modals: Modals, settings: SettingsUi): HTM
         kit.button({ action: 'settings', icon: 'gear', label: kit.t('ui.settings'), onTap: () => settings.openSettings() }),
         kit.button({ action: 'abandon', icon: 'tent', label: kit.t('ui.pause.abandonYes'), aria: kit.t('ui.pause.abandon'), onTap: confirm }),
       ),
-      h('p', 'sk-help', iconEl('hand'), h('span', '', kit.t('ui.pause.controls'))),
+      kit.keyboard ? h('div', 'sk-key-list', ...PAUSE_KEYS.map((id) => keyLine(kit, id))) : h('p', 'sk-help', iconEl('hand'), h('span', '', kit.t('ui.pause.controls'))),
     ),
     soFar,
   );

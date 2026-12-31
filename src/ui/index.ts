@@ -13,6 +13,7 @@ import { CampScreen } from './camp';
 import { isPhoneOrTablet } from '../core/quality';
 import { h, iconEl, moment } from './dom';
 import { Hud } from './hud';
+import { KeyHints } from './keys';
 import { Kit, Modals } from './kit';
 import { backAction, blurWanted } from './logic';
 import { loadingScreen, pauseScreen, titleScreen } from './menus';
@@ -69,7 +70,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
     modalOpen = modals.open || state === 'paused' || state === 'runOver';
     app.classList.toggle('has-modal', modals.open);
   };
-  const modals = new Modals(modalHost, syncModal);
+  const modals = new Modals(modalHost, syncModal, () => kit.play('uiClose'));
 
   // A fixed set of notices, reused: the oldest one gives way.
   const toasts = Array.from({ length: MAX_TOASTS }, () => {
@@ -101,6 +102,15 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
     app.classList.add('has-toast');
   };
 
+  const keys = new KeyHints(kit);
+  /** Hints follow whatever the player used last: a finger, or a mouse and keys. */
+  const usesKeys = (on: boolean) => {
+    if (on === kit.keyboard) return;
+    kit.keyboard = on;
+    touch.releaseAll();
+    app.classList.toggle('is-keys', on);
+    tutorial.relabel();
+  };
   const cover = new RotateCover(kit, () => app.classList.toggle('is-upright', cover.shown));
   const settings = new SettingsUi(kit, modals, toast);
   const camp = new CampScreen(kit, modals, settings);
@@ -112,10 +122,10 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
   let shownState: GameState | null = null;
   let backBusy = false;
   const unsubscribe: (() => void)[] = [];
-  const listeners: [EventTarget, string, EventListener][] = [];
-  const listen = (target: EventTarget, type: string, fn: EventListener) => {
-    target.addEventListener(type, fn);
-    listeners.push([target, type, fn]);
+  const listeners: [EventTarget, string, EventListener, AddEventListenerOptions?][] = [];
+  const listen = (target: EventTarget, type: string, fn: EventListener, options?: AddEventListenerOptions) => {
+    target.addEventListener(type, fn, options);
+    listeners.push([target, type, fn, options]);
   };
 
   const pickTip = () => {
@@ -200,7 +210,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
         if (id === 'jump' || id === 'attack' || id === 'dodge' || id === 'tea') tutorial.record(id);
       };
       touch.onLook = (px) => tutorial.record('look', px);
-      app.append(hud.effects, touch.element, hud.element, tutorial.element, hud.over, screenHost, modalHost, toastHost, readout.element, cover.element);
+      app.append(hud.effects, touch.element, keys.element, hud.element, tutorial.element, hud.over, screenHost, modalHost, toastHost, readout.element, cover.element);
       root.replaceChildren(app);
 
       const on = ctx.events.on.bind(ctx.events);
@@ -245,6 +255,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
           hud.relabel();
           cover.relabel();
           touch.build();
+          keys.build();
           tutorial.relabel();
           render(true);
           modals.refresh();
@@ -265,6 +276,16 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
         ctx.input.consume('pause');
         onBack();
       });
+      // Seen first, so that the control a finger or the mouse lands on is already the right one.
+      const lastUsed = { capture: true, passive: true };
+      const pointed = (event: Event) => usesKeys((event as PointerEvent).pointerType === 'mouse');
+      listen(window, 'pointerdown', pointed, lastUsed);
+      listen(window, 'pointermove', pointed, lastUsed);
+      // A phone's back button can arrive as Escape or as a key without a name.
+      listen(window, 'keydown', (event) => {
+        const { code } = event as KeyboardEvent;
+        if (code && code !== 'Escape') usesKeys(true);
+      }, lastUsed);
       // Audio may only start from a gesture: take the very first one.
       const unlock = () => ctx.audio.unlock();
       window.addEventListener('pointerdown', unlock, { once: true, capture: true });
@@ -287,7 +308,8 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
       }
       if (state === 'run') {
         hud.update(dt);
-        touch.update();
+        if (kit.keyboard) keys.update();
+        else touch.update();
         tutorial.update(dt);
       } else if (state === 'camp') kit.drawNextFace();
       else if (state === 'runOver') runOver.update();
@@ -295,7 +317,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
     dispose() {
       unsubscribe.forEach((off) => off());
       unsubscribe.length = 0;
-      for (const [target, type, fn] of listeners) target.removeEventListener(type, fn);
+      for (const [target, type, fn, options] of listeners) target.removeEventListener(type, fn, options);
       listeners.length = 0;
       toasts.forEach(dropToast);
       modals.clear();
