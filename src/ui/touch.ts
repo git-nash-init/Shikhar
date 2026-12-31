@@ -126,6 +126,7 @@ export class TouchControls {
     button.dataset.action = id;
     button.setAttribute('aria-label', label);
     button.addEventListener('pointerdown', (e) => {
+      if (this.kit.keyboard) return;
       // A finger is captured by the browser already; a mouse has to be asked for.
       if (e.pointerType === 'mouse') capture(button, e.pointerId);
       this.held.set(e.pointerId, button);
@@ -164,6 +165,8 @@ export class TouchControls {
   }
 
   private down(e: PointerEvent): void {
+    // The press that brought the mouse back: these controls have just gone.
+    if (this.kit.keyboard) return;
     if (e.pointerType === 'mouse') capture(this.surface, e.pointerId);
     const leftHalf = e.clientX < this.half;
     // A mouse always looks around (walking is on the keys); a finger picks by half.

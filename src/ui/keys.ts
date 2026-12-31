@@ -17,13 +17,16 @@ export interface KeyHint {
   label: string;
 }
 
+/** Inside another page's frame the mouse is never captured: there one drags. */
+const framed = typeof window !== 'undefined' && window.parent !== window;
+
 export const KEYS: Record<KeyId, KeyHint> = {
   move: { keys: ['W', 'A', 'S', 'D'], label: 'ui.key.move' },
-  look: { keys: [], icon: 'mouse', label: 'ui.key.look' },
+  look: { keys: [], icon: 'mouse', label: framed ? 'ui.key.lookDrag' : 'ui.key.look' },
   sprint: { keys: ['Shift'], label: 'ui.act.sprint' },
   jump: { keys: ['Space'], label: 'ui.act.jump' },
-  attack: { keys: ['J'], label: 'ui.act.attack' },
-  dodge: { keys: ['K'], label: 'ui.act.dodge' },
+  attack: { keys: ['J'], icon: 'mouseLeft', label: 'ui.act.attack' },
+  dodge: { keys: ['Q'], icon: 'mouseRight', label: 'ui.act.dodge' },
   interact: { keys: ['E'], label: 'ui.act.interact' },
   flare: { keys: ['1'], label: 'ui.act.flare' },
   tea: { keys: ['2'], label: 'ui.act.tea' },

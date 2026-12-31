@@ -267,7 +267,8 @@ const S: Record<string, [string, string]> = {
 
   'ui.pause': ['Pause', 'विराम'],
   'ui.key.move': ['Walk', 'चलें'],
-  'ui.key.look': ['Drag to look', 'खींचकर देखें'],
+  'ui.key.look': ['Click, then move to look', 'क्लिक करें, फिर माउस घुमाकर देखें'],
+  'ui.key.lookDrag': ['Drag to look', 'खींचकर देखें'],
   'ui.key.title': ['Controls', 'नियंत्रण'],
   'ui.tut.skip': ['Skip tutorial', 'सीख छोड़ें'],
   'ui.tut.got': ['Got it', 'समझ गए'],
