@@ -72,6 +72,11 @@ function toGeometry(position: number[], normal: number[], uv: number[], index: n
 
 function add(ctx: GameContext, group: THREE.Group, geometry: THREE.BufferGeometry, level: number, flow: { x: number; z: number }, kind: 'river' | 'lake', z0: number, z1: number): WaterPiece {
   const object = ctx.render.createWater({ geometry, level, flow, kind });
+  // Baked in place: the renderer need not look at these again.
+  object.traverse((node) => {
+    node.updateMatrix();
+    node.matrixAutoUpdate = false;
+  });
   group.add(object);
   return { object, geometry, z0, z1 };
 }
@@ -134,6 +139,7 @@ export function buildIce(ctx: GameContext, field: TerrainField, group: THREE.Gro
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
     const mesh = new THREE.Mesh(geometry, ctx.render.materials.ice());
     mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
     group.add(mesh);
     return mesh;
   });

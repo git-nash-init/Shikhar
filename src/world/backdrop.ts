@@ -166,6 +166,9 @@ export function buildBackdrop(seed: number, material: THREE.Material, plumeMater
   plume.rotation.y = summitAt + Math.PI;
   plume.frustumCulled = false;
   plume.renderOrder = 1;
+  plume.updateMatrix();
+  plume.matrixAutoUpdate = false;
+  mesh.matrixAutoUpdate = false;
   mesh.add(plume);
   return { mesh, plume };
 }
@@ -252,6 +255,9 @@ void main() {`)
 /** Keeps the ring centred on the viewer and inside the camera's far plane. */
 export function placeBackdrop(mesh: THREE.Mesh, focus: THREE.Vector3, camera: THREE.PerspectiveCamera): void {
   const scale = Math.min(1, (camera.far * 0.94) / (OUTER * 1.05));
+  if (mesh.scale.x === scale && mesh.position.equals(focus)) return;
   mesh.scale.setScalar(scale);
   mesh.position.copy(focus);
+  mesh.updateMatrix();
+  mesh.matrixWorldNeedsUpdate = true;
 }

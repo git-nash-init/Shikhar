@@ -28,8 +28,8 @@ import { WeatherSystem } from './weather';
 
 /** Longest stretch of work between frames while building, in milliseconds. */
 const SLICE_MS = 24;
-/** Terrain finished before `buildRun` resolves; the rest streams in. */
-const READY_AHEAD = 150;
+/** Real time per frame for terrain that is somehow still missing once the run has begun. */
+const PLAY_SLICE_MS = 1.5;
 const CAMP_HOUR = 6.9;
 
 interface Built {
@@ -47,6 +47,7 @@ const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 export function createWorld(ctx: GameContext): WorldApi {
   const root = new THREE.Group();
   root.name = 'world';
+  root.matrixAutoUpdate = false;
   const features: WorldFeature[] = [];
   const bounds = { minZ: -20, maxZ: 60, halfWidth: CORRIDOR_HALF_WIDTH };
   const weather = new WeatherSystem();
@@ -164,7 +165,7 @@ export function createWorld(ctx: GameContext): WorldApi {
 
     const ground = new Ground(field, layout.shade, ctx.render.materials.terrain(), () => ctx.render.tier);
     ground.begin(0);
-    while (!ground.work(SLICE_MS, 0, READY_AHEAD)) {
+    while (!ground.work(SLICE_MS)) {
       await nextTask();
       if (mine !== ticket) {
         ground.dispose();
@@ -173,7 +174,10 @@ export function createWorld(ctx: GameContext): WorldApi {
       }
     }
 
+    scenery.readFrom(ground.sample);
+
     const waters = new THREE.Group();
+    waters.matrixAutoUpdate = false;
     waters.name = 'water';
     const water = buildWater(ctx, field, waters);
     const ice = buildIce(ctx, field, waters);
@@ -231,13 +235,15 @@ export function createWorld(ctx: GameContext): WorldApi {
       const { field, ground, scenery, water, backdrop } = built;
       const { camera } = ctx.render;
 
-      // Streaming: re-sort the queue when the hero has moved on, then spend a small slice.
-      if (Math.abs(at.z - workZ) > 40) {
-        workZ = at.z;
-        ground.begin(at.z);
+      // Everything is built while loading, so this normally finds nothing to do.
+      if (ground.built < ground.size) {
+        if (Math.abs(at.z - workZ) > 40) {
+          workZ = at.z;
+          ground.begin(at.z);
+        }
+        ground.work(PLAY_SLICE_MS);
       }
-      ground.work(3, at.z);
-      ground.update(at.z, camera);
+      ground.update(at.x, at.z, camera);
       scenery.update(dt, at);
       const reach = ctx.render.tier === 'low' ? 150 : 300;
       for (let i = 0; i < water.length; i++) water[i].object.visible = water[i].z0 < at.z + reach && water[i].z1 > at.z - 90;

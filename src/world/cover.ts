@@ -1,7 +1,9 @@
 /**
  * Ground cover around the hero: grass, flowers, ferns, reeds, twigs and
  * pebbles. Planned per 6 m tile from the seed, so a spot always grows the same
- * plants; tiles are made a few per frame and forgotten when left behind.
+ * plants. Tiles live in a fixed window that wraps around as the hero moves on;
+ * the ones coming up are planned a slice at a time before they are in sight,
+ * and nothing is allocated on the way.
  */
 import * as THREE from 'three';
 import { clamp, smoothstep } from '../core/noise';
@@ -15,120 +17,189 @@ import { COLS, COLUMN_U, HALF_COLS, type TerrainField } from './terrain';
 export const TILE = 6;
 /** Numbers per plant: kind, x, y, z, yaw, width, height, rank, r, g, b. */
 const STRIDE = 11;
-const TIERS: Record<QualityTier, { reach: number; density: number; perFrame: number }> = {
-  low: { reach: 15, density: 0.36, perFrame: 1 },
-  medium: { reach: 26, density: 0.68, perFrame: 2 },
-  high: { reach: 38, density: 1, perFrame: 3 },
+/** `tries` is how many places are looked at per frame; `lens` clears plants from right in front of the camera. */
+const TIERS: Record<QualityTier, { reach: number; density: number; tries: number; lens: number }> = {
+  low: { reach: 14, density: 0.34, tries: 26, lens: 2.6 },
+  medium: { reach: 24, density: 0.62, tries: 110, lens: 1.8 },
+  high: { reach: 38, density: 1, tries: 320, lens: 0 },
 };
+const TRIES = 150;
+/** A plant of the highest rank sinks away at this share of the reach before the first. */
+const THIN = 0.72;
 const K = Object.fromEntries(COVER_KINDS.map((kind, i) => [kind, i])) as Record<CoverKind, number>;
 /** Instance tints are relative to the green the atlas was painted for. */
 const LEAF = linear(0x6d8740);
 
+/** Puts what is known about a grid vertex into `shaded`; false when it is not there. */
+export type GroundSample = (r: number, c: number) => boolean;
+
 /** Everything that grows on one tile. Pure and deterministic: tests run it without WebGL. */
-export function planTile(field: TerrainField, layout: Layout, ti: number, tj: number, openings: readonly number[] = []): Float32Array {
-  const out: number[] = [];
-  const { spec, noise, sites } = field;
-  if (spec.flat) return new Float32Array(0);
-  const x0 = ti * TILE;
-  const z0 = tj * TILE;
-  const zc = z0 + TILE / 2;
-  if (z0 < field.z0 || z0 + TILE > field.z1 || Math.abs(x0 + TILE / 2 - field.pathCenterX(zc)) > 70) return new Float32Array(0);
-  const wF = field.weightAt('forest', zc);
-  const wR = field.weightAt('ruins', zc);
-  const wG = field.weightAt('glacier', zc);
-  const wV = field.weightAt('valley', zc) + field.weightAt('camp', zc);
-  const rng = new Rng(hash32(spec.seed ^ 0x6a55, ti, tj));
-  const tries = 150;
-  for (let i = 0; i < tries; i++) {
-    const x = x0 + rng.next() * TILE;
-    const z = z0 + rng.next() * TILE;
+export function planTile(field: TerrainField, layout: Layout, ti: number, tj: number, openings: readonly number[] = [], maxRank = 1): Float32Array<ArrayBuffer> {
+  const plan = new TilePlan();
+  plan.begin(field, layout, ti, tj, new Float32Array(TRIES * STRIDE * 2), maxRank);
+  plan.step(TRIES, openings);
+  return plan.out.slice(0, plan.length);
+}
+
+/** The planning of one tile, a few tries at a time. */
+export class TilePlan {
+  out: Float32Array<ArrayBuffer> = new Float32Array(0);
+  /** Numbers written so far. */
+  length = 0;
+  done = true;
+  /** Reads the finished terrain mesh instead of working its colours out again. */
+  sample: GroundSample | null = null;
+  private field!: TerrainField;
+  private layout!: Layout;
+  private rng = new Rng(1);
+  private i = 0;
+  private end = 0;
+  private x0 = 0;
+  private z0 = 0;
+  private wF = 0;
+  private wR = 0;
+  private wG = 0;
+  private wV = 0;
+
+  /** Tries come in order of rank, so stopping at `maxRank` only leaves out what would never be drawn. */
+  begin(field: TerrainField, layout: Layout, ti: number, tj: number, out: Float32Array<ArrayBuffer>, maxRank: number): void {
+    this.field = field;
+    this.layout = layout;
+    this.out = out;
+    this.length = 0;
+    this.i = 0;
+    this.end = Math.min(TRIES, Math.ceil(TRIES * maxRank));
+    const x0 = (this.x0 = ti * TILE);
+    const z0 = (this.z0 = tj * TILE);
+    const zc = z0 + TILE / 2;
+    this.done = field.spec.flat === true || z0 < field.z0 || z0 + TILE > field.z1 || Math.abs(x0 + TILE / 2 - field.pathCenterX(zc)) > 70;
+    if (this.done) return;
+    this.wF = field.weightAt('forest', zc);
+    this.wR = field.weightAt('ruins', zc);
+    this.wG = field.weightAt('glacier', zc);
+    this.wV = field.weightAt('valley', zc) + field.weightAt('camp', zc);
+    this.rng = new Rng(hash32(field.spec.seed ^ 0x6a55, ti, tj));
+  }
+
+  /** Looks at up to `tries` more places. Returns how many of them are left unused. */
+  step(tries: number, openings: readonly number[]): number {
+    while (tries > 0 && !this.done) {
+      this.look(this.i++, openings);
+      tries--;
+      if (this.i >= this.end) this.done = true;
+    }
+    return tries;
+  }
+
+  private add(kind: CoverKind, x: number, y: number, z: number, yaw: number, w: number, h: number, rank: number, r: number, g: number, b: number): void {
+    const { out } = this;
+    const o = this.length;
+    if (o + STRIDE > out.length) return;
+    this.length = o + STRIDE;
+    out[o] = K[kind];
+    out[o + 1] = x;
+    out[o + 2] = y;
+    out[o + 3] = z;
+    out[o + 4] = yaw;
+    out[o + 5] = w;
+    out[o + 6] = h;
+    out[o + 7] = rank;
+    out[o + 8] = r;
+    out[o + 9] = g;
+    out[o + 10] = b;
+  }
+
+  /** `tint` is how much of the ground's own colour the plant takes on. */
+  private put(kind: CoverKind, x: number, z: number, yaw: number, w: number, h: number, rank: number, light: number, tint: number, sink = 0.02): void {
+    const tr = clamp(shaded.r / LEAF[0], 0.45, 1.9);
+    const tg = clamp(shaded.g / LEAF[1], 0.5, 1.5);
+    const tb = clamp(shaded.b / LEAF[2], 0.5, 2.2);
+    this.add(kind, x, this.field.groundAt(x, z) - sink, z, yaw, w, h, rank, light * (1 + (tr - 1) * tint), light * (1 + (tg - 1) * tint), light * (1 + (tb - 1) * tint));
+  }
+
+  private look(i: number, openings: readonly number[]): void {
+    const { field, layout, rng, wF, wR, wG, wV } = this;
+    const { spec, noise } = field;
+    const x = this.x0 + rng.next() * TILE;
+    const z = this.z0 + rng.next() * TILE;
     const roll = rng.next();
     const size = rng.next();
     const yaw = rng.next() * 6.283;
-    const rank = i / tries;
+    const rank = i / TRIES;
     const u = x - field.pathCenterX(z);
     const a = Math.abs(u);
     const river = field.riverDistance(x, z);
-    if (river < 0.15) continue;
+    if (river < 0.15) return;
     // Trodden ground: nothing in the middle, stragglers at the edge.
     const worn = spec.camp ? Math.min(smoothstep(3.6, 8.5, Math.hypot(x, z)), 0.25 + 0.75 * smoothstep(1, 2.6, a)) : smoothstep(1.15, 3, a + 0.5 * noise.get(x * 0.5, z * 0.5));
-    if (worn < 0.02) continue;
-    if (hitsPad(field, x, z)) continue;
-    if (openings.length && inOpening(openings, x, z)) continue;
-    if (field.deckAt(x, z) === field.deckAt(x, z)) continue;
+    if (worn < 0.02) return;
+    if (hitsPad(field, x, z)) return;
+    if (openings.length && inOpening(openings, x, z)) return;
+    if (field.deckAt(x, z) === field.deckAt(x, z)) return;
     const slope = field.slopeAt(x, z);
-    if (slope > 1.15) continue;
+    if (slope > 1.15) return;
     // Colour and cover of the ground itself.
     const r = clamp(Math.round((z - field.z0) / 2), 0, field.rows - 1);
     let c = HALF_COLS;
     const step = u < 0 ? -1 : 1;
     while (c > 0 && c < COLS - 1 && Math.abs(COLUMN_U[c + step]) <= a) c += step;
-    shadeVertex(field, layout.shade, r, c);
+    if (!this.sample?.(r, c)) shadeVertex(field, layout.shade, r, c);
     if (shaded.snow > 0.35 || wG > 0.5) {
       // Wind crust, chips of ice and the odd stone the glacier carries.
       const wind = noise.get(x * 0.05 + 11, z * 0.05);
-      const y = field.groundAt(x, z);
-      const add = (kind: CoverKind, k: number, h: number) => out.push(K[kind], x, y - 0.015, z, kind === 'crust' ? 0.4 + (yaw - 3.14) * 0.08 : yaw, k, h, rank, 1, 1, 1);
-      if (slope < 0.4 && field.lakeAt(x, z) < 0 && roll < 0.05 + 0.06 * wind && a > 1.6) add('crust', 0.5 + size * 0.55, 0.45 + size * 0.7);
-      else if (roll > 0.992 && wG > 0.5) add('chips', 0.05 + size * size * 0.2, 0.05 + size * 0.1);
-      else if (roll > 0.968 + 0.02 * wind) add('pebbles', 0.5 + size * 0.7, 0.5 + size * 0.6);
-      continue;
+      const y = field.groundAt(x, z) - 0.015;
+      if (slope < 0.4 && field.lakeAt(x, z) < 0 && roll < 0.05 + 0.06 * wind && a > 1.6) this.add('crust', x, y, z, 0.4 + (yaw - 3.14) * 0.08, 0.5 + size * 0.55, 0.45 + size * 0.7, rank, 1, 1, 1);
+      else if (roll > 0.992 && wG > 0.5) this.add('chips', x, y, z, yaw, 0.05 + size * size * 0.2, 0.05 + size * 0.1, rank, 1, 1, 1);
+      else if (roll > 0.968 + 0.02 * wind) this.add('pebbles', x, y, z, yaw, 0.5 + size * 0.7, 0.5 + size * 0.6, rank, 1, 1, 1);
+      return;
     }
     const { rock, wet, ao } = shaded;
-    const tr = clamp(shaded.r / LEAF[0], 0.45, 1.9);
-    const tg = clamp(shaded.g / LEAF[1], 0.5, 1.5);
-    const tb = clamp(shaded.b / LEAF[2], 0.5, 2.2);
     const light = (0.62 + 0.38 * ao) * (0.86 + 0.28 * size);
-    const put = (kind: CoverKind, w: number, h: number, tint: number, sink = 0.02) => {
-      const m = tint;
-      out.push(K[kind], x, field.groundAt(x, z) - sink, z, yaw, w, h, rank, light * (1 + (tr - 1) * m), light * (1 + (tg - 1) * m), light * (1 + (tb - 1) * m));
-    };
     // Along the water: reeds in still margins, cobbles on the bars.
     if (river < 3.4) {
       const bar = noise.get(z * 0.06, 400 + Math.sign(u)) + 0.25;
-      if (river < 1.1 && bar < -0.05 && roll < 0.5) put('reeds', 0.8 + size * 0.5, 0.7 + size * 0.6, 0.2, 0.1);
-      else if (roll < 0.36 + bar * 0.5 - river * 0.09) put('pebbles', 0.7 + size * 1.5, 0.7 + size * 1.3, 0.1, 0.03);
-      if (river < 1.5) continue;
+      if (river < 1.1 && bar < -0.05 && roll < 0.5) this.put('reeds', x, z, yaw, 0.8 + size * 0.5, 0.7 + size * 0.6, rank, light, 0.2, 0.1);
+      else if (roll < 0.36 + bar * 0.5 - river * 0.09) this.put('pebbles', x, z, yaw, 0.7 + size * 1.5, 0.7 + size * 1.3, rank, light, 0.1, 0.03);
+      if (river < 1.5) return;
     }
     if (rock > 0.55) {
-      if (roll < 0.16) put('pebbles', 0.8 + size, 0.8 + size, 0.1, 0.03);
-      continue;
+      if (roll < 0.16) this.put('pebbles', x, z, yaw, 0.8 + size, 0.8 + size, rank, light, 0.1, 0.03);
+      return;
     }
     if (a < 3.4 && !spec.camp && roll > 0.93) {
       // Kicked-out stones line the trail.
-      put('pebbles', 0.55 + size * 0.8, 0.55 + size * 0.8, 0.1, 0.03);
-      continue;
+      this.put('pebbles', x, z, yaw, 0.55 + size * 0.8, 0.55 + size * 0.8, rank, light, 0.1, 0.03);
+      return;
     }
     const patch = noise.fbm(x * 0.055, z * 0.055 + 500, 2);
     const shadeHere = clamp((1 - ao) * 1.6, 0, 1);
     const lush = (wV * (0.86 + 0.4 * patch) + wF * (0.32 + 0.7 * patch) + wR * (0.42 + 0.6 * patch)) * worn * (1 - rock) * (1 - smoothstep(0.75, 1.15, slope) * 0.6);
     if (wF > 0.3 && roll > 1 - 0.22 * wF * (0.5 + shadeHere)) {
-      put('litter', 0.8 + size * 0.7, 1, 0, 0.0);
-      continue;
+      this.put('litter', x, z, yaw, 0.8 + size * 0.7, 1, rank, light, 0, 0.0);
+      return;
     }
-    if (roll > lush) continue;
+    if (roll > lush) return;
     const pick = roll / Math.max(0.01, lush);
     const bloom = noise.get(x * 0.045 + 30, z * 0.045);
     const flowers = (wV * 0.13 + wF * 0.03 + wR * 0.05) * smoothstep(-0.05, 0.45, Math.abs(bloom));
     if (pick < flowers) {
-      put(bloom > 0.32 ? 'blue' : bloom > 0 ? 'pink' : 'yellow', 0.7 + size * 0.5, 0.75 + size * 0.5, 0.05);
-      continue;
+      this.put(bloom > 0.32 ? 'blue' : bloom > 0 ? 'pink' : 'yellow', x, z, yaw, 0.7 + size * 0.5, 0.75 + size * 0.5, rank, light, 0.05);
+      return;
     }
     if (wF > 0.35 && pick < 0.42 * wF && (patch > -0.1 || wet > 0.1)) {
-      put('fern', 0.75 + size * 0.65, 0.7 + size * 0.6, 0.15);
-      continue;
+      this.put('fern', x, z, yaw, 0.75 + size * 0.65, 0.7 + size * 0.6, rank, light, 0.15);
+      return;
     }
     const dry = noise.get(x * 0.03 + 80, z * 0.03) * 0.5 + 0.5;
     if (pick > 1 - (0.02 + 0.08 * dry * dry + 0.12 * wR)) {
-      put('tussock', 0.7 + size * 0.6, 0.55 + size * 0.7, 0.3);
-      continue;
+      this.put('tussock', x, z, yaw, 0.7 + size * 0.6, 0.55 + size * 0.7, rank, light, 0.3);
+      return;
     }
     // Grass is short where feet and hooves pass, long in the hollows.
     const tall = (0.62 + 0.85 * size) * (0.62 + 0.38 * worn) * (0.85 + 0.45 * patch);
-    if (pick > 0.8 && dry > 0.42) put('seedGrass', 0.8 + size * 0.4, tall * 1.05, 0.7);
-    else put('grass', 0.8 + size * 0.5, tall, 0.85);
+    if (pick > 0.8 && dry > 0.42) this.put('seedGrass', x, z, yaw, 0.8 + size * 0.4, tall * 1.05, rank, light, 0.7);
+    else this.put('grass', x, z, yaw, 0.8 + size * 0.5, tall, rank, light, 0.85);
   }
-  return Float32Array.from(out);
 }
 
 function hitsPad(field: TerrainField, x: number, z: number): boolean {
@@ -183,115 +254,276 @@ export function findOpenings(root: THREE.Object3D, skip: THREE.Object3D | null):
   return out;
 }
 
+/**
+ * Tells cheaply whether the openings may have changed. A look at every node of
+ * the scene costs little; reading the chasm meshes corner by corner does not.
+ */
+export class OpeningWatch {
+  openings: number[] = [];
+  private mark = 0;
+  private sum = 0;
+
+  /** Returns true when `openings` is new. */
+  scan(root: THREE.Object3D, skip: THREE.Object3D | null): boolean {
+    this.sum = 0;
+    this.visit(root, skip);
+    if (this.sum === this.mark) return false;
+    this.mark = this.sum;
+    this.openings = findOpenings(root, skip);
+    return true;
+  }
+
+  private visit(node: THREE.Object3D, skip: THREE.Object3D | null): void {
+    if (node === skip) return;
+    const { geometry } = node as THREE.Mesh;
+    if (geometry !== undefined && geometry.attributes !== undefined && geometry.attributes.crack !== undefined) {
+      const e = node.matrixWorld.elements;
+      this.sum += geometry.id * 7.3 + e[12] * 1.7 + e[14] * 3.1 + e[0];
+    }
+    const { children } = node;
+    for (let i = 0; i < children.length; i++) this.visit(children[i], skip);
+  }
+}
+
+interface Tile {
+  i: number;
+  j: number;
+  y: number;
+  /** Numbers in `data`; -1 while it waits to be planned. */
+  length: number;
+  /** Part of what is in the instance buffers now. */
+  drawn: boolean;
+  data: Float32Array<ArrayBuffer>;
+}
+
 const SPHERE = new THREE.Sphere();
+/** Half the diagonal of a tile and the height of what stands on it. */
+const TILE_RADIUS = 5.2;
 
 export class GroundCover {
   readonly group = new THREE.Group();
+  /** Tiles planned so far and not since left behind, for tests. */
+  planned = 0;
   private meshes: THREE.InstancedMesh[] = [];
   private counts = new Int32Array(COVER_KINDS.length);
-  private tiles = new Map<number, { i: number; j: number; data: Float32Array; y: number }>();
-  private queue: { key: number; i: number; j: number; d: number }[] = [];
+  private before = new Int32Array(COVER_KINDS.length);
+  /** A `side` x `side` window; tile (i, j) always sits at (i mod side, j mod side). */
+  private tiles: Tile[] = [];
+  private side = 0;
+  private waiting = 0;
+  private plan = new TilePlan();
+  private planning: Tile | null = null;
   private at = new THREE.Vector3(1e9, 0, 0);
+  private drawnFocus = new THREE.Vector3(1e9, 0, 0);
+  private drawnCamera = new THREE.Vector3(1e9, 0, 0);
   private tier: QualityTier | null = null;
-  private openings: number[] = [];
+  private watch = new OpeningWatch();
   private scanIn = 0;
-  private fresh = true;
 
   constructor(private field: TerrainField, private layout: Layout, private library: SceneryLibrary, private player: THREE.Camera) {
     this.group.name = 'cover';
+    this.group.matrixAutoUpdate = false;
   }
 
-  private key(i: number, j: number): number {
-    return (i + 512) * 4096 + (j + 512);
+  /** Lets planning borrow what the terrain mesh already knows. */
+  readFrom(sample: GroundSample): void {
+    this.plan.sample = sample;
   }
 
-  /** Plans missing tiles near the focus. Returns true when something changed that needs drawing. */
-  update(dt: number, focus: THREE.Vector3, tier: QualityTier, scene: THREE.Object3D, world: THREE.Object3D | null): boolean {
-    if (this.field.spec.flat) return false;
-    let changed = false;
-    this.scanIn -= dt;
-    if (this.scanIn <= 0) {
-      this.scanIn = 1;
-      const found = findOpenings(scene, world);
-      if (found.length !== this.openings.length || found.some((v, i) => Math.abs(v - this.openings[i]) > 0.01)) {
-        this.openings = found;
-        this.tiles.clear();
-        this.at.x = 1e9;
-      }
-    }
-    const { reach, perFrame } = TIERS[tier];
-    if (tier !== this.tier || Math.hypot(focus.x - this.at.x, focus.z - this.at.z) > 2) {
-      this.tier = tier;
-      this.at.copy(focus);
-      this.queue.length = 0;
-      const i0 = Math.floor((focus.x - reach) / TILE);
-      const i1 = Math.floor((focus.x + reach) / TILE);
-      const j0 = Math.floor((focus.z - reach) / TILE);
-      const j1 = Math.floor((focus.z + reach) / TILE);
-      for (const [key, tile] of this.tiles) if (tile.i < i0 - 1 || tile.i > i1 + 1 || tile.j < j0 - 1 || tile.j > j1 + 1) this.tiles.delete(key);
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-        const key = this.key(i, j);
-        if (this.tiles.has(key)) continue;
-        const d = Math.hypot((i + 0.5) * TILE - focus.x, (j + 0.5) * TILE - focus.z);
-        if (d < reach + TILE * 0.7) this.queue.push({ key, i, j, d });
-      }
-      this.queue.sort((a, b) => b.d - a.d);
-      changed = true;
-    }
-    // Everything at once when the hero has just arrived; a trickle afterwards.
-    for (let n = this.fresh ? this.queue.length : perFrame; n > 0 && this.queue.length; n--) {
-      const { key, i, j } = this.queue.pop()!;
-      const data = planTile(this.field, this.layout, i, j, this.openings);
-      this.tiles.set(key, { i, j, data, y: this.field.groundAt((i + 0.5) * TILE, (j + 0.5) * TILE) });
-      changed = true;
-    }
-    this.fresh = false;
-    return changed;
-  }
-
-  cull(camera: THREE.Vector3, focus: THREE.Vector3, frustum: THREE.Frustum, tier: QualityTier): void {
+  /** Keeps the window around the focus planned and the instance buffers in step with the view. */
+  update(dt: number, focus: THREE.Vector3, camera: THREE.Vector3, frustum: THREE.Frustum, turned: boolean, tier: QualityTier, scene: THREE.Object3D, world: THREE.Object3D | null): void {
     if (this.field.spec.flat) return;
     if (!this.meshes.length) this.create();
-    const { reach, density } = TIERS[tier];
-    const { counts, meshes } = this;
-    counts.fill(0);
-    for (const tile of this.tiles.values()) {
-      SPHERE.center.set((tile.i + 0.5) * TILE, tile.y, (tile.j + 0.5) * TILE);
-      SPHERE.radius = 5.4;
-      if (!frustum.intersectsSphere(SPHERE)) continue;
+    const { reach, density, tries } = TIERS[tier];
+    let dirty = false;
+
+    this.scanIn -= dt;
+    if (this.scanIn <= 0) {
+      this.scanIn = 0.5;
+      const old = this.watch.openings;
+      if (this.watch.scan(scene, world)) {
+        this.replan(old);
+        this.replan(this.watch.openings);
+      }
+    }
+
+    const moved = Math.hypot(focus.x - this.at.x, focus.z - this.at.z);
+    let fresh = false;
+    if (tier !== this.tier) {
+      this.tier = tier;
+      this.resize(reach, density);
+      fresh = true;
+    } else if (moved > reach) fresh = true;
+    if (fresh || moved > 1.5) {
+      this.at.copy(focus);
+      this.slide(focus);
+      dirty = true;
+    }
+    if (this.waiting > 0 || this.planning) dirty = this.grow(fresh ? Infinity : tries, focus, reach, density) || dirty;
+
+    // Redraw when the hero has moved a step, or when a tile that is not in the buffers comes into view.
+    if (Math.hypot(focus.x - this.drawnFocus.x, focus.z - this.drawnFocus.z) > 0.6 || camera.distanceToSquared(this.drawnCamera) > 1) dirty = true;
+    if (!dirty && turned) {
+      for (let k = 0; k < this.tiles.length && !dirty; k++) {
+        const tile = this.tiles[k];
+        dirty = tile.length > 0 && !tile.drawn && this.inView(tile, frustum, focus, reach, 0);
+      }
+    }
+    if (dirty) this.write(focus, camera, frustum, tier);
+  }
+
+  private resize(reach: number, density: number): void {
+    this.side = 2 * Math.ceil((reach + TILE * 0.7) / TILE) + 2;
+    const size = Math.min(TRIES, Math.ceil((TRIES * density) / THIN)) * STRIDE;
+    this.tiles = [];
+    for (let k = 0; k < this.side * this.side; k++) this.tiles.push({ i: 1e9, j: 1e9, y: 0, length: 0, drawn: false, data: new Float32Array(size) });
+    this.waiting = 0;
+    this.planned = 0;
+    this.planning = null;
+  }
+
+  /** Gives every slot of the window the tile that now belongs there. */
+  private slide(focus: THREE.Vector3): void {
+    const { side, tiles } = this;
+    const i0 = Math.floor(focus.x / TILE) - (side >> 1) + 1;
+    const j0 = Math.floor(focus.z / TILE) - (side >> 1) + 1;
+    for (let j = j0; j < j0 + side; j++) {
+      for (let i = i0; i < i0 + side; i++) {
+        const tile = tiles[(((j % side) + side) % side) * side + (((i % side) + side) % side)];
+        if (tile.i === i && tile.j === j) continue;
+        tile.i = i;
+        tile.j = j;
+        this.discard(tile);
+      }
+    }
+  }
+
+  private discard(tile: Tile): void {
+    if (tile === this.planning) this.planning = null;
+    if (tile.length >= 0) {
+      this.waiting++;
+      this.planned--;
+      if (this.planned < 0) this.planned = 0;
+    }
+    tile.length = -1;
+    tile.drawn = false;
+  }
+
+  /** Plans again whatever touches one of these openings. */
+  private replan(openings: readonly number[]): void {
+    for (const tile of this.tiles) {
+      const x = (tile.i + 0.5) * TILE;
+      const z = (tile.j + 0.5) * TILE;
+      for (let o = 0; o < openings.length; o += 3) {
+        const reach = openings[o + 2] + TILE * 0.71;
+        if (Math.abs(openings[o] - x) > reach || Math.abs(openings[o + 1] - z) > reach) continue;
+        this.discard(tile);
+        break;
+      }
+    }
+  }
+
+  /** Spends up to `tries` on the nearest unplanned tiles. Returns true when one of them is finished. */
+  private grow(tries: number, focus: THREE.Vector3, reach: number, density: number): boolean {
+    let finished = false;
+    while (tries > 0) {
+      if (!this.planning) {
+        let best = reach + TILE * 1.6;
+        for (let k = 0; k < this.tiles.length; k++) {
+          const tile = this.tiles[k];
+          if (tile.length >= 0) continue;
+          const d = Math.hypot((tile.i + 0.5) * TILE - focus.x, (tile.j + 0.5) * TILE - focus.z);
+          if (d >= best) continue;
+          best = d;
+          this.planning = tile;
+        }
+        if (!this.planning) return finished;
+        this.plan.begin(this.field, this.layout, this.planning.i, this.planning.j, this.planning.data, density / THIN);
+      }
+      tries = this.plan.step(tries, this.watch.openings);
+      if (!this.plan.done) return finished;
+      const tile = this.planning;
+      tile.length = this.plan.length;
+      tile.y = this.field.groundAt((tile.i + 0.5) * TILE, (tile.j + 0.5) * TILE);
+      // From here on only the turned width matters.
       const { data } = tile;
-      for (let o = 0; o < data.length; o += STRIDE) {
+      for (let o = 0; o < tile.length; o += STRIDE) {
+        const yaw = data[o + 4];
+        const w = data[o + 5];
+        data[o + 4] = Math.cos(yaw) * w;
+        data[o + 5] = Math.sin(yaw) * w;
+      }
+      this.planning = null;
+      this.waiting--;
+      this.planned++;
+      finished = true;
+    }
+    return finished;
+  }
+
+  private inView(tile: Tile, frustum: THREE.Frustum, focus: THREE.Vector3, reach: number, margin: number): boolean {
+    const x = (tile.i + 0.5) * TILE;
+    const z = (tile.j + 0.5) * TILE;
+    if (Math.hypot(x - focus.x, z - focus.z) > reach + TILE_RADIUS) return false;
+    SPHERE.center.set(x, tile.y, z);
+    SPHERE.radius = TILE_RADIUS + margin;
+    return frustum.intersectsSphere(SPHERE);
+  }
+
+  private write(focus: THREE.Vector3, camera: THREE.Vector3, frustum: THREE.Frustum, tier: QualityTier): void {
+    const { reach, density, lens } = TIERS[tier];
+    const { counts, meshes, tiles } = this;
+    this.drawnFocus.copy(focus);
+    this.drawnCamera.copy(camera);
+    counts.fill(0);
+    for (let t = 0; t < tiles.length; t++) {
+      const tile = tiles[t];
+      // A margin, so that turning a little further needs nothing new.
+      tile.drawn = tile.length > 0 && this.inView(tile, frustum, focus, reach, 1.5);
+      if (!tile.drawn) continue;
+      const { data, length } = tile;
+      for (let o = 0; o < length; o += STRIDE) {
         const x = data[o + 1];
-        const y = data[o + 2];
         const z = data[o + 3];
-        const d = Math.max(Math.hypot(x - focus.x, z - focus.z), Math.hypot(x - camera.x, z - camera.z) * 0.8);
+        const fx = x - focus.x;
+        const fz = z - focus.z;
         // Each plant has its own distance at which it sinks away, so the meadow thins instead of ending.
-        const rank = data[o + 7] / density;
-        const end = reach * (1 - 0.72 * rank);
-        const s = clamp((end - d) / (reach * 0.16), 0, 1);
-        if (s <= 0) continue;
+        const end = reach * (1 - (THIN * data[o + 7]) / density);
+        const d2 = fx * fx + fz * fz;
+        if (end <= 0 || d2 >= end * end) continue;
+        let s = Math.min(1, (end - Math.sqrt(d2)) / (reach * 0.16));
+        if (lens > 0) {
+          const cx = x - camera.x;
+          const cz = z - camera.z;
+          const near = cx * cx + cz * cz;
+          // Right in front of the lens a tuft would fill half the screen and cost as much as the rest together.
+          if (near < lens * lens) s = Math.min(s, (Math.sqrt(near) / lens - 0.5) * 2);
+        }
+        if (s <= 0.02) continue;
         const kind = data[o];
         const mesh = meshes[kind];
         const slot = counts[kind];
         if (slot >= mesh.instanceMatrix.count) continue;
         counts[kind] = slot + 1;
         const m = mesh.instanceMatrix.array as Float32Array;
-        const w = data[o + 5] * (0.6 + 0.4 * s);
-        const h = data[o + 6] * s;
-        const cos = Math.cos(data[o + 4]) * w;
-        const sin = Math.sin(data[o + 4]) * w;
+        const wide = 0.6 + 0.4 * s;
+        const cos = data[o + 4] * wide;
+        const sin = data[o + 5] * wide;
         const k = slot * 16;
-        m[k] = cos; m[k + 1] = 0; m[k + 2] = -sin; m[k + 3] = 0;
-        m[k + 4] = 0; m[k + 5] = h; m[k + 6] = 0; m[k + 7] = 0;
-        m[k + 8] = sin; m[k + 9] = 0; m[k + 10] = cos; m[k + 11] = 0;
-        m[k + 12] = x; m[k + 13] = y; m[k + 14] = z; m[k + 15] = 1;
+        m[k] = cos; m[k + 2] = -sin;
+        m[k + 5] = data[o + 6] * s;
+        m[k + 8] = sin; m[k + 10] = cos;
+        m[k + 12] = x; m[k + 13] = data[o + 2]; m[k + 14] = z; m[k + 15] = 1;
         const color = mesh.instanceColor!.array as Float32Array;
         color[slot * 3] = data[o + 8];
         color[slot * 3 + 1] = data[o + 9];
         color[slot * 3 + 2] = data[o + 10];
       }
     }
-    for (let i = 0; i < meshes.length; i++) commit(meshes[i], counts[i]);
+    for (let i = 0; i < meshes.length; i++) {
+      if (counts[i] || this.before[i]) commit(meshes[i], counts[i]);
+      this.before[i] = counts[i];
+    }
   }
 
   private create(): void {
@@ -308,7 +540,8 @@ export class GroundCover {
   dispose(): void {
     for (const mesh of this.meshes) mesh.dispose();
     this.meshes = [];
-    this.tiles.clear();
+    this.tiles = [];
+    this.planning = null;
     this.group.clear();
   }
 }

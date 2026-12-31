@@ -69,6 +69,7 @@ void main() {`)
     mesh.frustumCulled = false;
     mesh.renderOrder = 6;
     mesh.name = 'flames';
+    mesh.matrixAutoUpdate = false;
     this.group.add(mesh);
     this.group.visible = false;
   }
