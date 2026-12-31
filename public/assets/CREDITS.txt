@@ -1,0 +1,17 @@
+Surface scans and skies from Poly Haven (https://polyhaven.com), all CC0 (public domain).
+  meadow: https://polyhaven.com/a/forrest_ground_01
+  forest: https://polyhaven.com/a/forest_leaves_04
+  trail: https://polyhaven.com/a/rocky_trail
+  pebbles: https://polyhaven.com/a/ganges_river_pebbles
+  cliff: https://polyhaven.com/a/marble_rock_03
+  boulder: https://polyhaven.com/a/marble_cliff_05
+  snow: https://polyhaven.com/a/snow_02
+  packed: https://polyhaven.com/a/snow_01
+  bark: https://polyhaven.com/a/bark_brown_02
+  planks: https://polyhaven.com/a/weathered_brown_planks
+  masonry: https://polyhaven.com/a/castle_wall_slates
+  day: https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
+  golden: https://polyhaven.com/a/kloppenheim_06_puresky
+  dusk: https://polyhaven.com/a/belfast_sunset_puresky
+  overcast: https://polyhaven.com/a/overcast_soil_puresky
+  night: https://polyhaven.com/a/qwantani_night_puresky

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { createMaterialSystem } from '../../src/render/materials';
 import { WaterSystem } from '../../src/render/water';
 
-const make = () => createMaterialSystem({ value: null as unknown as THREE.DataArrayTexture });
+const make = () => createMaterialSystem({ value: null as unknown as THREE.DataArrayTexture }, { color: { value: null }, data: { value: null } });
 
 describe('material library', () => {
   it('returns a fresh plain material for standard()', () => {
