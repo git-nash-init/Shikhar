@@ -40,9 +40,15 @@ export abstract class Hazard {
   protected warnedFor = 0;
   private readonly owned: (THREE.BufferGeometry | THREE.InstancedMesh)[] = [];
   private static readonly tmp = new THREE.Vector3();
+  private static readonly burst = { count: 0, scale: 1 };
+  /** On phones only the ground, the hero and the creatures cast shadows; these would be drawn twice. */
+  protected readonly casts: boolean;
+  protected readonly low: boolean;
 
   constructor(protected readonly world: HazardWorld, readonly place: HazardPlacement) {
     this.ctx = world.ctx;
+    this.low = world.ctx.render.tier === 'low';
+    this.casts = !this.low;
     this.rng = new Rng(place.seed);
     this.position = new THREE.Vector3(place.x, world.ctx.world.heightAt(place.x, place.z), place.z);
     this.damage = hazardDamage(place.kind, place.difficulty);
@@ -58,7 +64,7 @@ export abstract class Hazard {
 
   /** Called as the hero comes and goes. */
   show(on: boolean): void {
-    this.group.visible = on;
+    if (this.group.visible !== on) this.group.visible = on;
   }
 
   /** Starts the warning: visual tell plus the event that audio listens to. */
@@ -76,7 +82,7 @@ export abstract class Hazard {
 
   protected instanced(geometry: THREE.BufferGeometry, material: THREE.Material, count: number, shadow = true): THREE.InstancedMesh {
     const mesh = this.own(new THREE.InstancedMesh(geometry, material, count));
-    mesh.castShadow = shadow;
+    mesh.castShadow = shadow && this.casts;
     mesh.receiveShadow = shadow;
     mesh.frustumCulled = false;
     this.group.add(mesh);
@@ -88,7 +94,9 @@ export abstract class Hazard {
   }
 
   protected puff(kind: ParticleKind, x: number, y: number, z: number, count: number, scale = 1): void {
-    this.ctx.render.spawnParticles(kind, Hazard.tmp.set(x, y, z), { count, scale });
+    Hazard.burst.count = count;
+    Hazard.burst.scale = scale;
+    this.ctx.render.spawnParticles(kind, Hazard.tmp.set(x, y, z), Hazard.burst);
   }
 
   /** Distance to the hero on the ground plane. */

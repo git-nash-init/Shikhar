@@ -95,3 +95,6 @@ export function isCreature(source: DamageSource): source is CreatureKind {
 export function isNatural(source: DamageSource): boolean {
   return NATURAL.includes(source);
 }
+
+/** Share of the yeti's damage that counts in the first phase for a player without a single upgrade. */
+export const YETI_FIRST_PHASE = 0.75;

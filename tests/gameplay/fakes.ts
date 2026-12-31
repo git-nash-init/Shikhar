@@ -68,6 +68,9 @@ export function harness(opts: { water?: (x: number, z: number) => number; featur
     world: {
       ...probe,
       weather: { kind: 'clear', intensity: 0.2, wind: { x: 1, z: 0 }, temperature: 3, visibility: 400 },
+      biomeAt: () => 'glacier',
+      bounds: { minZ: 0, maxZ: 2000, halfWidth: 55 },
+      resolveCollision: () => false,
       normalAt: (_x: number, _z: number, out: THREE.Vector3) => out.set(0, 1, 0),
       setWeather() {},
     },

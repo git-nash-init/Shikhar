@@ -1,10 +1,14 @@
 /** Releases the planned creatures in waves as the hero approaches. */
 import * as THREE from 'three';
 import type { GameContext } from '../core/types';
+import type { CreatureNeed } from '../creatures';
 import type { Encounter } from './layout';
+import type { SetPiecePlan } from './setPieces/plan';
 
 /** Creatures appear when the hero is this close to their beat. */
 export const WAVE_DISTANCE = 85;
+/** Creatures planned within this length of trail can be in sight of each other. */
+const STRETCH = 130;
 /** Above this many alive, waves wait until the hero is nearly on them. */
 const CROWD = 12;
 const CROWD_DISTANCE = 45;
@@ -18,6 +22,30 @@ const FORGET_UNAWARE = 40;
 export function dueForSpawn(encounterZ: number, heroZ: number, alive: number, boss: boolean): boolean {
   const ahead = encounterZ - heroZ;
   return ahead <= (alive >= CROWD && !boss ? CROWD_DISTANCE : WAVE_DISTANCE);
+}
+
+/** The herd of a stampede: fewer on a phone. */
+export const herdSize = (low: boolean, difficulty: number): number => (low ? 5 : 7 + Math.round(difficulty * 2));
+/** How many wraiths hunt in a whiteout. */
+export const hunterCount = (difficulty: number): number => 1 + Math.round(difficulty);
+
+/**
+ * The most bodies of each kind that can be on show together, from the plan of the run: whatever is
+ * released within one stretch of trail, and what the set pieces bring along.
+ */
+export function creatureNeed(encounters: readonly Encounter[], pieces: readonly SetPiecePlan[] = []): CreatureNeed {
+  const need: CreatureNeed = {};
+  for (const e of encounters) {
+    let together = 0;
+    for (const other of encounters) if (other.kind === e.kind && other.z >= e.z && other.z < e.z + STRETCH) together += other.members.length;
+    need[e.kind] = Math.max(need[e.kind] ?? 0, together);
+  }
+  for (const p of pieces) {
+    // Stragglers of the kind may still be about.
+    if (p.kind === 'stampede') need.yak = (need.yak ?? 0) + herdSize(false, p.difficulty);
+    else if (p.kind === 'blizzardFront') need.wraith = (need.wraith ?? 0) + hunterCount(p.difficulty);
+  }
+  return need;
 }
 
 export class Spawner {

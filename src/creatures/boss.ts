@@ -48,20 +48,32 @@ export interface BossView {
 }
 
 /** The attack to start now, or null to keep closing in. */
+const inReach = (v: BossView, id: string) => v.distance >= KINDS.yeti.attacks[id].minRange && v.distance <= KINDS.yeti.attacks[id].maxRange;
+/** The heavy specials and the phase from which each may be used. Asked every frame of a fight, so nothing is allocated. */
+const SPECIALS = [['roar', 2], ['leapSlam', 1], ['slam', 0]] as const;
+
 export function chooseBossAttack(v: BossView): string | null {
-  const a = KINDS.yeti.attacks;
-  const fits = (id: string) => v.distance >= a[id].minRange && v.distance <= a[id].maxRange;
   if (v.specialReady) {
-    const specials: string[] = [];
-    if (v.phase >= 2 && fits('roar')) specials.push('roar');
-    if (v.phase >= 1 && fits('leapSlam')) specials.push('leapSlam');
-    if (fits('slam')) specials.push('slam');
-    const fresh = specials.filter((id) => id !== v.previous);
-    const from = fresh.length ? fresh : specials;
-    if (from.length) return from[Math.min(from.length - 1, Math.floor(v.roll * from.length))];
+    let usable = 0;
+    let repeated = false;
+    for (const [id, from] of SPECIALS) {
+      if (v.phase < from || !inReach(v, id)) continue;
+      usable++;
+      if (id === v.previous) repeated = true;
+    }
+    // Never the same one twice in a row, unless nothing else reaches.
+    const skip = repeated && usable > 1;
+    if (skip) usable--;
+    if (usable > 0) {
+      let pick = Math.min(usable - 1, Math.floor(v.roll * usable));
+      for (const [id, from] of SPECIALS) {
+        if (v.phase < from || !inReach(v, id) || (skip && id === v.previous)) continue;
+        if (pick-- === 0) return id;
+      }
+    }
   }
-  if (fits('swing') && v.facing > 0.4) return 'swing';
-  if (fits('boulder') && v.facing > 0.8 && v.closing > 1.2) {
+  if (inReach(v, 'swing') && v.facing > 0.4) return 'swing';
+  if (inReach(v, 'boulder') && v.facing > 0.8 && v.closing > 1.2) {
     return v.phase >= 1 && v.previous !== 'volley' && v.roll < 0.6 ? 'volley' : 'boulder';
   }
   return null;

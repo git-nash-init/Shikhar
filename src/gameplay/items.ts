@@ -6,6 +6,8 @@ import { hideInstance, mergeParts, setColor, type Visuals } from './visuals';
 
 interface Item {
   kind: ItemKind;
+  /** Index of the kind in `KINDS`. */
+  slot: number;
   amount: number;
   live: boolean;
   x: number;
@@ -25,7 +27,9 @@ const GLOW: Record<ItemKind, number> = {
   herb: 0x58e07a, tea: 0xffb070, flare: 0xff5a3c, lanternOil: 0xffc94a, rope: 0xe6d3a0, stone: 0x4fe0dc, relic: 0xffd65a, journalPage: 0xfff1c8,
 };
 const GLOW_SIZE: Record<ItemKind, number> = { herb: 1.5, tea: 1.5, flare: 1.5, lanternOil: 1.5, rope: 1.6, stone: 0.95, relic: 2.4, journalPage: 2 };
-const VIEW = { low: 45, medium: 60, high: 75 } as const;
+const VIEW = { low: 34, medium: 52, high: 70 } as const;
+const BEHIND = { low: 8, medium: 12, high: 14 } as const;
+const STONE = KINDS.indexOf('stone');
 const PER_KIND = 10;
 const STONES_SHOWN = 40;
 const DROP_SLOTS = 48;
@@ -117,19 +121,18 @@ export interface ItemHooks {
 export class ItemField {
   readonly root = new THREE.Group();
   readonly items: Item[] = [];
-  private readonly meshes = new Map<ItemKind, THREE.InstancedMesh>();
-  private readonly counts = new Map<ItemKind, number>();
+  /** By kind, in the order of `KINDS`. */
+  private readonly meshes: THREE.InstancedMesh[] = [];
+  private readonly counts = new Uint16Array(KINDS.length);
   private readonly glow: THREE.InstancedMesh;
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly material = new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 0.38, metalness: 0.15, emissive: 0xffffff, emissiveIntensity: 0.05,
   });
   private readonly m = new THREE.Matrix4();
-  private readonly q = new THREE.Quaternion();
   private readonly s = new THREE.Vector3();
   private readonly p = new THREE.Vector3();
-  private readonly colour = new THREE.Color();
-  private readonly glowColours = new Map<ItemKind, THREE.Color>();
+  private readonly glowColours: THREE.Color[] = [];
 
   constructor(private readonly ctx: GameContext, visuals: Visuals, private readonly hooks: ItemHooks) {
     this.root.name = 'items';
@@ -139,9 +142,8 @@ export class ItemField {
       const mesh = new THREE.InstancedMesh(geometry, this.material, kind === 'stone' ? STONES_SHOWN : PER_KIND);
       mesh.frustumCulled = false;
       mesh.visible = false;
-      this.meshes.set(kind, mesh);
-      this.counts.set(kind, 0);
-      this.glowColours.set(kind, new THREE.Color(GLOW[kind]));
+      this.meshes.push(mesh);
+      this.glowColours.push(new THREE.Color(GLOW[kind]).multiplyScalar(0.6));
       this.root.add(mesh);
     }
     this.glow = new THREE.InstancedMesh(visuals.quad, visuals.halo, STONES_SHOWN + 24);
@@ -156,12 +158,13 @@ export class ItemField {
     this.clear();
     for (const place of places) this.items.push(this.make(place));
     // Free slots for what creatures drop, so nothing is allocated during play.
-    for (let i = 0; i < DROP_SLOTS; i++) this.items.push({ kind: 'stone', amount: 0, live: false, x: 0, y: 0, z: 0, phase: i, pull: 0, reach: 0, delay: 0 });
+    for (let i = 0; i < DROP_SLOTS; i++) this.items.push({ kind: 'stone', slot: STONE, amount: 0, live: false, x: 0, y: 0, z: 0, phase: i, pull: 0, reach: 0, delay: 0 });
   }
 
   private make(place: ItemPlacement): Item {
     return {
       kind: place.kind,
+      slot: KINDS.indexOf(place.kind),
       amount: place.amount,
       live: true,
       x: place.x,
@@ -189,6 +192,7 @@ export class ItemField {
       const share = pieces > 1 ? Math.max(1, Math.round(left / pieces)) : left;
       const a = index * 2.4;
       item.kind = 'stone';
+      item.slot = STONE;
       item.amount = share;
       item.live = true;
       item.x = position.x + Math.cos(a) * (0.4 + index * 0.18);
@@ -211,9 +215,11 @@ export class ItemField {
 
   update(dt: number): void {
     const { counts, meshes } = this;
-    for (const kind of KINDS) counts.set(kind, 0);
+    counts.fill(0);
     const hero = this.ctx.player.position;
-    const view = VIEW[this.ctx.render.tier] ?? VIEW.medium;
+    const { tier } = this.ctx.render;
+    const view = VIEW[tier] ?? VIEW.medium;
+    const behind = BEHIND[tier] ?? BEHIND.medium;
     const now = this.ctx.clock.now;
     const camera = this.ctx.render.camera;
     const { magnet, active } = this.hooks;
@@ -221,7 +227,7 @@ export class ItemField {
     for (const item of this.items) {
       if (!item.live) continue;
       const ahead = item.z - hero.z;
-      if (ahead > view || ahead < -14) continue;
+      if (ahead > view || ahead < -behind) continue;
       const dx = hero.x - item.x;
       const dz = hero.z - item.z;
       const dy = hero.y - item.y;
@@ -243,28 +249,29 @@ export class ItemField {
           item.y += dy * step;
         } else item.pull = 0;
       }
-      const mesh = meshes.get(item.kind)!;
-      const n = counts.get(item.kind)!;
+      const mesh = meshes[item.slot];
+      const n = counts[item.slot];
       if (n >= mesh.instanceMatrix.count) continue;
       const pop = item.delay > 0 && item.pull === 0 ? Math.max(0, item.delay) * 1.6 : 0;
       const y = item.y + 0.22 + Math.sin(now * 2.1 + item.phase) * 0.07 + Math.min(0.8, pop);
       const size = item.kind === 'stone' ? 1 : 1.25;
-      this.q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, now * 1.1 + item.phase);
-      this.m.compose(this.p.set(item.x, y, item.z), this.q, this.s.setScalar(size));
+      const turn = now * 1.1 + item.phase;
+      const cos = Math.cos(turn) * size;
+      const sin = Math.sin(turn) * size;
+      this.m.set(cos, 0, sin, item.x, 0, size, 0, y, -sin, 0, cos, item.z, 0, 0, 0, 1);
       mesh.setMatrixAt(n, this.m);
-      counts.set(item.kind, n + 1);
+      counts[item.slot] = n + 1;
       if (glows < this.glow.instanceMatrix.count) {
         const pulse = GLOW_SIZE[item.kind] * (1 + 0.12 * Math.sin(now * 3 + item.phase));
         this.m.compose(this.p.set(item.x, y + 0.4 * size, item.z), camera.quaternion, this.s.setScalar(pulse));
         this.glow.setMatrixAt(glows, this.m);
-        this.colour.copy(this.glowColours.get(item.kind)!).multiplyScalar(0.6);
-        this.glow.setColorAt(glows, this.colour);
+        this.glow.setColorAt(glows, this.glowColours[item.slot]);
         glows++;
       }
     }
-    for (const kind of KINDS) {
-      const mesh = meshes.get(kind)!;
-      const n = counts.get(kind)!;
+    for (let k = 0; k < meshes.length; k++) {
+      const mesh = meshes[k];
+      const n = counts[k];
       mesh.visible = n > 0;
       mesh.count = n;
       if (n > 0) mesh.instanceMatrix.needsUpdate = true;
@@ -279,7 +286,7 @@ export class ItemField {
 
   clear(): void {
     this.items.length = 0;
-    for (const mesh of this.meshes.values()) {
+    for (const mesh of this.meshes) {
       mesh.visible = false;
       hideInstance(mesh, 0);
     }
@@ -288,7 +295,7 @@ export class ItemField {
 
   dispose(): void {
     this.clear();
-    for (const mesh of this.meshes.values()) mesh.dispose();
+    for (const mesh of this.meshes) mesh.dispose();
     for (const g of this.geometries) g.dispose();
     this.glow.dispose();
     this.material.dispose();

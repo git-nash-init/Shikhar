@@ -9,7 +9,7 @@ export interface PieceWorld extends HazardWorld {
   readonly hazards: HazardField | null;
 }
 
-/** One set piece on the map: built when the hero comes near, gone when it is over. */
+/** One set piece on the map: built with the run, shown when the hero comes near, hidden when it is over. */
 export abstract class SetPiece {
   readonly group = new THREE.Group();
   readonly ctx: GameContext;
@@ -22,7 +22,9 @@ export abstract class SetPiece {
   /** Damage from these counts as being caught. */
   readonly sources: readonly DamageSource[] = [];
   private readonly owned: { dispose(): void }[] = [];
+  protected readonly low: boolean;
   private static readonly at = new THREE.Vector3();
+  private static readonly burst = { count: 0, scale: 1 };
   private static readonly roll = new THREE.Quaternion();
   private static readonly axis = new THREE.Vector3(0, 0, 1);
   protected readonly m = new THREE.Matrix4();
@@ -33,7 +35,9 @@ export abstract class SetPiece {
 
   constructor(protected readonly world: PieceWorld, readonly plan: SetPiecePlan) {
     this.ctx = world.ctx;
+    this.low = world.ctx.render.tier === 'low';
     this.rng = new Rng(plan.seed);
+    this.group.visible = false;
     this.group.name = `setPiece:${plan.kind}`;
   }
 
@@ -62,7 +66,7 @@ export abstract class SetPiece {
 
   protected instanced(geometry: THREE.BufferGeometry, material: THREE.Material, count: number, shadow = true): THREE.InstancedMesh {
     const mesh = this.own(new THREE.InstancedMesh(geometry, material, count));
-    mesh.castShadow = shadow;
+    mesh.castShadow = shadow && !this.low;
     mesh.receiveShadow = shadow;
     mesh.frustumCulled = false;
     this.group.add(mesh);
@@ -76,7 +80,9 @@ export abstract class SetPiece {
     return this.ctx.world.pathCenterX(z);
   }
   protected puff(kind: ParticleKind, x: number, y: number, z: number, count: number, scale = 1): void {
-    this.ctx.render.spawnParticles(kind, SetPiece.at.set(x, y, z), { count, scale });
+    SetPiece.burst.count = count;
+    SetPiece.burst.scale = scale;
+    this.ctx.render.spawnParticles(kind, SetPiece.at.set(x, y, z), SetPiece.burst);
   }
 
   /** Facing the camera, each billow turned its own way and slowly rolling. */
