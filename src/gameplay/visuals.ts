@@ -72,6 +72,40 @@ function chasmMaterial(): THREE.MeshStandardMaterial {
   return material;
 }
 
+/**
+ * A mark on the ground where something is about to land: a fine rim, and a second
+ * ring that closes in on the spot as the moment comes. Pale gold marks a place to
+ * run to. The instance colour carries progress (r) and kind (g).
+ */
+function markMaterial(): THREE.MeshBasicMaterial {
+  const material = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vMark;')
+      .replace('#include <project_vertex>', `vMark = position.xz * 2.0;\n${biasChunk(0.09)}`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vMark;')
+      .replace(
+        '#include <color_fragment>',
+        `{
+        float d = length(vMark);
+        float p = vColor.r;
+        float safe = vColor.g;
+        float rim = exp(-pow((d - 0.93) / 0.022, 2.0));
+        float at = mix(0.93 * (1.0 - p), 0.93 * fract(p * 2.0), safe);
+        float closing = exp(-pow((d - at) / 0.035, 2.0));
+        float haze = smoothstep(0.1, 0.95, d) * (1.0 - smoothstep(0.93, 0.96, d));
+        float a = rim * 0.75 + closing * mix(0.65, 0.35 * (1.0 - at), safe) + haze * (0.14 + 0.2 * p) * (1.0 - safe);
+        vec3 warm = mix(vec3(1.0, 0.5, 0.13), vec3(1.0, 0.13, 0.05), p);
+        diffuseColor.rgb = mix(warm, vec3(1.0, 0.86, 0.5), safe) * 1.25;
+        diffuseColor.a = clamp(a, 0.0, 0.9) * smoothstep(0.0, 0.08, p) * (1.0 - smoothstep(0.94, 1.0, p));
+      }`,
+      );
+  };
+  material.customProgramCacheKey = () => 'shikhar-mark';
+  return material;
+}
+
 export function setColor(geometry: THREE.BufferGeometry, color: THREE.ColorRepresentation): THREE.BufferGeometry {
   const c = new THREE.Color(color);
   const count = geometry.attributes.position.count;
@@ -123,6 +157,95 @@ export function lumpGeometry(seed: number, detail: number, roughness: number, sm
   return geometry;
 }
 
+/**
+ * A weathered outcrop of about unit radius: a block split along a few planes,
+ * its faces roughened and its foot broadened. `spire` stretches it upwards.
+ */
+export function cragGeometry(seed: number, detail: number): THREE.BufferGeometry {
+  const rng = new Rng(seed);
+  const planes: { n: THREE.Vector3; h: number }[] = [];
+  for (let i = 0; i < 15; i++) {
+    const a = (i / 15) * Math.PI * 2 * 3.1 + rng.range(-0.3, 0.3);
+    const up = rng.range(-0.35, 0.8);
+    planes.push({ n: new THREE.Vector3(Math.cos(a), up, Math.sin(a)).normalize(), h: rng.range(0.66, 1.0) });
+  }
+  planes.push({ n: new THREE.Vector3(rng.range(-0.4, 0.4), 1, rng.range(-0.4, 0.4)).normalize(), h: rng.range(0.85, 1.05) });
+  const raw = new THREE.IcosahedronGeometry(1, detail);
+  raw.deleteAttribute('uv');
+  raw.deleteAttribute('normal');
+  const geometry = mergeVertices(raw, 1e-4);
+  raw.dispose();
+  const position = geometry.attributes.position as THREE.BufferAttribute;
+  const p = new THREE.Vector3();
+  const wave = Array.from({ length: 7 }, () => ({ v: new THREE.Vector3(rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1)).multiplyScalar(rng.range(4, 13)), f: rng.range(0, 6) }));
+  for (let i = 0; i < position.count; i++) {
+    p.fromBufferAttribute(position, i).normalize();
+    let r = 1.35;
+    for (const { n, h } of planes) {
+      const along = p.dot(n);
+      if (along > 0.05) r = Math.min(r, h / along);
+    }
+    let rough = 0;
+    for (const w of wave) rough += Math.sin(p.dot(w.v) * r + w.f);
+    // Strata: thin ledges running round the rock.
+    const strata = Math.abs(((p.y * r * 4.2 + rough * 0.06) % 1) - 0.5) * 0.09;
+    r += rough * 0.011 - strata;
+    p.multiplyScalar(r);
+    if (p.y < 0) {
+      const flare = 1 - p.y * 0.18;
+      p.x *= flare;
+      p.z *= flare;
+    }
+    position.setXYZ(i, p.x, p.y, p.z);
+  }
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** A billow of blown snow or dust: ragged edge, soft shadow underneath. */
+function billowTexture(): THREE.DataTexture {
+  const size = 128;
+  const data = new Uint8Array(size * size * 4);
+  const rng = new Rng(97);
+  const lobes = Array.from({ length: 26 }, () => {
+    const a = rng.range(0, Math.PI * 2);
+    const d = Math.sqrt(rng.next()) * 0.56;
+    return { x: Math.cos(a) * d, y: Math.sin(a) * d, r: rng.range(0.16, 0.36), k: rng.range(0.55, 1) };
+  });
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = (x / (size - 1)) * 2 - 1;
+      const v = (y / (size - 1)) * 2 - 1;
+      let clear = 1;
+      let light = 0;
+      let weight = 0;
+      for (const l of lobes) {
+        const d = Math.hypot(u - l.x, v - l.y) / l.r;
+        if (d >= 1) continue;
+        const a = (1 - d * d) ** 1.5 * l.k * 0.72;
+        clear *= 1 - a;
+        // Each lobe is lit from above.
+        light += a * (0.82 + 0.18 * ((v - l.y) / l.r));
+        weight += a;
+      }
+      const edge = Math.max(0, 1 - Math.hypot(u, v) ** 3);
+      const i = (y * size + x) * 4;
+      const shade = weight > 0 ? light / weight : 0.9;
+      data[i] = Math.round(255 * Math.min(1, shade * 0.98));
+      data[i + 1] = Math.round(255 * Math.min(1, shade));
+      data[i + 2] = Math.round(255 * Math.min(1, shade * 1.03));
+      data[i + 3] = Math.round((1 - clear) * edge * 255);
+    }
+  }
+  const texture = new THREE.DataTexture(data, size, size);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 function glowTexture(): THREE.DataTexture {
   const size = 64;
   const data = new Uint8Array(size * size * 4);
@@ -152,8 +275,8 @@ export function hideInstance(mesh: THREE.InstancedMesh, index: number): void {
  * library belong to the renderer and are never disposed here.
  */
 export class Visuals {
-  readonly boulder = lumpGeometry(11, 1, 0.3);
-  readonly crag = lumpGeometry(31, 2, 0.34, true);
+  readonly boulder = cragGeometry(11, 2);
+  readonly crag = cragGeometry(31, 5);
   readonly snowLump = lumpGeometry(23, 1, 0.2, true);
   readonly icicle: THREE.BufferGeometry;
   readonly spikes: THREE.BufferGeometry;
@@ -163,6 +286,7 @@ export class Visuals {
   readonly ring: THREE.BufferGeometry;
   readonly streak: THREE.BufferGeometry;
   readonly glow = glowTexture();
+  readonly billow = billowTexture();
 
   /** Lit surface with per-vertex colour. */
   readonly painted = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.05, side: THREE.DoubleSide });
@@ -173,11 +297,12 @@ export class Visuals {
   readonly plankWood = biasDepth(new THREE.MeshStandardMaterial({ color: 0x8a6238, roughness: 0.88 }), 0.3);
   readonly chasm = chasmMaterial();
   /** Drifting powder, normal blending so it whitens what is behind it. */
-  readonly powder = new THREE.MeshBasicMaterial({ map: this.glow, color: 0xf3f8ff, transparent: true, opacity: 0.75, depthWrite: false });
+  readonly powder = new THREE.MeshBasicMaterial({ map: this.billow, color: 0xf3f8ff, transparent: true, opacity: 0.86, depthWrite: false });
+  /** Snow driven past in a whiteout. */
+  readonly whiteout = new THREE.MeshBasicMaterial({ map: this.billow, color: 0xdfe8f2, transparent: true, opacity: 0.8, depthWrite: false, fog: false });
   readonly foam = biasDepth(
     new THREE.MeshBasicMaterial({ color: 0xeaf7ff, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }), 0.2);
-  readonly warn = biasDepth(
-    new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide }), 0.3);
+  readonly warn = markMaterial();
   readonly halo = new THREE.MeshBasicMaterial({
     map: this.glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
   });
@@ -198,7 +323,7 @@ export class Visuals {
     }
     this.spikes = mergeParts(parts);
 
-    const ring = new THREE.RingGeometry(0.72, 1, 28);
+    const ring = new THREE.PlaneGeometry(1, 1);
     ring.rotateX(-Math.PI / 2);
     this.ring = ring;
 
@@ -212,15 +337,17 @@ export class Visuals {
 
   dispose(): void {
     for (const g of [this.boulder, this.snowLump, this.crag, this.icicle, this.spikes, this.plank, this.plate, this.quad, this.ring, this.streak]) g.dispose();
-    for (const m of [this.painted, this.ground, this.cover, this.glaze, this.crackLines, this.plankWood, this.chasm, this.powder, this.foam, this.warn, this.halo]) m.dispose();
+    for (const m of [this.painted, this.ground, this.cover, this.glaze, this.crackLines, this.plankWood, this.chasm, this.powder, this.whiteout, this.foam, this.warn, this.halo]) m.dispose();
     this.glow.dispose();
+    this.billow.dispose();
   }
 }
 
-/** Pulsing rings on the ground where something is about to land. One draw call. */
+/** Rings on the ground where something is about to land. One draw call. */
 export class WarningMarks {
   readonly mesh: THREE.InstancedMesh;
-  private readonly slots: { x: number; y: number; z: number; r: number; left: number; life: number }[] = [];
+  private readonly slots: { x: number; y: number; z: number; r: number; left: number; life: number; safe: boolean }[] = [];
+  private readonly tint = new THREE.Color();
   private readonly matrix = new THREE.Matrix4();
   private readonly scale = new THREE.Vector3();
   private readonly at = new THREE.Vector3();
@@ -232,13 +359,14 @@ export class WarningMarks {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 5;
     this.mesh.visible = false;
-    for (let i = 0; i < capacity; i++) this.slots.push({ x: 0, y: 0, z: 0, r: 1, left: 0, life: 1 });
+    for (let i = 0; i < capacity; i++) this.mesh.setColorAt(i, this.tint.setRGB(0, 0, 0));
+    for (let i = 0; i < capacity; i++) this.slots.push({ x: 0, y: 0, z: 0, r: 1, left: 0, life: 1, safe: false });
   }
 
-  add(x: number, y: number, z: number, radius: number, seconds: number): void {
+  add(x: number, y: number, z: number, radius: number, seconds: number, safe = false): void {
     let slot = this.slots[0];
     for (const s of this.slots) if (s.left < slot.left) slot = s;
-    slot.x = x; slot.y = y; slot.z = z; slot.r = radius; slot.left = seconds; slot.life = seconds;
+    slot.x = x; slot.y = y; slot.z = z; slot.r = radius; slot.left = seconds; slot.life = seconds; slot.safe = safe;
     this.active = 1;
   }
 
@@ -260,12 +388,14 @@ export class WarningMarks {
       }
       this.active++;
       const t = 1 - s.left / s.life;
-      const r = s.r * (1.35 - 0.45 * t + 0.08 * Math.sin(t * 26));
+      const r = s.r * 2.2;
+      this.mesh.setColorAt(i, this.tint.setRGB(t, s.safe ? 1 : 0, 0));
       this.matrix.compose(this.at.set(s.x, s.y + 0.08, s.z), this.turn.identity(), this.scale.set(r, 1, r));
       this.mesh.setMatrixAt(i, this.matrix);
     }
     this.mesh.visible = this.active > 0;
     this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
 
   dispose(): void {

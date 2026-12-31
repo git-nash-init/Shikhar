@@ -78,6 +78,7 @@ export class Creature implements CreatureInfo {
   lastAttack = '';
   /** How long the next bolt lasts at least, for herds driven along the trail. */
   boltFor = 0;
+  driven = false;
   noticed = false;
   /** Free-use timer and values for the per-kind behaviour. */
   timer = 0;

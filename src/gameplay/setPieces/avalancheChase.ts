@@ -63,17 +63,17 @@ export class AvalancheChase extends SetPiece {
     for (let i = 0; i < 2; i++) this.beacon.setColorAt(i, new THREE.Color(i ? 0xffa64a : 0x7a4a18));
     this.beacon.visible = false;
 
-    const count = low ? 70 : 120;
-    this.snow = this.instanced(visuals.snowLump, this.ctx.render.materials.snow(), count);
+    const count = low ? 44 : 96;
+    this.snow = this.instanced(visuals.boulder, this.ctx.render.materials.snow(), count);
     for (let i = 0; i < count; i++) {
       this.lumps.push({
         u: ((i + this.rng.next()) / count) * 2 - 1,
         lag: this.rng.next() ** 1.5 * 11,
-        r: this.rng.range(0.7, 2.5),
+        r: 0.3 + this.rng.next() ** 2 * 1.1,
         k: this.rng.range(2.5, 5),
       });
     }
-    this.powder = this.instanced(visuals.quad, visuals.powder, low ? 16 : 30, false);
+    this.powder = this.instanced(visuals.quad, visuals.powder, low ? 30 : 64, false);
     this.powder.renderOrder = 7;
     this.debris = this.instanced(visuals.boulder, this.ctx.render.materials.rock(), 7);
     for (let i = 0; i < 7; i++) {
@@ -136,11 +136,12 @@ export class AvalancheChase extends SetPiece {
     const clouds = this.powder.count;
     for (let i = 0; i < clouds; i++) {
       const u = ((i * 0.618) % 1) * 2 - 1;
-      const z = front - 1 - ((i * 5) % 9);
+      const tier = i % 3;
+      const z = front + 2.4 - ((i * 5) % 9) - tier * 1.5;
       let x = this.centre(z) + u * AVALANCHE.halfWidth;
       if (this.sheltered(hero.x, hero.z) && Math.abs(x - hero.x) < 5) x += x < hero.x ? -5 : 5;
-      const size = (9 + 4 * Math.sin(this.time * 1.4 + i * 2.1)) * swell * over;
-      this.m.compose(this.p.set(x, this.ground(x, z) + size * (0.28 + (i % 3) * 0.16), z), this.ctx.render.camera.quaternion, this.s.setScalar(Math.max(0.001, size)));
+      const size = (7 + tier * 2.5 + 3 * Math.sin(this.time * (1.1 + (i % 5) * 0.13) + i * 2.1)) * swell * over;
+      this.m.compose(this.p.set(x, this.ground(x, z) + size * (0.26 + tier * 0.27), z), this.turned(i, 0.25), this.s.setScalar(Math.max(0.001, size)));
       this.powder.setMatrixAt(i, this.m);
     }
     this.powder.instanceMatrix.needsUpdate = true;
@@ -225,7 +226,7 @@ export class AvalancheChase extends SetPiece {
     this.beacon.instanceMatrix.needsUpdate = true;
     if (this.time > this.marked && !this.passed) {
       this.marked = this.time + 1.5;
-      this.world.marks.add(safeX, this.ground(safeX, safeZ + 3), safeZ + 3, 2.2, 1.6);
+      this.world.marks.add(safeX, this.ground(safeX, safeZ + 3), safeZ + 3, 2.2, 1.6, true);
     }
   }
 }

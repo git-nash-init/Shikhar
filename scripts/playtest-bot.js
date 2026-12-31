@@ -51,6 +51,10 @@
     e.on('creature:died', (d) => note('killed', { kind: d.kind }));
     e.on('item:collected', (d) => note('item', { kind: d.kind, amount: d.amount }));
     e.on('item:used', (d) => note('used', { kind: d.kind }));
+    e.on('thrill:nearMiss', (d) => note('close', { source: d.source }));
+    e.on('thrill:cinematic', (d) => note('cinematic', { kind: d.kind, seconds: d.seconds }));
+    e.on('setPiece:started', (d) => note('piece', { kind: d.kind }));
+    e.on('setPiece:ended', (d) => note('pieceEnd', { kind: d.kind, survived: d.survived }));
     e.on('ui:toast', (d) => note('toast', { key: d.key }));
   };
 
@@ -79,6 +83,7 @@
    *   fight   strike what comes close  dodge   chance to answer a wind-up with a roll
    *   sprint  run when rested          tools   drink tea, throw flares, light the lantern
    *   avoid   chance to notice an open crevasse, ice or falling rocks and act on it
+   *   react   chance to understand and follow what a set piece asks for
    *   herbs   walk to pickups near the trail     sample  metres between samples
    */
   bot.play = (o = {}) => {
@@ -97,6 +102,8 @@
     let seed = o.seed ?? 1;
     const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     let frame = 0;
+    let piece = null;
+    let follows = true;
     bot.done = false;
     for (; frame < (o.frames ?? 20000); frame++) {
       if (bot.done || ctx.flow.state !== 'run' || (gameplay.run && gameplay.run.down)) break;
@@ -143,7 +150,50 @@
           } else if (h.kind === 'rockfall' && h.phase !== 'idle' && ahead > 5 && ahead < 12) moving = 0;
         }
       }
-      if (o.fight && !crossing && foe && foe.alerted && foe.distance < 7 && foe.kind !== 'yak') {
+      const running = window.__shikharGameplay.pieces.current;
+      let rush = false;
+      let busy = false;
+      if (running !== piece) {
+        piece = running;
+        follows = random() < (o.react ?? 0.85);
+      }
+      if (piece && follows && piece.time > 0.7) {
+        const { kind, safeZ, safeX, z: start } = piece.plan;
+        const c = world.pathCenterX(p.z);
+        busy = true;
+        if (kind === 'avalancheChase') {
+          rush = true;
+          if (!piece.passed) {
+            tx = safeX - p.x;
+            tz = safeZ + 3 - p.z;
+            if (tz < 1 && Math.abs(tx) < 2) moving = 0;
+          }
+        } else if (kind === 'stampede') {
+          // Off the trail, to the nearer side.
+          const s = p.x >= c ? 1 : -1;
+          tx = c + s * 9 - p.x;
+          tz = 0.4;
+          if (Math.abs(p.x - c) > 8) moving = 0;
+        } else if (kind === 'bridgeCollapse') rush = true;
+        else if (kind === 'rockslide') {
+          for (const lane of piece.lanes) {
+            const ahead = lane.z - p.z;
+            if (ahead < 1.5 || ahead > 3.4) continue;
+            // Wait at the line while a boulder is on its way down this lane and close.
+            if (piece.rocks.some((b) => b.on && Math.abs(b.z - lane.z) < 1 && (b.x - c) * piece.plan.side > -2 && (b.x - c) * piece.plan.side < 13)) moving = 0;
+          }
+        } else if (kind === 'iceBreakup') {
+          for (const g of piece.gaps) if (g - p.z > 0.9 && g - p.z < 1.7) input.press('jump');
+        } else if (kind === 'blizzardFront' && piece.inside) {
+          let best = null;
+          for (const r of piece.rocks) if (!best || Math.abs(r.z - p.z) < Math.abs(best.z - p.z)) best = r;
+          tx = best.x - p.x;
+          tz = best.z - p.z;
+          if (Math.hypot(tx, tz) < best.r + 1.6) moving = 0;
+          busy = false;
+        }
+      }
+      if (o.fight && !busy && !crossing && foe && foe.alerted && foe.distance < 7 && foe.kind !== 'yak') {
         tx = foe.position.x - p.x;
         tz = foe.position.z - p.z;
         if (foe.distance < 1.6) moving = 0.15;
@@ -186,7 +236,7 @@
         if (gameplay.run.tools.lantern > 0 && wraith !== gameplay.run.lanternOn) input.press('lantern');
         input.press('interact');
       }
-      input.setSprint(o.sprint === true && (input.sprint ? vitals.stamina > 25 : vitals.stamina > 75) && !(foe && foe.alerted && foe.distance < 8 && o.fight));
+      input.setSprint(rush || o.sprint === true && (input.sprint ? vitals.stamina > 25 : vitals.stamina > 75) && !(foe && foe.alerted && foe.distance < 8 && o.fight));
       // Something in the way: try one side, then the other, then a hop.
       if (p.z > bestZ + 0.5) {
         bestZ = p.z;

@@ -42,7 +42,7 @@ export const AVALANCHE = {
   share: 0.45,
   halfWidth: 26,
 } as const;
-export const STAMPEDE = { warning: 1.1, ahead: 64, behind: 44, seconds: 13, clear: 6.5 } as const;
+export const STAMPEDE = { warning: 1.1, ahead: 58, behind: 46, seconds: 13, clear: 6.5 } as const;
 export const BRIDGE = { trigger: 1 / 3, warning: 0.8, cross: 2.5 } as const;
 export const ROCKSLIDE = { warning: 1.4, period: 2.7, laneGap: 8, speed: 12, radius: 1.05, damage: 16 } as const;
 export const ICE = { warning: 1.5, behind: 9, speed: 4.1, gapHalf: 0.8, row: 2.4, damage: 12 } as const;
@@ -62,7 +62,7 @@ export function bridgeMargin(length: number, speed: number): number {
   return BRIDGE.warning + BRIDGE.cross * (length / 20) - left / speed;
 }
 
-const BIOMES: Record<SetPieceKind, readonly BiomeId[]> = {
+export const BIOMES: Record<SetPieceKind, readonly BiomeId[]> = {
   avalancheChase: ['glacier'],
   stampede: ['valley'],
   bridgeCollapse: ['valley', 'forest'],

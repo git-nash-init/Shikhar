@@ -7,6 +7,8 @@
  *   node scripts/playtest.mjs runs --route route1 --style new --count 6  damage, stones and pace
  *   node scripts/playtest.mjs soak                                        five runs in a row, leak check
  *   node scripts/playtest.mjs budget                                      frame cost in a fight on each tier
+ *   node scripts/playtest.mjs campaign --count 4                          runs with upgrades bought in between, to the first summit
+ *   node scripts/playtest.mjs pieces --kinds stampede --times 1,3,5       pictures of a set piece while it runs
  *   node scripts/playtest.mjs portraits --kinds wolf,yeti --hours 13,22 --poses idle,windup   creatures close up
  *
  * Or import { open } and write a scenario: page.evaluate(() => __bot.play({ until: 200 })).
@@ -23,9 +25,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 /** The kinds of player the balance runs imitate. */
 export const STYLES = {
   // Finds the buttons, but reacts to half of what is coming.
-  new: { avoid: 0.6, fight: true, dodge: 0.4, tools: true, herbs: 5, sprint: false },
-  careful: { avoid: 0.95, fight: true, dodge: 0.85, tools: true, herbs: 12, sprint: false },
-  careless: { avoid: 0.2, fight: false, dodge: 0, tools: false, herbs: 0, sprint: true },
+  new: { react: 0.75, avoid: 0.6, fight: true, dodge: 0.4, tools: true, herbs: 5, sprint: false },
+  careful: { react: 1, avoid: 0.95, fight: true, dodge: 0.85, tools: true, herbs: 12, sprint: false },
+  careless: { react: 0.3, avoid: 0.2, fight: false, dodge: 0, tools: false, herbs: 0, sprint: true },
 };
 
 export async function open({ query = 'debug=1&mute=1', size = [844, 390] } = {}) {
@@ -134,6 +136,10 @@ async function runs() {
     }
     const stageTimes = log.filter((x) => x.type === 'stage').map((x) => Math.round(x.t - log.find((y) => y.type === 'stage').t));
     rows.push(result);
+    const pieces = log.filter((x) => x.type === 'pieceEnd').map((x) => `${x.kind}@${Math.round(x.z)}:${x.survived ? 'ok' : 'hit'}`);
+    const first = log.find((x) => x.type === 'piece');
+    const from = log.find((x) => x.type === 'stage')?.t ?? 0;
+    console.log(`   set pieces ${pieces.join(' ') || '-'}, first at ${first ? Math.round(first.t - from) : '-'} s, close calls ${log.filter((x) => x.type === 'close').length}, score ${result?.score}`);
     console.log(`${route} ${style} seed ${seed}: ${result?.outcome} ${result?.cause ?? ''} at ${Math.round(result?.distance ?? r.z)} m, ${Math.round(result?.elapsed ?? r.elapsed)}s, stones ${result?.stones}, kills ${result?.kills}, hp ${Math.round(r.hp)}, warmth ${Math.round(r.warm)}, stage starts ${stageTimes.join('/')}, stuck ${r.stuck.length}, damage ${JSON.stringify(perStage)}`);
   }
   const mean = (f) => Math.round(rows.reduce((a, r) => a + f(r), 0) / rows.length);
@@ -219,6 +225,99 @@ async function budget() {
   }
 }
 
+/** One player's first weeks: runs in a row, spending the stones between them, until a summit. */
+async function campaign() {
+  const route = opt('route', 'route1');
+  const style = opt('style', 'new');
+  const firsts = [];
+  for (let player = 0; player < Number(opt('count', '4')); player++) {
+    const game = await open({ query: 'debug=1&mute=1&quality=low' });
+    let summit = 0;
+    const story = [];
+    for (let i = 1; i <= Number(opt('max', '9')) && !summit; i++) {
+      const seed = 1000 + player * 131 + i * 17;
+      await game.start(route, seed);
+      await game.play({ ...STYLES[style], seed, frames: 30_000 });
+      await game.until(`__shikhar.flow.runOverPhase !== 'none' && __shikhar.flow.state === 'runOver'`, 8000);
+      await game.page.evaluate(() => __shikhar.flow.declineRevive());
+      await game.until(`__shikhar.flow.runOverPhase === 'results'`, 8000);
+      const r = await game.page.evaluate(() => {
+        const { flow, gameplay, save } = __shikhar;
+        // Spends like someone who wants to get further: health, axe and coat first.
+        const order = ['vitality', 'sharpAxe', 'warmCoat', 'teaFlask', 'ironLungs', 'flarePouch', 'lanternOil', 'luckyCharm', 'sheruTraining'];
+        for (let k = 0; k < 20; k++) {
+          const pick = order.filter((id) => (gameplay.meta.upgradeCost(id) ?? Infinity) <= save.data.stones)
+            .sort((a, b) => gameplay.meta.upgradeCost(a) + order.indexOf(a) * 12 - gameplay.meta.upgradeCost(b) - order.indexOf(b) * 12)[0];
+          if (!pick || !gameplay.meta.buyUpgrade(pick)) break;
+        }
+        return { ...flow.lastResult, upgrades: { ...save.data.upgrades } };
+      });
+      story.push(`${Math.round(r.distance)}m/${Math.round(r.elapsed)}s/${r.cause ?? r.outcome}`);
+      if (r.outcome === 'summit') summit = i;
+    }
+    firsts.push(summit);
+    console.log(`player ${player + 1}: first summit ${summit ? `on run ${summit}` : 'not reached'} | ${story.join('  ')}`);
+    await game.close();
+  }
+  console.log(`first summits: ${firsts.join(', ')}`);
+}
+
+/** Pictures of a set piece while it runs. */
+async function pieces() {
+  const where = { avalancheChase: 'route1', stampede: 'route1', bridgeCollapse: 'route1', rockslide: 'route2', iceBreakup: 'route1', blizzardFront: 'route4' };
+  for (const kind of opt('kinds', Object.keys(where).join(',')).split(',')) {
+    const game = await open({ query: `debug=1&mute=1&god=1&quality=${opt('quality', 'medium')}&setpiece=${kind}` });
+    await game.start(where[kind], Number(opt('seed', '7')));
+    const z = await game.page.evaluate(() => __shikharGameplay.layout.setPieces[0]?.z ?? null);
+    if (z === null) {
+      console.log(`${kind}: no place on ${where[kind]}`);
+      await game.close();
+      continue;
+    }
+    await game.page.evaluate((at) => {
+      __bot.teleport(at - 32);
+      __bot.frames(20);
+      __bot.play({ frames: 700, until: at + 0.2, react: 1 });
+    }, z);
+    await game.hud(args.includes('--hud'));
+    await game.page.evaluate((view) => {
+      const { player, render, world } = __shikhar;
+      // The danger often comes from behind: look back past the hero at it.
+      if (view === 'game') return;
+      const s = view === 'back' ? 1 : -1;
+      const eye = player.position.clone();
+      __bot.camera = () => {
+        const p = player.position;
+        eye.set(p.x + 2.2, 0, p.z + 6.5 * s);
+        if (view === 'high') {
+          render.camera.position.set(p.x + 5, p.y + 6, p.z + 8);
+          render.camera.lookAt(p.x - 1, p.y, p.z - 5);
+          render.camera.updateMatrixWorld();
+          return;
+        }
+        eye.y = Math.max(world.heightAt(eye.x, eye.z) + 1.2, p.y + 1.7);
+        render.camera.position.copy(eye);
+        eye.set(p.x, p.y + 1.6, p.z - 9 * s);
+        render.camera.lookAt(eye);
+        render.camera.updateMatrixWorld();
+      };
+    }, opt('view', 'game'));
+    let last = 0;
+    for (const at of opt('times', '1,3,5,7,9').split(',').map(Number)) {
+      const state = await game.page.evaluate(([steps, react]) => {
+        __bot.play({ frames: steps, react });
+        const c = __shikharGameplay.pieces.current;
+        return { time: c && +c.time.toFixed(1), z: +__shikhar.player.position.z.toFixed(1), danger: c && +c.danger.toFixed(2), weather: `${__shikhar.world.weather.kind} ${__shikhar.world.weather.intensity.toFixed(2)} ${Math.round(__shikhar.world.weather.visibility)} m` };
+      }, [Math.round((at - last) * 30), Number(opt('react', '1'))]);
+      last = at;
+      console.log(kind, at, JSON.stringify(state), await game.shot(`piece-${kind}-${opt('view', 'game')}-${at}`, 3));
+    }
+    console.log(JSON.stringify(await game.page.evaluate(() => __bot.log.filter((e) => ['piece', 'pieceEnd', 'cinematic', 'close', 'damage'].includes(e.type)))));
+    if (game.problems.length) console.log('PROBLEMS', [...new Set(game.problems)].filter((p) => !p.includes('ReadPixels')).slice(0, 8));
+    await game.close();
+  }
+}
+
 /** Close-ups of single creatures, side on and three-quarter, by day and by night. */
 async function portraits() {
   const quality = opt('quality', 'high');
@@ -269,10 +368,10 @@ async function portraits() {
   await game.close();
 }
 
-const commands = { walk, runs, soak, budget, portraits };
+const commands = { walk, runs, soak, budget, portraits, campaign, pieces };
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const command = commands[args[0]];
-  if (!command) console.log('usage: playtest.mjs walk | runs | soak | budget | portraits');
+  if (!command) console.log('usage: playtest.mjs walk | runs | soak | budget | portraits | campaign | pieces');
   else await command();
   process.exit(0);
 }

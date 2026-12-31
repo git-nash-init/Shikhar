@@ -65,6 +65,8 @@ const AIM_UNTIL = 0.72;
 const JUMP_CLEARS = 0.7;
 /** While the hero crosses a bridge, creatures keep this far from them. */
 const BRIDGE_ROOM = 9;
+/** A herd driven along the trail runs this much faster than a lone frightened yak. */
+const DRIVEN = 1.4;
 /** Pause between the blocks of a volley. */
 const VOLLEY_GAP = 0.45;
 
@@ -511,6 +513,7 @@ export class CreatureSystem {
         if (c.stateTime >= c.stateSpan) {
           c.attack = null;
           c.setState('stampede', Math.max(c.rng.range(4.5, 6.5), c.boltFor));
+          c.driven = c.boltFor > 6;
           c.boltFor = 0;
         }
         return true;
@@ -1123,7 +1126,7 @@ export class CreatureSystem {
     const drift = Math.sign(lane) * Math.max(0, Math.abs(lane) - 4) * 0.5;
     const dx = host.pathCenterX(ahead) - host.pathCenterX(c.position.z) + drift;
     const d = Math.hypot(dx, 9);
-    this.go(c, dx / d, (c.side * 9) / d, c.def.run);
+    this.go(c, dx / d, (c.side * 9) / d, c.def.run * (c.driven ? DRIVEN : 1));
     if (c.position.z < host.minZ + 3) c.side = 1;
     if (c.position.z > host.maxZ - 12) c.side = -1;
     if (c.stateTime % 0.4 < dt) this.puff(c, c.position.x, c.position.z, 4, 0.9);

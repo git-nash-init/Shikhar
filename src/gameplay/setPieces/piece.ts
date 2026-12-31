@@ -23,6 +23,8 @@ export abstract class SetPiece {
   readonly sources: readonly DamageSource[] = [];
   private readonly owned: { dispose(): void }[] = [];
   private static readonly at = new THREE.Vector3();
+  private static readonly roll = new THREE.Quaternion();
+  private static readonly axis = new THREE.Vector3(0, 0, 1);
   protected readonly m = new THREE.Matrix4();
   protected readonly q = new THREE.Quaternion();
   protected readonly e = new THREE.Euler();
@@ -75,6 +77,11 @@ export abstract class SetPiece {
   }
   protected puff(kind: ParticleKind, x: number, y: number, z: number, count: number, scale = 1): void {
     this.ctx.render.spawnParticles(kind, SetPiece.at.set(x, y, z), { count, scale });
+  }
+
+  /** Facing the camera, each billow turned its own way and slowly rolling. */
+  protected turned(i: number, spin: number): THREE.Quaternion {
+    return this.q.copy(this.ctx.render.camera.quaternion).multiply(SetPiece.roll.setFromAxisAngle(SetPiece.axis, i * 2.4 + this.time * spin * (i % 2 ? 1 : -1)));
   }
 
   /** Keeps the hero out of a round rock. */

@@ -23,7 +23,7 @@ export class Stampede extends SetPiece {
     const hero = ctx.player.position;
     const z0 = hero.z + (towards ? STAMPEDE.ahead : -STAMPEDE.behind);
     this.from.set(this.centre(z0), this.ground(this.centre(z0), z0), z0);
-    const count = ctx.render.tier === 'low' ? 5 : 5 + Math.round(plan.difficulty * 2);
+    const count = ctx.render.tier === 'low' ? 5 : 7 + Math.round(plan.difficulty * 2);
     for (let i = 0; i < count; i++) {
       const z = z0 + Math.floor(i / 3) * 4.4 * (towards ? 1 : -1) + this.rng.range(-0.8, 0.8);
       const x = this.centre(z) + ((i % 3) - 1) * 3.1 + this.rng.range(-0.6, 0.6);
@@ -55,10 +55,10 @@ export class Stampede extends SetPiece {
     this.danger = clamp(1.1 - nearest / 45, 0.2, 0.9);
     this.rumble -= dt;
     if (this.rumble <= 0) {
-      this.rumble = 0.16;
+      this.rumble = 0.09;
       ctx.render.addCameraShake(0.16 * clamp(1 - nearest / 50, 0, 1));
       const yak = this.herd[this.rng.int(0, this.herd.length - 1)];
-      if (this.bolted && yak) this.puff('dust', yak.position.x, yak.position.y + 0.5, yak.position.z, 9, 2.2);
+      if (this.bolted && yak) this.puff('dust', yak.position.x, yak.position.y + 0.5, yak.position.z + plan.side * -1.5, 9, 3);
     }
     return this.time > STAMPEDE.warning + 1 && (done || this.time > STAMPEDE.seconds + 2);
   }

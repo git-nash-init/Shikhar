@@ -30,7 +30,7 @@ import { buildRunPlan, dailySeed, dayKeyUtc } from './plan';
 import { bankRun } from './scoring';
 import { SetPieces } from './setPieces';
 import type { PieceWorld } from './setPieces/piece';
-import { placeSetPiece } from './setPieces/plan';
+import { BIOMES, placeSetPiece } from './setPieces/plan';
 import { Spawner } from './spawner';
 import { registerStrings } from './strings';
 import { Thrill } from './thrill';
@@ -559,6 +559,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
         layout.encounters = layout.encounters.filter((e) => e.boss);
         layout.setPieces = [];
         for (const stage of plan.stages) {
+          if (!BIOMES[pieceTest].includes(stage.biome)) continue;
           const placed = placeSetPiece(ctx.world, pieceTest, stage, false, new Rng(plan.seed), true);
           if (!placed) continue;
           layout.setPieces.push(placed);

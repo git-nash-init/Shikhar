@@ -1,12 +1,14 @@
 /** The lake ice gives way behind the hero, plate by plate, and has already split in places ahead. */
 import * as THREE from 'three';
 import { clamp } from '../../core/noise';
-import { hideInstance, mergeParts, setColor } from '../visuals';
+import { hideInstance, mergeParts } from '../visuals';
 import { ICE } from './plan';
 import { SetPiece } from './piece';
 
 const COLUMNS = 7;
 const WIDTH = 2.5;
+const SLUSH = new THREE.Color(0x9fd4e4);
+const colour = new THREE.Color();
 
 export class IceBreakup extends SetPiece {
   override readonly sources = ['thinIce'] as const;
@@ -43,19 +45,25 @@ export class IceBreakup extends SetPiece {
   private sheet(rows: { z: number; half: number }[], halfWidth: number, ragged = 0): THREE.Mesh {
     const parts: THREE.BufferGeometry[] = [];
     for (const row of rows) {
-      const g = new THREE.PlaneGeometry(halfWidth * 2, row.half * 2, 14, 1);
+      const g = new THREE.PlaneGeometry(halfWidth * 2, row.half * 2, 14, ragged ? 4 : 1);
       g.rotateX(-Math.PI / 2);
       const p = g.attributes.position;
       const cx = this.centre(row.z);
+      const colours = new Float32Array(p.count * 3);
       for (let i = 0; i < p.count; i++) {
-        const x = cx + p.getX(i);
-        const edge = Math.sign(p.getZ(i));
+        const end = Math.abs(p.getX(i)) / halfWidth;
+        const x = cx + p.getX(i) * (end > 0.95 ? 0.9 + 0.12 * Math.sin(row.z * 3.1 + p.getX(i)) : 1);
+        const edge = p.getZ(i) / row.half;
         const taper = 1 - (Math.abs(p.getX(i)) / halfWidth) ** 4 * (ragged ? 0.9 : 0);
         const z = row.z + edge * (row.half * taper + ragged * Math.sin(x * 2.3 + edge) * 0.35);
+        // Slush at the rim, black depth in the middle.
+        colour.set(ragged ? 0x0a3547 : 0x06222e).lerp(SLUSH, ragged ? Math.abs(edge) ** 6 * 0.75 : end > 0.95 ? 0.5 : 0);
+        colours.set([colour.r, colour.g, colour.b], i * 3);
         p.setXYZ(i, x, this.ground(x, z) + 0.05, z);
       }
       g.computeVertexNormals();
-      parts.push(setColor(g, 0x06222e));
+      g.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+      parts.push(g);
     }
     const mesh = new THREE.Mesh(this.own(mergeParts(parts)), this.world.visuals.glaze);
     mesh.receiveShadow = true;
