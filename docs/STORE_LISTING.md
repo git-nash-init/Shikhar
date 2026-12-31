@@ -18,7 +18,7 @@ Shikhar: Himalayan Expedition
 ### Short description
 
 ```text
-Climb a fictional Himalayan valley. Free, offline, ads only after each run.
+Climb a fictional Himalayan valley. Free, offline, no full-screen ads mid-run.
 ```
 
 ### Full description
@@ -30,7 +30,7 @@ Every run is different. Read the trail, manage your warmth, health and stamina, 
 
 Features
 - Free to play. Nothing that affects play is sold, and stones are earned only by playing.
-- Ads appear only after a run has ended, never during play.
+- Full-screen ads appear only after a run has ended, never during play.
 - Optional: watch an ad to revive once, if you choose to.
 - A one-time purchase removes ads.
 - Plays offline. No account and no sign-in.
@@ -67,7 +67,7 @@ Suggested tags (choose from the Play Console list where they exist): Adventure, 
 ### Short description
 
 ```text
-काल्पनिक हिमालयी घाटी में चढ़ाई। मुफ़्त, ऑफ़लाइन, विज्ञापन केवल सफ़र के बाद।
+काल्पनिक हिमालयी घाटी में चढ़ाई। मुफ़्त, ऑफ़लाइन, बीच खेल में विज्ञापन नहीं।
 ```
 
 ### Full description
@@ -79,7 +79,7 @@ Suggested tags (choose from the Play Console list where they exist): Adventure, 
 
 ख़ूबियाँ
 - मुफ़्त में खेलें। खेल को प्रभावित करने वाली कोई चीज़ नहीं बिकती, और पत्थर सिर्फ़ खेलकर मिलते हैं।
-- विज्ञापन सिर्फ़ सफ़र ख़त्म होने के बाद आते हैं, खेल के बीच में नहीं।
+- पूरी-स्क्रीन विज्ञापन सिर्फ़ सफ़र ख़त्म होने के बाद आते हैं, खेल के बीच में नहीं।
 - चाहें तो विज्ञापन देखकर एक बार दोबारा जी उठने का विकल्प भी है।
 - एक बार की ख़रीद से विज्ञापन हट जाते हैं।
 - बिना इंटरनेट के चलता है। कोई खाता या साइन-इन नहीं।
