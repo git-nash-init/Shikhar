@@ -1,11 +1,14 @@
 // Paints src/ui/art/*.webp: node tests/ui/art/routes.mjs [names] [scale]
+//   node tests/ui/art/routes.mjs [names] wide   the 3:2 pictures of the route gallery: the same
+//   places with more sky and ground, at 1536x1024 (preview) and 960x640 (card).
 import { createRequire } from 'node:module';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const here = fileURLToPath(new URL('.', import.meta.url));
 const only = process.argv[2] && process.argv[2] !== 'all' ? process.argv[2].split(',') : null;
-const k = Number(process.argv[3] ?? 1);
+const wide = process.argv[3] === 'wide';
+const k = wide ? 1 : Number(process.argv[3] ?? 1);
 const base = { seed: 1, height: 1, fov: 0.62, camY: 0.9, pitch: -0.12, yaw: 0, cloud: 0.6, night: 0, rough: 1, water: -9, snow: 0.4, fogK: 0.018, kind: 0, at: [0, 0, 3], man: [0, 0, 0, 0], treeH: 0.6, treeCell: 0.5, treeN: 0, treeTop: 2.5 };
 const ART = {
   route1: { ...base, seed: 2.1, sun: [0.55, 0.3, 0.75], cSun: [1.35, 0.92, 0.5], cSky: [0.2, 0.4, 0.7], cHor: [0.8, 0.73, 0.64], cFog: [0.62, 0.68, 0.74], cLow: [0.2, 0.3, 0.08], snow: 0.5, water: -1.05, fogK: 0.0065, camY: 0.95, pitch: -0.07, height: 1.15, treeN: 0.85, treeH: 0.62, treeCell: 0.42, treeTop: 1.6,
@@ -21,6 +24,9 @@ const ART = {
   camp: { ...base, seed: 9.2, sun: [-0.45, 0.13, 0.9], cSun: [1.05, 0.52, 0.3], cSky: [0.14, 0.18, 0.4], cHor: [0.86, 0.46, 0.38], cFog: [0.4, 0.3, 0.4], cLow: [0.18, 0.18, 0.1], snow: 0.55, fogK: 0.015, camY: 1.25, pitch: -0.12, height: 1.4, cloud: 0.8, water: -1.2, kind: 4, at: [3.3, 0, 0.9], treeN: 0.8, treeH: 1.5, treeCell: 0.8, treeTop: 3,
     fore: [['blur', 5], ['flags', -0.06, 0.06, 1.06, 0.02, 0.15, 14, 0.12, 1.6], ['blur', 0], ['vig', 0.4]] },
 };
+/** What the taller frame needs: a wider lens, so that nothing falls off the sides. */
+const WIDE = { fov: 0.62 * 1.36 };
+
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage();
 page.on('pageerror', (e) => console.log('ERR', e.message));
@@ -28,6 +34,27 @@ await page.goto(`file://${here}vista.html`);
 for (const [name, cfg] of Object.entries(ART)) {
   if (only && !only.includes(name)) continue;
   const t = Date.now();
+  if (wide) {
+    if (name === 'camp') continue;
+    for (const url of await page.evaluate(async ([c, w, h]) => {
+      const full = await paint(c, w, h);
+      const img = new Image();
+      img.src = full;
+      await img.decode();
+      const small = document.createElement('canvas');
+      small.width = 960;
+      small.height = 640;
+      const g = small.getContext('2d');
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(img, 0, 0, 960, 640);
+      return [full, small.toDataURL('image/webp', 0.8)];
+    }, [{ ...cfg, ...WIDE, ...cfg.wide }, 1536, 1024]).then((urls) => urls.map((url, i) => [url, i ? 'card' : 'wide']))) {
+      const data = Buffer.from(url[0].split(',')[1], 'base64');
+      writeFileSync(`${here}../../../src/ui/art/${name}-${url[1]}.webp`, data);
+      console.log(name, url[1], data.length, `${((Date.now() - t) / 1000).toFixed(1)} s`);
+    }
+    continue;
+  }
   const url = await page.evaluate(([c, w, h]) => paint(c, w, h), [cfg, Math.round(1280 * k), Math.round(592 * k)]);
   const data = Buffer.from(url.split(',')[1], 'base64');
   writeFileSync(k === 1 ? `${here}../../../src/ui/art/${name}.webp` : `${here}../../../shots/art-${name}.webp`, data);

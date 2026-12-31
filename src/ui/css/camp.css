@@ -40,40 +40,89 @@
 @media (max-width: 720px) { .sk-tab { padding: 0 11px; gap: 6px; } .sk-tab .sk-btn-label { font-size: 16px; } }
 
 /* ---- expedition */
-.sk-slider.is-center { --card: clamp(150px, 21vw, 230px); }
-/* The row runs off the left edge of the screen instead of stopping short of it. */
+/* The route gallery (see slider.ts). A slot is as wide as a strip and never changes; the card in
+   it is always laid out at full size and never moves; a window in it (clip-path) shows a strip at
+   its left end, or at its right end for cards after the open one, or all of it. The picture inside
+   shifts so that a strip shows its middle. No layout, and nothing beyond the row to scroll to. */
 .is-expedition .sk-slider { margin-left: calc(-1 * var(--l)); }
-.is-expedition .sk-slider-clip { border-radius: 0 20px 20px 0; }
-.is-expedition .sk-slider-arrow.is-back { left: var(--l); }
+.is-expedition .sk-slider.is-still-row { margin-left: 0; }
+.is-expedition .sk-slider-clip { display: grid; align-items: center; border-radius: 0; }
+.is-gallery .sk-slides { --hide: calc(var(--open) - var(--strip)); min-width: 0; height: var(--tall); padding-left: var(--pad); scroll-padding-left: var(--pad); gap: 8px; }
+/* The slot itself lies under its neighbours' cards, so it must not take their taps. */
+.sk-slot { position: relative; width: var(--strip); height: 100%; pointer-events: none; }
+.sk-slides-tail { flex: none; width: calc(var(--open) - var(--strip) - 8px + var(--pad)); scroll-snap-align: none; }
+
 .sk-btn.sk-card {
+  pointer-events: auto;
+  position: absolute;
+  left: 0;
+  top: 0;
   display: block;
+  width: var(--open);
+  max-width: none;
   height: 100%;
   padding: 0;
-  overflow: hidden;
-  border-radius: 20px;
+  border-radius: 0;
   background: #1a2530;
   box-shadow: none;
   text-align: left;
+  overflow: hidden;
+  clip-path: inset(0 var(--hide) 0 0 round 18px);
+  transition: clip-path 0.32s var(--ease);
+  will-change: transform;
 }
-.sk-card .sk-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.sk-card::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: linear-gradient(0deg, rgba(5, 9, 14, 0.94), rgba(5, 9, 14, 0.72) 32%, transparent 62%), linear-gradient(180deg, rgba(5, 9, 14, 0.5), transparent 26%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), inset 0 0 0 1px rgba(255, 255, 255, 0.16);
-}
-.sk-card[aria-pressed='true']::after { box-shadow: inset 0 0 0 2.5px var(--gold), inset 0 0 0 3.5px rgba(5, 9, 14, 0.5); }
-/* A closed route sits in shadow (a wash, not a filter, which would be recomputed as it slides). */
-.sk-card.is-locked::before { content: ''; position: absolute; inset: 0; z-index: 0; background: rgba(16, 23, 31, 0.6); }
-.sk-card-top { position: absolute; z-index: 1; left: 12px; right: 10px; top: 10px; display: flex; align-items: center; justify-content: space-between; min-height: 24px; }
+.is-after > .sk-btn.sk-card { clip-path: inset(0 0 0 var(--hide) round 18px); }
+.is-open > .sk-btn.sk-card { clip-path: inset(0 0 0 0 round 18px); }
+.sk-btn.sk-card:active:not(:disabled) { transform: none; }
+.sk-card .sk-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: translateX(calc(var(--hide) / -2)); transition: transform 0.32s var(--ease); }
+.is-after .sk-art { transform: translateX(calc(var(--hide) / 2)); }
+.is-open .sk-art { transform: none; }
+.sk-card > span { position: absolute; inset: 0; transition: opacity 0.22s, transform 0.32s var(--ease); }
+.is-calm .sk-btn.sk-card, .is-calm .sk-card > * { transition: none; }
+/* Shut: a strip with its name running up it. */
+.sk-card-strip { display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 12px 0; border-radius: 18px; background: linear-gradient(0deg, rgba(5, 9, 14, 0.82), rgba(5, 9, 14, 0.3) 60%, rgba(5, 9, 14, 0.45)); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2); }
+.sk-card > .sk-card-strip { right: auto; width: var(--strip); }
+.is-after .sk-card-strip { transform: translateX(var(--hide)); }
+.sk-card-strip b { writing-mode: vertical-rl; transform: rotate(180deg); max-height: calc(100% - 34px); overflow: hidden; font: 700 19px/1.1 var(--display); white-space: nowrap; }
+.sk[data-lang='hi'] .sk-card-strip b { font-size: 18px; line-height: 1.5; }
+.sk-card-strip .sk-ic { color: var(--gold); }
+.is-locked .sk-card-strip .sk-ic { color: var(--mist); }
+.is-open .sk-card-strip { opacity: 0; }
+.sk-card[aria-pressed='true'] .sk-card-strip { box-shadow: inset 0 0 0 2.5px var(--gold); }
+/* Open: the whole picture, untouched but for a dark hem under the words. */
+.sk-card-open { border-radius: 18px; opacity: 0; background: linear-gradient(0deg, rgba(5, 9, 14, 0.9), rgba(5, 9, 14, 0.6) 22%, transparent 48%); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24), inset 0 1.5px 0 rgba(255, 255, 255, 0.3); }
+.is-open .sk-card-open { opacity: 1; }
+.sk-card[aria-pressed='true'] .sk-card-open { box-shadow: inset 0 0 0 2.5px var(--gold), inset 0 0 0 3.5px rgba(5, 9, 14, 0.5); }
+.sk-card.is-locked .sk-card-open { background: linear-gradient(0deg, rgba(5, 9, 14, 0.92), rgba(5, 9, 14, 0.62) 24%, transparent 52%), rgba(16, 26, 36, 0.2); }
+.sk-card-name { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.sk-card-way { flex: none; display: flex; gap: 6px; color: #dfe6ea; }
+.sk-card-way .sk-icon { width: 20px; height: 20px; }
+.sk-btn.sk-enlarge { position: absolute; z-index: 1; left: calc(var(--open) - 50px); top: 6px; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+.is-open > .sk-btn.sk-enlarge { opacity: 1; pointer-events: auto; }
+
+/* ---- the whole picture */
+.sk-dialog.sk-preview { display: grid; grid-template: auto minmax(0, 1fr) / auto minmax(210px, 300px); gap: 6px 14px; width: auto; max-width: 100%; height: 100%; padding: 10px 12px 10px 10px; }
+.sk-preview .sk-dialog-head { grid-area: 1 / 2; align-items: start; }
+.sk-preview .sk-dialog-head h2 { white-space: normal; overflow: visible; font-size: 23px; line-height: 1.05; }
+.sk[data-lang='hi'] .sk-preview .sk-dialog-head h2 { line-height: 1.25; }
+.sk-preview .sk-journey li + li::before { display: none; }
+.sk-preview .sk-journey { gap: 4px 12px; }
+.sk-preview-art { grid-area: 1 / 1 / 3 / 2; position: relative; align-self: center; width: min(calc((100vh - var(--t) - var(--b) - 20px) * 1.5), calc(100vw - var(--l) - var(--r) - 246px)); aspect-ratio: 1.5; border-radius: 16px; overflow: hidden; }
+.sk-preview-art .sk-art { display: block; width: 100%; height: 100%; }
+.sk-preview-side { grid-area: 2 / 2; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.sk-preview-side .sk-scroll { flex: 1; min-height: 0; }
+.sk-preview-side p { margin: 6px 0; }
+.sk-preview-side .sk-journey { flex-wrap: wrap; row-gap: 4px; }
+.sk-preview-side .sk-hero { flex: none; }
+.sk-why { display: flex; gap: 7px; color: var(--gold); }
+
+.sk-card-top { position: absolute; left: 13px; right: 58px; top: 10px; display: flex; align-items: center; justify-content: space-between; min-height: 24px; }
 .sk-tag { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 9px; border-radius: 13px; background: rgba(8, 13, 19, 0.72); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18); font-size: 13px; }
 .sk-tag .sk-icon { width: 15px; height: 15px; }
 .sk-tag.is-gold { color: var(--gold); }
-.sk-card-text { position: absolute; z-index: 1; left: 13px; right: 11px; bottom: 11px; display: grid; gap: 2px; }
-.sk-card-text b { font: 700 21px/1.02 var(--display); }
-.sk[data-lang='hi'] .sk-card-text b { line-height: 1.22; font-size: 20px; }
+.sk-card-text { position: absolute; left: 14px; right: 14px; bottom: 11px; display: grid; gap: 2px; }
+.sk-card-text b { font: 700 clamp(18px, 1.5vw + 8px, 34px)/1.02 var(--display); }
+.sk[data-lang='hi'] .sk-card-text b { line-height: 1.22; }
 .sk-card-text small { color: #cdd5da; }
 .sk-card-text .sk-date { color: var(--gold); font-weight: 600; }
 .sk-best { display: inline-flex; align-items: center; gap: 5px; }

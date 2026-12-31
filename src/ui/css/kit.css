@@ -136,23 +136,17 @@
 .sk-slides::-webkit-scrollbar { display: none; }
 .sk-slides > * { flex: none; scroll-snap-align: start; }
 .sk-slides.is-dragging { scroll-snap-type: none; cursor: grabbing; }
-.sk-slides.is-dragging > * { pointer-events: none; }
-.sk-slider.is-center .sk-slides { padding-inline: calc((100% - var(--card)) / 2); }
-.sk-slider.is-center .sk-slides > * { flex-basis: var(--card); scroll-snap-align: center; }
-/* The card in the middle is full size and its neighbours fall back. Tied to the scroll itself, so
-   the compositor does it; a WebView without scroll timelines keeps every card the same size. */
-@keyframes sk-focus { 0%, 100% { transform: scale(0.8); } 50% { transform: none; } }
-@supports (animation-timeline: view(inline)) {
-  .sk-slider.is-center .sk-slides > * { animation: sk-focus linear both; animation-timeline: view(inline); }
-}
-.sk-dots { flex: none; display: flex; align-items: center; justify-content: center; gap: 7px; height: 14px; padding-top: 4px; }
+.sk-slides.is-dragging .sk-btn { pointer-events: none; }
+.sk-pager { flex: none; display: flex; align-items: center; justify-content: center; gap: 12px; height: 14px; padding-top: 4px; }
+.sk-pager.has-arrows { height: 38px; }
+.sk-dots { display: flex; align-items: center; gap: 7px; }
 .sk-dots i { width: 7px; height: 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.5); box-shadow: 0 0 0 1px rgba(5, 9, 14, 0.55); }
 .sk-dots i.on { background: var(--gold); transform: scale(1.35); }
-.sk-btn.sk-slider-arrow { position: absolute; z-index: 1; top: calc(50% - 29px); }
-.sk-slider-arrow.is-back { left: 2px; }
-.sk-slider-arrow.is-next { right: 2px; }
-.sk-slider-arrow.is-end { visibility: hidden; }
-.is-still-row > .sk-dots, .is-still-row > .sk-slider-arrow { display: none; }
+.sk-btn.sk-slider-arrow { width: 34px; height: 34px; min-width: 0; min-height: 0; overflow: visible; }
+/* Small to look at, full size to touch. */
+.sk-slider-arrow::before { content: ''; position: absolute; inset: -6px -12px; }
+.sk-slider-arrow.is-end { opacity: 0.35; pointer-events: none; }
+.is-still-row > .sk-pager { display: none; }
 
 /* ---- performance readout: plain text on a plain plate */
 .sk-perf { display: none; position: absolute; left: var(--l); top: calc(var(--t) + 64px); padding: 5px 9px 6px; border-radius: 8px; background: rgba(4, 7, 11, 0.84); color: #e6edf2; font: 500 11px/1.36 ui-monospace, 'Roboto Mono', 'Droid Sans Mono', monospace; white-space: pre; pointer-events: none; contain: layout paint style; }

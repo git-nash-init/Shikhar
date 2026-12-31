@@ -15,13 +15,20 @@ const VISTAS: Record<RouteId | 'camp', string> = {
   route5: new URL('./art/route5.webp', import.meta.url).href,
   camp: new URL('./art/camp.webp', import.meta.url).href,
 };
-/** The same pictures cut to a tall card: a third of the pixels to decode while the row slides. */
+/** The route gallery: the same places in 3:2, at 960x640 for a card and 1536x1024 to fill a screen. */
 const CARDS: Record<RouteId, string> = {
   route1: new URL('./art/route1-card.webp', import.meta.url).href,
   route2: new URL('./art/route2-card.webp', import.meta.url).href,
   route3: new URL('./art/route3-card.webp', import.meta.url).href,
   route4: new URL('./art/route4-card.webp', import.meta.url).href,
   route5: new URL('./art/route5-card.webp', import.meta.url).href,
+};
+const WIDE: Record<RouteId, string> = {
+  route1: new URL('./art/route1-wide.webp', import.meta.url).href,
+  route2: new URL('./art/route2-wide.webp', import.meta.url).href,
+  route3: new URL('./art/route3-wide.webp', import.meta.url).href,
+  route4: new URL('./art/route4-wide.webp', import.meta.url).href,
+  route5: new URL('./art/route5-wide.webp', import.meta.url).href,
 };
 const BEASTS: Record<CreatureKind, string> = {
   yeti: new URL('./art/beast-yeti.webp', import.meta.url).href,
@@ -52,10 +59,31 @@ export function vista(id: RouteId | 'camp', className = 'sk-art'): HTMLImageElem
   return img;
 }
 
-/** Card picture, decoded ahead of time so that it never decodes in the middle of a swipe. */
+/**
+ * Card picture, decoded ahead of time so that it never decodes in the middle of a swipe.
+ * Only a dense desktop screen, where an open card is large, fetches the bigger file.
+ */
 export function cardArt(id: RouteId): HTMLImageElement {
-  const img = picture(CARDS[id], 'sk-art');
+  const img = h('img', 'sk-art');
+  img.alt = '';
+  img.decoding = 'async';
+  img.draggable = false;
+  img.sizes = '34vw';
+  img.srcset = `${CARDS[id]} 960w, ${WIDE[id]} 1536w`;
+  img.src = CARDS[id];
   void img.decode?.().catch(() => {});
+  return img;
+}
+
+/** The whole picture, for a full screen: the card's own shows until the large one is decoded. */
+export function fullArt(id: RouteId): HTMLImageElement {
+  const img = picture(CARDS[id], 'sk-art');
+  const large = new Image();
+  large.src = WIDE[id];
+  large.decode?.().then(
+    () => (img.src = large.src),
+    () => {},
+  );
   return img;
 }
 

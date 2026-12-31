@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { getCharacterDef } from '../core/constants';
 import type { CharacterId, CharacterView, CreatureKind, JournalPageDef, MetaApi, NpcId, RouteId, RouteView, UpgradeView, ExpressionId } from '../core/types';
 import { upgradeEffects } from '../gameplay/upgrades';
-import { beast, cardArt, vista } from './art';
+import { beast, cardArt, fullArt, vista } from './art';
 import { h, iconEl, type Child } from './dom';
 import { hasIcon, type IconName } from './icons';
 import { dialog, type Kit, type Modals } from './kit';
@@ -262,28 +262,32 @@ export class CampScreen {
     return new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(day);
   }
 
-  private routeCard(r: RouteView, choose: () => void): HTMLElement {
+  /** One place in the gallery: a strip while shut, the whole picture while open. */
+  private galleryCard(choice: Choice, routeId: RouteId, name: string, locked: boolean, top: Child[], note: Child, biomes: RouteView['biomes'], pick: () => void): HTMLElement {
     const { kit } = this;
-    const card = kit.button({ action: `route-${r.id}`, sound: r.unlocked ? 'uiTap' : 'uiLocked', onTap: choose });
-    card.className = `sk-btn sk-card${r.unlocked ? '' : ' is-locked'}`;
-    const difficulty = this.pips(difficultyPips(r.difficulty), 5, kit.t('ui.route.difficulty'), 'is-peaks');
+    const card = kit.button({ action: `route-${choice}`, sound: null, onTap: pick });
+    card.className = `sk-btn sk-card${locked ? ' is-locked' : ''}`;
     card.append(
-      cardArt(r.id),
-      r.unlocked
-        ? h('span', 'sk-card-top', difficulty, r.summits > 0 ? h('span', 'sk-tag is-gold', iconEl('summit'), h('b', 'sk-num', String(r.summits))) : null)
-        : h('span', 'sk-card-top', difficulty, h('span', 'sk-tag', iconEl('lock'))),
-      h(
-        'span',
-        'sk-card-text',
-        h('b', '', kit.name(`route.${r.id}.name`, r.id)),
-        r.unlocked
-          ? r.bestScore > 0
-            ? h('small', 'sk-best', iconEl('trophy'), h('span', 'sk-num', kit.num(r.bestScore)))
-            : h('small', '', kit.t('ui.route.unclimbed'))
-          : h('small', '', this.lockReason(r)),
-      ),
+      cardArt(routeId),
+      h('span', 'sk-card-strip', iconEl(locked ? 'lock' : choice === 'daily' ? 'star' : 'summit'), h('b', '', name)),
+      h('span', 'sk-card-open', h('span', 'sk-card-top', ...top), h('span', 'sk-card-text', h('span', 'sk-card-name', h('b', '', name), h('span', 'sk-card-way', ...biomes.map((biome) => iconEl(biome)))), note)),
     );
-    return card;
+    const enlarge = kit.button({ action: `preview-${choice}`, icon: 'expand', aria: `${name}: ${kit.t('ui.route.preview')}`, className: 'sk-round sk-enlarge', sound: 'uiOpen', onTap: () => this.openPicture(choice) });
+    return h('div', 'sk-slot', card, enlarge);
+  }
+
+  private routeCard(r: RouteView, pick: () => void): HTMLElement {
+    const { kit } = this;
+    const note = !r.unlocked
+      ? h('small', '', this.lockReason(r))
+      : r.bestScore > 0
+        ? h('small', 'sk-best', iconEl('trophy'), h('span', 'sk-num', kit.num(r.bestScore)))
+        : h('small', '', kit.t('ui.route.unclimbed'));
+    const top = [
+      this.pips(difficultyPips(r.difficulty), 5, kit.t('ui.route.difficulty'), 'is-peaks'),
+      r.unlocked ? (r.summits > 0 ? h('span', 'sk-tag is-gold', iconEl('summit'), h('b', 'sk-num', String(r.summits))) : null) : h('span', 'sk-tag', iconEl('lock'), h('b', '', kit.t('ui.locked'))),
+    ];
+    return this.galleryCard(r.id, r.id, kit.name(`route.${r.id}.name`, r.id), !r.unlocked, top, note, r.biomes, pick);
   }
 
   private lockReason(route: RouteView): string {
@@ -310,7 +314,7 @@ export class CampScreen {
   }
 
   private press(cards: HTMLElement[], choices: Choice[]): void {
-    cards.forEach((card, i) => card.setAttribute('aria-pressed', String(choices[i] === this.routeChoice)));
+    cards.forEach((card, i) => card.firstElementChild!.setAttribute('aria-pressed', String(choices[i] === this.routeChoice)));
   }
 
   private routeRow(key: string, routes: RouteView[], daily: Daily): NonNullable<CampScreen['routes']> {
@@ -318,7 +322,17 @@ export class CampScreen {
     const pick = (choice: Choice, tapped: boolean) => {
       const row = this.routes;
       if (!row) return;
-      if (tapped) row.slider.go(row.choices.indexOf(choice));
+      if (tapped) {
+        const at = row.choices.indexOf(choice);
+        // The first tap opens and chooses; the next one shows the whole picture.
+        if (this.routeChoice === choice && row.slider.open === at) {
+          kit.play('uiOpen');
+          this.openPicture(choice);
+          return;
+        }
+        kit.play(row.cards[at].querySelector('.is-locked') ? 'uiLocked' : 'uiTap');
+        row.slider.go(at);
+      }
       if (this.routeChoice === choice) return;
       this.routeChoice = choice;
       this.press(row.cards, row.choices);
@@ -329,25 +343,23 @@ export class CampScreen {
       old.replaceWith(next);
     };
     const meta = kit.ctx.gameplay.meta;
-    const today = kit.button({ action: 'route-daily', onTap: () => pick('daily', true) });
-    today.className = 'sk-btn sk-card sk-daily';
-    today.append(
-      cardArt(daily.routeId),
-      h('span', 'sk-card-top', h('span', 'sk-tag is-gold', iconEl('star'), h('b', '', kit.t('ui.today')))),
-      h(
-        'span',
-        'sk-card-text',
-        h('small', 'sk-date', this.date(daily.dayKey)),
-        h('b', '', kit.t('ui.daily')),
-        daily.bestScore > 0 ? h('small', 'sk-best', iconEl('trophy'), h('span', 'sk-num', kit.num(daily.bestScore))) : h('small', '', kit.t('ui.route.unclimbed')),
-      ),
+    const home = routes.find((r) => r.id === daily.routeId) ?? routes[0];
+    const today = this.galleryCard(
+      'daily',
+      daily.routeId,
+      kit.t('ui.daily'),
+      false,
+      [h('span', 'sk-tag is-gold', iconEl('star'), h('b', '', kit.t('ui.today'))), h('span', 'sk-tag', this.date(daily.dayKey))],
+      daily.bestScore > 0 ? h('small', 'sk-best', iconEl('trophy'), h('span', 'sk-num', kit.num(daily.bestScore))) : h('small', '', kit.t('ui.route.unclimbed')),
+      home.biomes,
+      () => pick('daily', true),
     );
     const choices: Choice[] = ['daily', ...routes.map((r) => r.id)];
     const cards = [today, ...routes.map((r) => this.routeCard(r, () => pick(r.id, true)))];
     const slider = new Slider(kit, {
       items: cards,
       label: kit.t('ui.route.list'),
-      align: 'center',
+      align: 'gallery',
       start: Math.max(0, choices.indexOf(this.routeChoice!)),
       arrows: { prev: 'route-prev', next: 'route-next', prevLabel: kit.t('ui.route.prev'), nextLabel: kit.t('ui.route.next') },
       onSettle: (i) => pick(choices[i], false),
@@ -355,39 +367,93 @@ export class CampScreen {
     return { key, slider, choices, cards, pick };
   }
 
-  /** What the chosen route is, and the way out. */
-  private brief(routes: RouteView[], daily: Daily): HTMLElement {
-    const kit = this.kit;
-    const isDaily = this.routeChoice === 'daily';
-    const route = routes.find((r) => r.id === (isDaily ? daily.routeId : this.routeChoice)) ?? routes[0];
+  /** Everything the panel and the full picture say about a choice. */
+  private about(choice: Choice, routes: RouteView[], daily: Daily): { route: RouteView; name: string; title: string; kicker: string | null; text: string; locked: boolean } {
+    const { kit } = this;
+    const isDaily = choice === 'daily';
+    const route = routes.find((r) => r.id === (isDaily ? daily.routeId : choice)) ?? routes[0];
     const locked = !isDaily && !route.unlocked;
-    const routeName = kit.name(`route.${route.id}.name`, route.id);
-    const desc = isDaily ? kit.t('ui.daily.desc') : kit.name(`route.${route.id}.desc`);
-    const go = kit.button({
-      action: 'set-out',
+    const name = kit.name(`route.${route.id}.name`, route.id);
+    return {
+      route,
+      name,
+      title: isDaily ? kit.t('ui.daily') : name,
+      kicker: isDaily ? `${kit.t('ui.daily')}, ${this.date(daily.dayKey)}` : null,
+      text: isDaily ? kit.t('ui.daily.desc') : kit.name(`route.${route.id}.desc`),
+      locked,
+    };
+  }
+
+  private setOut(action: string, choice: Choice, route: RouteView, locked: boolean): HTMLButtonElement {
+    const { kit } = this;
+    return kit.button({
+      action,
       label: kit.t(locked ? 'ui.locked' : 'ui.route.setout'),
       icon: locked ? 'lock' : 'summit',
       className: 'sk-primary sk-hero',
       disabled: locked,
       onTap: () => {
+        this.modals.clear();
         kit.loadingRoute = route.id;
         // The run cannot make portraits. The plain one is a must; moods come from quiet frames at camp.
         kit.portraitUrl(kit.ctx.save.data.selectedCharacter, 160);
-        void kit.ctx.flow.startRun(route.id, { daily: isDaily });
+        void kit.ctx.flow.startRun(route.id, { daily: choice === 'daily' });
       },
     });
+  }
+
+  /** The route's picture as large as the screen allows, with what one needs to know beside it. */
+  private openPicture(choice: Choice): void {
+    const { kit } = this;
+    this.modals.push(
+      () => {
+        const meta = kit.ctx.gameplay.meta;
+        const { route, title, kicker, text, locked } = this.about(choice, meta.listRoutes(), meta.getDaily());
+        return dialog(
+          kit,
+          title,
+          'sk-preview',
+          () => this.modals.pop(),
+          h('div', 'sk-preview-art', fullArt(route.id)),
+          h(
+            'div',
+            'sk-preview-side',
+            h(
+              'div',
+              'sk-scroll',
+              kicker ? h('small', 'sk-kicker', kicker) : null,
+              this.pips(difficultyPips(route.difficulty), 5, kit.t('ui.route.difficulty'), 'is-peaks'),
+              h('p', '', text),
+              locked ? h('p', 'sk-why', iconEl('lock'), h('span', '', this.lockReason(route))) : null,
+              h('h3', '', kit.t('ui.route.journey')),
+              journey(kit, route.biomes),
+            ),
+            this.setOut('preview-set-out', choice, route, locked),
+          ),
+        );
+      },
+      undefined,
+      true,
+    );
+  }
+
+  /** What the chosen route is, and the way out. */
+  private brief(routes: RouteView[], daily: Daily): HTMLElement {
+    const kit = this.kit;
+    const choice = this.routeChoice!;
+    const { route, name, kicker, text, locked } = this.about(choice, routes, daily);
     return h(
       'section',
       'sk-glass sk-brief',
       h(
         'div',
         'sk-scroll sk-brief-body',
-        isDaily ? h('small', 'sk-kicker', `${kit.t('ui.daily')}, ${this.date(daily.dayKey)}`) : null,
-        h('h2', '', routeName),
-        h('p', '', locked ? this.lockReason(route) : desc),
+        kicker ? h('small', 'sk-kicker', kicker) : null,
+        h('h2', '', name),
+        h('p', '', locked ? this.lockReason(route) : text),
       ),
       journey(kit, route.biomes),
-      go,
+      this.setOut('set-out', choice, route, locked),
     );
   }
 
