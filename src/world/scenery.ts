@@ -64,6 +64,7 @@ export class Scenery {
       const levels = model.levels.map((level) => level.parts.map((part) => {
         const mesh = instanced(part.geometry, library.material(part.material), Math.min(level.cap, list.count), model.tinted && part.material !== 'bark' && part.material !== 'snow');
         mesh.castShadow = part.cast;
+        if (part.material === 'painted') mesh.customDepthMaterial = library.paintedShadow[1];
         mesh.name = kind;
         if (UNMIRRORED.has(kind)) skipMirror(mesh, ctx.render.camera);
         this.group.add(mesh);
@@ -122,6 +123,7 @@ export class Scenery {
         mesh.updateMatrix();
         mesh.matrixAutoUpdate = false;
         mesh.castShadow = material !== 'glow';
+        if (material === 'painted') mesh.customDepthMaterial = this.library.paintedShadow[0];
         mesh.receiveShadow = true;
         this.group.add(mesh);
         meshes.push(mesh);

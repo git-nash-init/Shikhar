@@ -44,6 +44,11 @@ export class SceneryLibrary {
   readonly cover: Record<CoverKind, CoverModel>;
   readonly tuftPlanes: number;
   readonly painted: THREE.MeshStandardMaterial;
+  /**
+   * Shadow materials for what is painted, alone and repeated. The renderer shares one among all plain things and
+   * does not notice when only the side changes, so the two-sided shader would be compiled at some random moment of a walk.
+   */
+  readonly paintedShadow = [new THREE.MeshDepthMaterial(), new THREE.MeshDepthMaterial()] as const;
   readonly glow: THREE.MeshBasicMaterial;
   readonly plant: THREE.Material;
   readonly backdrop: THREE.MeshStandardMaterial;
@@ -204,6 +209,7 @@ export class SceneryLibrary {
     this.atlas.dispose();
     this.painted.dispose();
     this.glow.dispose();
+    for (const material of this.paintedShadow) material.dispose();
     this.backdrop.dispose();
     this.plume.dispose();
   }

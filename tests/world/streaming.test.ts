@@ -5,8 +5,9 @@ import { EventBus } from '../../src/core/events';
 import type { GameContext, GameEvents, QualityTier, RunPlan } from '../../src/core/types';
 import { createWorld } from '../../src/world';
 import { Ground } from '../../src/world/ground';
-import { TilePlan, planTile } from '../../src/world/cover';
+import { GroundCover, TILE, TilePlan, planTile } from '../../src/world/cover';
 import { LayoutBuilder, type Layout } from '../../src/world/layout';
+import { SceneryLibrary } from '../../src/world/library';
 import { TerrainField } from '../../src/world/terrain';
 
 /** Just enough of the game to run the world without a renderer. */
@@ -45,6 +46,13 @@ const aim = (camera: THREE.PerspectiveCamera, at: THREE.Vector3, yaw: number) =>
   camera.position.set(at.x - Math.sin(yaw) * 4.5, at.y + 2.4, at.z - Math.cos(yaw) * 4.5);
   camera.lookAt(at.x + Math.sin(yaw) * 6, at.y + 1.2, at.z + Math.cos(yaw) * 6);
   camera.updateMatrixWorld();
+};
+
+/** Stands in for the first picture, after which only what is in view stays shown. */
+const drawOnce = (root: THREE.Object3D) => {
+  const probe = root.getObjectByName('rehearsal') as THREE.Mesh;
+  (probe.onAfterRender as () => void)();
+  (probe.onAfterShadow as () => void)();
 };
 
 /** A mesh the renderer would really draw, as opposed to one whose buffers are only being sent ahead. */
@@ -157,6 +165,67 @@ describe('a run in play', () => {
     }, 60_000);
   }
 
+  it('shows the renderer everything once before the walk, then only what is in view', async () => {
+    const { ctx, camera } = fakeContext('low');
+    const world = createWorld(ctx);
+    world.init?.();
+    await world.buildRun(planFor(0, 7));
+    const at = new THREE.Vector3(world.pathCenterX(6), world.heightAt(world.pathCenterX(6), 6), 6);
+    aim(camera, at, 0);
+    const ground = world.root.getObjectByName('ground')!;
+    const meshes: THREE.Mesh[] = [];
+    world.root.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.parent !== ground) meshes.push(o as THREE.Mesh); });
+    world.update(1 / 60, at);
+    // Nothing has been drawn yet, so all of it is still waiting to be.
+    expect(meshes.filter((m) => !m.visible || m.frustumCulled)).toEqual([]);
+    const probe = world.root.getObjectByName('rehearsal') as THREE.Mesh;
+    (probe.onAfterRender as () => void)();
+    world.update(1 / 60, at);
+    expect(world.root.getObjectByName('rehearsal')).toBe(probe);
+    (probe.onAfterShadow as () => void)();
+    world.update(1 / 60, at);
+    expect(world.root.getObjectByName('rehearsal')).toBeUndefined();
+    expect(meshes.filter((m) => !m.visible).length).toBeGreaterThan(10);
+    const count0 = meshes.filter((m) => (m as THREE.InstancedMesh).isInstancedMesh && m.visible && (m as THREE.InstancedMesh).count === 0);
+    expect(count0.map((m) => m.name)).toEqual([]);
+    world.dispose?.();
+  }, 60_000);
+
+  it('has every plant planned before a sprinting hero can see where it stands', () => {
+    const plan = planFor(0, 7);
+    const field = new TerrainField({ seed: 7, stages: plan.stages, length: plan.length }).fillAll();
+    const builder = new LayoutBuilder(field);
+    for (const step of builder.run()) void step;
+    const { ctx, camera } = fakeContext('low');
+    const library = new SceneryLibrary(ctx);
+    const cover = new GroundCover(field, builder.layout, library, camera);
+    interface Planned { i: number; j: number; length: number; plan: TilePlan }
+    const everywhere = new THREE.Frustum();
+    everywhere.planes.forEach((plane) => plane.set(new THREE.Vector3(0, 1, 0), 1e6));
+    const at = new THREE.Vector3();
+    const late: string[] = [];
+    let checked = 0;
+    // 8.6 m/s at 30 pictures a second, with something in hand.
+    for (let z = 6, f = 0; z < plan.length - 40; z += 9.5 / 30, f++) {
+      at.set(field.pathCenterX(z), field.trailAt(z), z);
+      aim(camera, at, 0);
+      const tried = f ? (cover as unknown as { tiles: Planned[] }).tiles.map((t) => [t.i, t.j, t.length < 0 ? 0 : t.plan.tried]) : [];
+      cover.update(1 / 30, at, camera.position, everywhere, true, 'low', ctx.render.scene, null);
+      for (const [i, j, n] of tried) {
+        // On low, places are looked at in order and the n-th of 230 is gone at 19 m * (1 - n / 230).
+        const nearest = Math.hypot((i + 0.5) * TILE - at.x, (j + 0.5) * TILE - at.z) - TILE * 0.71;
+        const visible = Math.floor(230 * (1 - Math.max(0, nearest) / 19));
+        if (visible <= 0) continue;
+        checked++;
+        if (n < visible) late.push(`at ${z.toFixed(0)}, tile ${i} ${j}: ${n} of ${visible}`);
+      }
+    }
+    expect(checked).toBeGreaterThan(50_000);
+    expect(late).toEqual([]);
+    cover.dispose();
+    library.dispose();
+  }, 60_000);
+
   it('leaves the instance buffers alone while nothing moves', async () => {
     const { ctx, camera } = fakeContext('low');
     const world = createWorld(ctx);
@@ -165,6 +234,7 @@ describe('a run in play', () => {
     const at = new THREE.Vector3(world.pathCenterX(200), 0, 200);
     at.y = world.heightAt(at.x, at.z);
     aim(camera, at, 0);
+    drawOnce(world.root);
     for (let f = 0; f < 120; f++) world.update(1 / 60, at);
     const meshes: THREE.InstancedMesh[] = [];
     world.root.traverse((o) => { if ((o as THREE.InstancedMesh).isInstancedMesh) meshes.push(o as THREE.InstancedMesh); });

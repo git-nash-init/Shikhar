@@ -1,9 +1,9 @@
 /**
  * Ground cover around the hero: grass, flowers, ferns, reeds, twigs and
  * pebbles. Planned per 6 m tile from the seed, so a spot always grows the same
- * plants. Tiles live in a fixed window that wraps around as the hero moves on;
- * the ones coming up are planned a slice at a time before they are in sight,
- * and nothing is allocated on the way.
+ * plants. Tiles live in a fixed window that wraps around as the hero moves on.
+ * A tile at the edge of the meadow only shows its first few plants, so each is
+ * planned bit by bit as it comes closer, always some steps before it is seen.
  */
 import * as THREE from 'three';
 import { clamp, smoothstep } from '../core/noise';
@@ -19,15 +19,20 @@ import { COLS, COLUMN_U, HALF_COLS, span, type TerrainField } from './terrain';
 export const TILE = 6;
 /** Numbers per plant: kind, x, y, z, yaw, width, height, rank, r, g, b. */
 const STRIDE = 11;
-/** `tries` is how many places are looked at per frame; `lens` clears plants from right in front of the camera; `family` is how many young tufts crowd around each one, which is mostly layer upon layer of the same grass. */
+/** `tries` is how many places are looked at for each metre the hero moves; `lens` clears plants from right in front of the camera; `family` is how many young tufts crowd around each one, which is mostly layer upon layer of the same grass. */
 const TIERS: Record<QualityTier, { reach: number; density: number; tries: number; lens: number; family: number }> = {
-  low: { reach: 19, density: 0.72, tries: 40, lens: 2.6, family: 1 },
-  medium: { reach: 26, density: 0.85, tries: 110, lens: 1.6, family: 2 },
-  high: { reach: 38, density: 1, tries: 320, lens: 0, family: 3 },
+  low: { reach: 19, density: 0.72, tries: 260, lens: 2.6, family: 1 },
+  medium: { reach: 26, density: 0.85, tries: 380, lens: 1.6, family: 2 },
+  high: { reach: 38, density: 1, tries: 620, lens: 0, family: 3 },
 };
 const TRIES = 230;
 /** A plant of the highest rank sinks away at this share of the reach before the first. */
 const THIN = 0.72;
+/** Plants are planned this many metres before the hero is close enough to see them. */
+const AHEAD = 3.5;
+/** Places looked at in a frame without any movement, and the most in one frame. */
+const IDLE_TRIES = 16;
+const MOST_TRIES = 200;
 const K = Object.fromEntries(COVER_KINDS.map((kind, i) => [kind, i])) as Record<CoverKind, number>;
 /** Instance tints are relative to the green the atlas was painted for. */
 const LEAF = linear(0x6d8740);
@@ -83,6 +88,11 @@ export class TilePlan {
     this.wG = field.weightAt('glacier', zc);
     this.wV = field.weightAt('valley', zc) + field.weightAt('camp', zc);
     this.rng = new Rng(hash32(field.spec.seed ^ 0x6a55, ti, tj));
+  }
+
+  /** Places looked at so far. */
+  get tried(): number {
+    return this.done ? Infinity : this.i;
   }
 
   /** Looks at up to `tries` more places. Returns how many of them are left unused. */
@@ -142,7 +152,7 @@ export class TilePlan {
       const flat = a < 1.25;
       const s = flat ? 0.1 + 0.16 * size : 0.09 + 0.24 * size * size;
       const k = 0.5 + 0.3 * noise.get(x * 3, z * 3);
-      this.add('stone', x, field.groundAt(x, z) + s * (flat ? -0.12 : 0.06), z, yaw, s, s * (flat ? 0.34 : 0.75), rank * 0.6, k, k * 0.94, k * 0.86);
+      this.add('stone', x, field.groundAt(x, z) + s * (flat ? -0.12 : 0.06), z, yaw, s, s * (flat ? 0.34 : 0.75), rank, k, k * 0.94, k * 0.86);
       return;
     }
     if (worn < 0.02) return;
@@ -332,6 +342,9 @@ interface Tile {
   y: number;
   /** Numbers in `data`; -1 while it waits to be planned. */
   length: number;
+  /** Its planning, as far as it has got; `turned` numbers of it are ready to draw. */
+  plan: TilePlan;
+  turned: number;
   /** Part of what is in the instance buffers now. */
   drawn: boolean;
   data: Float32Array<ArrayBuffer>;
@@ -360,10 +373,9 @@ export class GroundCover {
   private order = new Uint16Array(0);
   private away = new Float32Array(0);
   private side = 0;
-  private waiting = 0;
-  private plan = new TilePlan();
-  private planning: Tile | null = null;
+  private sample: GroundSample | null = null;
   private at = new THREE.Vector3(1e9, 0, 0);
+  private last = new THREE.Vector3();
   private drawnFocus = new THREE.Vector3(1e9, 0, 0);
   private drawnCamera = new THREE.Vector3(1e9, 0, 0);
   private tier: QualityTier | null = null;
@@ -377,7 +389,7 @@ export class GroundCover {
 
   /** Lets planning borrow what the terrain mesh already knows. */
   readFrom(sample: GroundSample): void {
-    this.plan.sample = sample;
+    this.sample = sample;
   }
 
   /** Keeps the window around the focus planned and the instance buffers in step with the view. */
@@ -409,7 +421,10 @@ export class GroundCover {
       this.slide(focus);
       dirty = true;
     }
-    if (this.waiting > 0 || this.planning) dirty = this.grow(fresh ? Infinity : tries, focus, reach, density) || dirty;
+    // The work follows the ground covered, so it keeps up at any pace and any frame rate.
+    const step = span(focus.x - this.last.x, focus.z - this.last.z);
+    this.last.copy(focus);
+    dirty = this.grow(fresh ? Infinity : Math.min(MOST_TRIES, IDLE_TRIES + Math.ceil(step * tries)), focus, reach, density) || dirty;
 
     // Redraw when the hero has moved a step, or when a tile that is not in the buffers comes into view.
     if (span(focus.x - this.drawnFocus.x, focus.z - this.drawnFocus.z) > 0.6 || camera.distanceToSquared(this.drawnCamera) > 1) dirty = true;
@@ -426,12 +441,10 @@ export class GroundCover {
     this.side = 2 * Math.ceil((reach + TILE * 0.7) / TILE) + 2;
     const size = Math.min(TRIES, Math.ceil((TRIES * density) / THIN)) * STRIDE * 2;
     this.tiles = [];
-    for (let k = 0; k < this.side * this.side; k++) this.tiles.push({ i: 1e9, j: 1e9, y: 0, length: 0, drawn: false, data: new Float32Array(size) });
+    for (let k = 0; k < this.side * this.side; k++) this.tiles.push({ i: 1e9, j: 1e9, y: 0, length: -1, turned: 0, drawn: false, plan: new TilePlan(), data: new Float32Array(size) });
     this.order = Uint16Array.from(this.tiles.keys());
     this.away = new Float32Array(this.tiles.length);
-    this.waiting = 0;
     this.planned = 0;
-    this.planning = null;
   }
 
   /** Gives every slot of the window the tile that now belongs there. */
@@ -451,13 +464,9 @@ export class GroundCover {
   }
 
   private discard(tile: Tile): void {
-    if (tile === this.planning) this.planning = null;
-    if (tile.length >= 0) {
-      this.waiting++;
-      this.planned--;
-      if (this.planned < 0) this.planned = 0;
-    }
+    if (tile.length >= 0) this.planned--;
     tile.length = -1;
+    tile.turned = 0;
     tile.drawn = false;
   }
 
@@ -475,43 +484,59 @@ export class GroundCover {
     }
   }
 
-  /** Spends up to `tries` on the nearest unplanned tiles. Returns true when one of them is finished. */
+  /** How many places of a tile must have been looked at before a hero this far from its middle sees them all. */
+  private wanted(d: number, reach: number, density: number): number {
+    // A plant of rank r is gone at `reach * (1 - THIN * r / density)`, see `write`.
+    const nearest = Math.max(0, d - TILE * 0.71 - AHEAD);
+    return nearest >= reach ? -1 : Math.ceil((TRIES * density * (1 - nearest / reach)) / THIN);
+  }
+
+  /** Spends up to `tries` on the nearest tiles that lack plants. Returns true when one appears that had none. */
   private grow(tries: number, focus: THREE.Vector3, reach: number, density: number): boolean {
-    let finished = false;
+    const { tiles } = this;
+    let appeared = false;
     while (tries > 0) {
-      if (!this.planning) {
-        let best = reach + TILE * 1.6;
-        for (let k = 0; k < this.tiles.length; k++) {
-          const tile = this.tiles[k];
-          if (tile.length >= 0) continue;
-          const d = span((tile.i + 0.5) * TILE - focus.x, (tile.j + 0.5) * TILE - focus.z);
-          if (d >= best) continue;
-          best = d;
-          this.planning = tile;
-        }
-        if (!this.planning) return finished;
-        this.plan.family = TIERS[this.tier!].family;
-        this.plan.begin(this.field, this.layout, this.planning.i, this.planning.j, this.planning.data, density / THIN);
+      let next: Tile | null = null;
+      let best = 1e9;
+      let need = 0;
+      for (let k = 0; k < tiles.length; k++) {
+        const tile = tiles[k];
+        const d = span((tile.i + 0.5) * TILE - focus.x, (tile.j + 0.5) * TILE - focus.z);
+        if (d >= best) continue;
+        const wanted = this.wanted(d, reach, density);
+        if (wanted < 0 || (tile.length >= 0 && tile.plan.tried >= wanted)) continue;
+        best = d;
+        next = tile;
+        need = wanted;
       }
-      tries = this.plan.step(tries, this.watch.openings);
-      if (!this.plan.done) return finished;
-      const tile = this.planning;
-      tile.length = this.plan.length;
-      tile.y = this.field.groundAt((tile.i + 0.5) * TILE, (tile.j + 0.5) * TILE);
+      if (!next) return appeared;
+      const { plan } = next;
+      if (next.length < 0) {
+        plan.sample = this.sample;
+        plan.family = TIERS[this.tier!].family;
+        plan.begin(this.field, this.layout, next.i, next.j, next.data, density / THIN);
+        next.length = 0;
+        next.y = this.field.groundAt((next.i + 0.5) * TILE, (next.j + 0.5) * TILE);
+        this.planned++;
+        appeared = true;
+      }
+      if (!plan.done) {
+        // A few more than needed, so that a tile is not picked up again for every step of the hero.
+        const share = Math.min(tries, Math.max(1, need - plan.tried) + 6);
+        plan.step(share, this.watch.openings);
+        tries -= share;
+      }
       // From here on only the turned width matters.
-      const { data } = tile;
-      for (let o = 0; o < tile.length; o += STRIDE) {
+      const { data } = next;
+      for (let o = next.turned; o < plan.length; o += STRIDE) {
         const yaw = data[o + 4];
         const w = data[o + 5];
         data[o + 4] = Math.cos(yaw) * w;
         data[o + 5] = Math.sin(yaw) * w;
       }
-      this.planning = null;
-      this.waiting--;
-      this.planned++;
-      finished = true;
+      next.length = next.turned = plan.length;
     }
-    return finished;
+    return appeared;
   }
 
   private inView(tile: Tile, frustum: THREE.Frustum, focus: THREE.Vector3, reach: number, margin: number): boolean {
@@ -642,7 +667,6 @@ export class GroundCover {
     for (const mesh of this.meshes) mesh.dispose();
     this.meshes = [];
     this.tiles = [];
-    this.planning = null;
     this.group.clear();
   }
 }

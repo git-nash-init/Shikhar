@@ -7,6 +7,7 @@
  *   shading.ts   albedo, snow / rock / wetness and baked occlusion
  *   ground.ts    chunked terrain meshes with levels of detail
  *   scenery.ts   instanced props, grass, buildings, fire
+ *   rehearsal.ts draws everything once behind the loading screen
  *   water.ts, backdrop.ts, weather.ts, collision.ts
  *
  * Everything up to layout.ts is plain maths and runs without WebGL.
@@ -21,6 +22,7 @@ import { roundness } from './models/builder';
 import { masonry } from './models/structures';
 import { LayoutBuilder, findSpawnPoints, type Layout } from './layout';
 import { SceneryLibrary } from './library';
+import { Rehearsal } from './rehearsal';
 import { Scenery } from './scenery';
 import { TerrainField } from './terrain';
 import type { TerrainSpec } from './sites';
@@ -41,6 +43,7 @@ interface Built {
   water: WaterPiece[];
   ice: THREE.Mesh[];
   backdrop: Backdrop | null;
+  rehearsal: Rehearsal;
 }
 
 const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -97,7 +100,9 @@ export function createWorld(ctx: GameContext): WorldApi {
     ticket++;
     features.length = 0;
     if (!built) return;
-    const { ground, scenery, water, ice, backdrop } = built;
+    const { ground, scenery, water, ice, backdrop, rehearsal } = built;
+    rehearsal.before();
+    rehearsal.end();
     ground.dispose();
     scenery.dispose();
     for (const piece of water) {
@@ -189,7 +194,8 @@ export function createWorld(ctx: GameContext): WorldApi {
     const backdrop = spec.flat ? null : buildBackdrop(spec.seed, library.backdrop, library.plume, segments, spec.camp === true);
     root.add(ground.group, scenery.group, waters);
     if (backdrop) root.add(backdrop.mesh);
-    built = { field, layout, ground, scenery, water, ice, backdrop };
+    const rehearsal = new Rehearsal(root, ground.group, ctx.render.materials.stone());
+    built = { field, layout, ground, scenery, water, ice, backdrop, rehearsal };
     features.push(...layout.features);
     workZ = 0;
     return true;
@@ -236,8 +242,9 @@ export function createWorld(ctx: GameContext): WorldApi {
     update(dt, focus) {
       if (!built) return;
       const at = focus ?? origin;
-      const { field, ground, scenery, water, backdrop } = built;
+      const { field, ground, scenery, water, backdrop, rehearsal } = built;
       const { camera } = ctx.render;
+      if (rehearsal.active) rehearsal.before();
 
       // Everything is built while loading, so this normally finds nothing to do.
       if (ground.built < ground.size) {
@@ -262,6 +269,7 @@ export function createWorld(ctx: GameContext): WorldApi {
 
       if (weather.update(dt, at.z)) ctx.events.emit('weather:changed', { weather: weather.state });
       sendEnvironment(false, dt);
+      if (rehearsal.active) rehearsal.after();
     },
 
     heightAt: (x, z) => (built ? built.field.heightAt(x, z) : 0),
