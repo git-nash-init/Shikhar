@@ -112,6 +112,27 @@ describe('entitlement', () => {
     expect(await setup().entitlement.restore()).toBe(false);
   });
 
+  it('rejects a restore when the store cannot be reached', async () => {
+    const t = setup();
+    t.store.owned = 'unreachable';
+    await expect(t.entitlement.restore()).rejects.toThrow('offline');
+    expect(t.set).not.toHaveBeenCalled();
+  });
+
+  it('goes by what the store owns when only the recovery step fails', async () => {
+    const t = setup();
+    t.store.restore.mockRejectedValue(new Error('closed'));
+    expect(await t.entitlement.restore()).toBe(false);
+    t.store.owned = 'owned';
+    expect(await t.entitlement.restore()).toBe(true);
+  });
+
+  it('does not call a pending purchase restored', async () => {
+    const t = setup();
+    t.store.owned = 'pending';
+    expect(await t.entitlement.restore()).toBe(false);
+  });
+
   it('clears the cache when the store says it is not owned (refund)', async () => {
     const t = setup(true);
     await t.entitlement.refresh();

@@ -402,6 +402,17 @@ describe('consent form and the run', () => {
   });
 });
 
+describe('restore', () => {
+  it('rejects through the public API when the store cannot be reached', async () => {
+    const t = await setup();
+    t.store.ownership = async () => {
+      throw new Error('offline');
+    };
+    await expect(t.money.restorePurchases()).rejects.toThrow('offline');
+    expect(t.money.adsRemoved).toBe(false);
+  });
+});
+
 describe('configuration', () => {
   it('falls back to the test unit for a missing or wrong id', () => {
     expect(resolveAdUnitId(undefined, TEST_INTERSTITIAL_ID, 'X')).toBe(TEST_INTERSTITIAL_ID);

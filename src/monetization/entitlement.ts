@@ -60,13 +60,20 @@ export class Entitlement {
     return this.buying;
   }
 
+  /** False only when the store answered and nothing is owned; rejects when it could not be asked. */
   async restore(): Promise<boolean> {
     try {
       await this.store.restore();
     } catch (error) {
+      // Only a recovery step: what is owned is asked below.
       console.warn('[billing] restore failed', error);
     }
-    await this.refresh();
+    try {
+      await this.sync();
+    } catch (error) {
+      if (!this.removed) throw error;
+      console.warn('[billing] store not reachable, keeping the saved value', error);
+    }
     return this.removed;
   }
 
