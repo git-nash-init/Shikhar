@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three';
 import { SunLight } from 'three/addons/lights/SunLight.js';
+import type { BeamSource } from './post';
 import type { TierConfig } from './tiers';
 
 /**
@@ -92,6 +93,20 @@ export class KeyLightSystem {
     target.position.copy(this.center);
     light.position.copy(this.center).addScaledVector(this.heldDirection, 160);
     target.updateMatrixWorld();
+  }
+
+  /** The shadow map of the last frame, for marching sunbeams through it. */
+  beamSource(out: BeamSource): BeamSource | null {
+    const light = this.light;
+    const map = light?.castShadow ? light.shadow.map?.depthTexture : null;
+    if (!light || !map) return null;
+    out.map = map;
+    if (this.config!.cascades === 2) {
+      const shadow = (light as SunLight).shadow;
+      out.near.copy(shadow.getMatrix(0));
+      out.far.copy(shadow.getMatrix(1));
+    } else out.near.copy((light as THREE.DirectionalLight).shadow.matrix);
+    return out;
   }
 
   private remove(): void {

@@ -20,9 +20,9 @@ interface Grade {
 
 /** Lift moves shadows, gain moves highlights. */
 export const GRADES: Record<BiomeId, Grade> = {
-  camp: { lift: [0.007, 0.003, -0.001], gamma: [1.01, 1, 0.98], gain: [1.05, 1.0, 0.94], saturation: 1.08, contrast: 1.12 },
-  valley: { lift: [0.006, 0.003, -0.002], gamma: [1.01, 1.0, 0.98], gain: [1.06, 1.005, 0.93], saturation: 1.1, contrast: 1.13 },
-  forest: { lift: [-0.003, 0.004, 0.004], gamma: [0.98, 1.02, 1.0], gain: [0.95, 1.04, 0.98], saturation: 1.05, contrast: 1.12 },
+  camp: { lift: [0.007, 0.003, -0.001], gamma: [1.01, 1, 0.98], gain: [1.05, 1.0, 0.94], saturation: 1.0, contrast: 1.1 },
+  valley: { lift: [0.006, 0.003, -0.002], gamma: [1.01, 1.0, 0.98], gain: [1.06, 1.005, 0.93], saturation: 0.97, contrast: 1.12 },
+  forest: { lift: [-0.003, 0.004, 0.004], gamma: [0.98, 1.02, 1.0], gain: [0.95, 1.04, 0.98], saturation: 0.98, contrast: 1.12 },
   ruins: { lift: [0.009, 0.004, -0.002], gamma: [1.02, 1.0, 0.95], gain: [1.09, 1.0, 0.86], saturation: 0.94, contrast: 1.14 },
   glacier: { lift: [-0.003, 0.001, 0.009], gamma: [0.97, 1.0, 1.05], gain: [0.94, 1.0, 1.09], saturation: 0.98, contrast: 1.14 },
 };
@@ -45,13 +45,13 @@ const SUN_GAIN = 4.3;
 
 /** Average brightness of the sky picture against the sine of the sun's elevation. */
 const SKY_LEVELS: readonly (readonly [number, number])[] = [
-  [-0.3, 0.03],
-  [-0.14, 0.045],
-  [-0.05, 0.1],
-  [0.03, 0.2],
-  [0.12, 0.31],
-  [0.3, 0.38],
-  [0.8, 0.42],
+  [-0.3, 0.075],
+  [-0.14, 0.095],
+  [-0.05, 0.17],
+  [0.03, 0.3],
+  [0.12, 0.38],
+  [0.3, 0.42],
+  [0.8, 0.44],
 ];
 
 /** Interpolates the table in ratios, as eyes judge brightness. */
@@ -119,6 +119,8 @@ export class EnvironmentModel {
   fogFar = 420;
   heightFog = 0;
   shafts = 0.6;
+  /** Strength of the sunbeams marched through the shadow map. */
+  beams = 0;
   snowfall = 0;
   blizzard = 0;
   mist = 0;
@@ -275,8 +277,13 @@ export class EnvironmentModel {
     this.gain[2] *= 1 - evening * 0.07 + this.night * 0.12;
     this.lift[2] += this.night * 0.012 + evening * 0.006;
     this.saturation *= lerp(1, 0.86, this.night) * lerp(1, 0.9, overcast);
-    this.exposure = lerp(1.0, 1.7, this.night) * lerp(1, 1.28, evening) * lerp(1, 1.12, overcast);
+    this.exposure = lerp(1.0, 1.75, this.night) * lerp(1, 1.42, evening) * lerp(1, 1.12, overcast);
     this.shafts *= lerp(1, 0.3, dimmed) * (1 + mist * 0.7) * (1 + evening * 0.35) * key.strength;
+
+    // Beams need something in the air and a sun that comes in from the side.
+    this.beams = (0.05 + evening * 0.14 + mist * 0.36) * lerp(0.75, 1.25, clamp(biomeMix[2] + biomeMix[3] * 0.5, 0, 1)) * lerp(1, 0.15, dimmed) * key.strength;
+    // Snow fields are a light meter's 'overexposed': stop down.
+    this.exposure *= lerp(1, 0.66, this.glacier * (1 - this.night));
 
     this.fogFar = this.visibility * 1.1;
     this.fogNear = this.visibility * lerp(0.12, 0.02, clamp(mist + blizzard + snow * 0.6, 0, 1));

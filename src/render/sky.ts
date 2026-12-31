@@ -107,6 +107,15 @@ float farRange( vec3 d, float scale, float base, float height, float offset, out
 	return cover;
 }
 
+vec3 stars( vec3 d ) {
+	vec3 cell = d * 170.0;
+	float h = hash31( floor( cell ) );
+	float star = step( 0.982, h ) * ( 1.0 - smoothstep( 0.0, 0.42, length( fract( cell ) - 0.5 ) ) );
+	star *= 0.35 + 0.65 * fract( h * 917.0 );
+	star *= 0.75 + 0.25 * sin( skTime * ( 2.0 + h * 5.0 ) + h * 90.0 );
+	return vec3( 0.8, 0.9, 1.0 ) * star * smoothstep( 0.02, 0.3, d.y );
+}
+
 vec3 computedSky( vec3 d ) {
 	float cloudiness = uSkyA.x;
 	float night = uSkyA.y;
@@ -129,13 +138,7 @@ vec3 computedSky( vec3 d ) {
 
 		if ( night > 0.01 ) {
 			float dim = night * ( 1.0 - uSkyB.x );
-			vec3 cell = d * 170.0;
-			vec3 id = floor( cell );
-			float h = hash31( id );
-			float star = step( 0.982, h ) * ( 1.0 - smoothstep( 0.0, 0.42, length( fract( cell ) - 0.5 ) ) );
-			star *= 0.35 + 0.65 * fract( h * 917.0 );
-			star *= 0.75 + 0.25 * sin( skTime * ( 2.0 + h * 5.0 ) + h * 90.0 );
-			color += vec3( 0.8, 0.9, 1.0 ) * star * dim * 1.5 * smoothstep( 0.02, 0.3, up );
+			color += stars( d ) * dim * 1.5;
 			// Milky band.
 			float band = 1.0 - abs( dot( d, normalize( vec3( 0.55, 0.35, -0.5 ) ) ) ) * 2.6;
 			float dust = texture( tDetail, vec3( d.xz * 0.6 + d.y * 0.4, ${detailIndex('cloud')}.0 ) ).b;
@@ -187,6 +190,7 @@ void main() {
 			picture += uGlow * ( pow( toSun, 70.0 ) * 0.16 + pow( toSun, 900.0 ) * 0.9 ) * ( 1.0 - uSkyB.x ) * ( 1.0 - uSkyA.y ) * shown;
 			if ( uSkyA.y > 0.01 ) {
 				float moon = dot( d, uMoonDir );
+				picture += stars( d ) * uSkyA.y * shown * ( 1.0 - uSkyB.x ) * 1.7;
 				picture += vec3( 0.75, 0.85, 1.0 ) * uSkyA.y * shown * ( 1.0 - uSkyB.x )
 					* ( smoothstep( 0.99945, 0.9996, moon ) * 2.2 + pow( max( moon, 0.0 ), 120.0 ) * 0.08 );
 			}
@@ -206,6 +210,8 @@ void main() {
 	}
 	#endif
 	color = mix( color, haze, clamp( exp( - max( d.y, 0.0 ) * uSkyA.z ) * mix( 0.62, 1.0, uSkyB.y ), 0.0, 1.0 ) );
+	// Seen from inside a mist bank the sky only clears high up.
+	color = mix( color, haze, uSkyB.z * ( 1.0 - smoothstep( 0.3, 0.95, d.y ) ) );
 	#ifdef ENV_PASS
 		// Light bounced from the ground.
 		vec3 bounce = uGround * ( uSunColor * max( uSk[2].y, 0.0 ) * RECIPROCAL_PI + uFill );
@@ -371,7 +377,7 @@ export class SkySystem {
     // The range fades out as visibility drops below a few hundred metres.
     const veil = THREE.MathUtils.clamp(1.12 - env.visibility / 520, 0.22, 1);
     (u.uSkyA.value as THREE.Vector4).set(env.cloudiness, env.night, THREE.MathUtils.lerp(26, 0.7, Math.sqrt(Math.max((veil - 0.22) / 0.78, overcast * 0.5))), this.drift);
-    (u.uSkyB.value as THREE.Vector4).set(overcast, veil, 0, 0);
+    (u.uSkyB.value as THREE.Vector4).set(overcast, veil, Math.min(1, env.mist * 1.1), 0);
   }
 
   /** Marks the environment map stale (context restored, layer switched on). */

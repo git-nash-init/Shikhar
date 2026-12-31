@@ -43,13 +43,13 @@ uniform vec4 uMirror;
 	vec4 w2 = skTex( ${detailIndex('water')}.0, p.yx * mix( 0.21, 0.37, river ) - flow.yx * time * 0.42 - vec2( 0.031, 0.017 ) * time );
 	float wind = uSk[4].w;
 	float dist = vViewPosition.z;
-	float ripple = mix( 0.2 + wind * 0.22, 0.52, river ) / ( 1.0 + dist * 0.032 );
+	float ripple = mix( 0.16 + wind * 0.2, 0.36, river ) / ( 1.0 + dist * 0.032 );
 	vec2 slope = ( skSlope( w1 ) + skSlope( w2 ) * 0.75 ) * ripple;
 	skGrad = vec3( slope.x, 0.0, slope.y );
 
 	// Glacial water: clear at the edge, milky turquoise, then deep teal.
-	vec3 shallow = vec3( 0.16, 0.27, 0.24 );
-	vec3 deep = vec3( 0.006, 0.05, 0.065 );
+	vec3 shallow = vec3( 0.12, 0.24, 0.21 );
+	vec3 deep = vec3( 0.012, 0.075, 0.085 );
 	float murk = 1.0 - exp( - depth * 0.95 );
 	diffuseColor.rgb = mix( shallow, deep, murk );
 	float alpha = mix( 0.25, 0.95, 1.0 - exp( - depth * 1.7 ) );

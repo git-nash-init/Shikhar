@@ -11,10 +11,11 @@ import { REALISM_LAYERS, type EnvironmentState, type GameContext, type QualityTi
 import { createDetailTexture } from './detailTextures';
 import { DynamicResolution } from './dynamicResolution';
 import { EnvironmentModel } from './environment';
+import { FireSystem } from './fire';
 import { createMaterialSystem } from './materials';
 import { MirrorGovernor } from './mirrorGovernor';
 import { ParticleSystem } from './particles';
-import { PostChain, type PostSettings } from './post';
+import { PostChain, type BeamSource, type PostSettings } from './post';
 import { PhotoTextures } from './photoTextures';
 import { G, globals, installShaderPatches } from './shared';
 import { KeyLightSystem } from './shadows';
@@ -57,11 +58,14 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
   const materials = createMaterialSystem(detail, scans);
   const keyLight = new KeyLightSystem(scene);
   const sky = new SkySystem(detail, bufferType, skyPhotos);
-  const particles = new ParticleSystem(detail, TIERS.high.burstParticles, TIERS.high.ambientParticles);
-  const post = new PostChain(bufferType);
-  const water = new WaterSystem(materials, (x, z) => ctx.world?.heightAt(x, z) ?? Number.NaN);
+  const groundAt = (x: number, z: number) => ctx.world?.heightAt(x, z) ?? Number.NaN;
+  const particles = new ParticleSystem(detail, TIERS.high.burstParticles, TIERS.high.ambientParticles, groundAt);
+  const fire = new FireSystem(ctx, detail);
+  const post = new PostChain(bufferType, detail);
+  const water = new WaterSystem(materials, groundAt);
   scene.add(sky.mesh);
   for (const object of particles.objects) scene.add(object);
+  for (const object of fire.objects) scene.add(object);
   const mirrorHidden: THREE.Object3D[] = [...particles.objects];
 
   const layers = new Map<RealismLayer, boolean>(REALISM_LAYERS.map((layer) => [layer, true]));
@@ -101,7 +105,34 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
   const shakeEuler = new THREE.Euler();
   const shakeQuaternion = new THREE.Quaternion();
   const drawingSize = new THREE.Vector2();
-  const postSettings: PostSettings = { shafts: false, occlusion: false, blur: 0, grade: true, scale: lightScale };
+  const moodTarget = new THREE.Vector4(0, 0, 0, 0);
+  let beat = 0;
+  const beamSource: BeamSource = { map: null as unknown as THREE.Texture, near: new THREE.Matrix4(), far: new THREE.Matrix4() };
+  const postSettings: PostSettings = {
+    shafts: false,
+    occlusion: false,
+    blur: 0,
+    grade: true,
+    scale: lightScale,
+    mood: new THREE.Vector4(0, 0, 0, 0),
+    pulse: 0,
+    heat: fire.heat,
+    beams: null,
+  };
+  const smoke = (at: THREE.Vector3, opts: { count: number; scale: number }) => api.spawnParticles('smoke', at, opts);
+  const updateMood = (dt: number) => {
+    const { mood } = postSettings;
+    const calm = ctx.save.data.settings.reduceMotion;
+    const soft = calm ? 0.55 : 1;
+    mood.x = THREE.MathUtils.damp(mood.x, moodTarget.x * soft, 5, dt);
+    mood.y = THREE.MathUtils.damp(mood.y, moodTarget.y * soft, 2.5, dt);
+    // Slow motion starts at once and has no colour split or edge blur when motion is reduced.
+    mood.z = calm ? 0 : THREE.MathUtils.damp(mood.z, moodTarget.z, 14, dt);
+    mood.w = THREE.MathUtils.damp(mood.w, moodTarget.w * soft, 4, dt);
+    // About 50 beats a minute, faster when it gets worse; still when motion is reduced.
+    beat = (beat + dt * (0.85 + moodTarget.x * 0.5)) % 1;
+    postSettings.pulse = calm ? 0.5 : Math.exp(-beat * 5) + 0.6 * Math.exp(-(((beat - 0.28) / 0.09) ** 2));
+  };
 
   // Frame totals, and what the mirror pass cost, for the reflection governor.
   const stats: RenderStats = { drawCalls: 0, triangles: 0, geometries: 0, textures: 0, pixelRatio: 1, tier };
@@ -268,6 +299,13 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
     setMotionBlur(amount) {
       blurTarget = THREE.MathUtils.clamp(amount, 0, 1);
     },
+    setScreenEffect(kind, amount) {
+      const value = THREE.MathUtils.clamp(Number.isFinite(amount) ? amount : 0, 0, 1);
+      if (kind === 'lowHealth') moodTarget.x = value;
+      else if (kind === 'cold') moodTarget.y = value;
+      else if (kind === 'slowMo') moodTarget.z = value;
+      else moodTarget.w = value;
+    },
     addCameraShake(amount) {
       shake = Math.min(1, shake + Math.max(0, amount));
     },
@@ -302,6 +340,7 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       if (skyPhotos.settled) env.jumped = false;
       env.blendSky(skyPhotos.light);
       blur = THREE.MathUtils.damp(blur, blurTarget, 6, dt);
+      if (blurTarget === 0 && blur < 0.02) blur = 0;
       applyShake(dt);
       camera.updateMatrixWorld();
       // Low-lying fog follows the climb slowly instead of the camera's every move.
@@ -313,7 +352,10 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       updateLight();
       updateGlobals();
       sky.update(env, moonDirection, dt);
-      particles.update(env, dt, running('particles'));
+      particles.update(env, dt, running('particles'), camera.position);
+      fire.update(dt, camera, smoke);
+      // Play time may stand still during a hit stop; moods go on.
+      updateMood(Math.max(dt, 1 / 120));
       if (running('hdriSky')) {
         sky.bake(renderer, env, dt, skyPhotos);
         scene.environment = sky.environment;
@@ -353,12 +395,15 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       postSettings.occlusion = running('ambientOcclusion') && config.screenSpaceAO && !resolution.overloaded;
       postSettings.blur = running('motionBlur') ? blur : 0;
       postSettings.grade = running('colorGrade');
+      postSettings.beams = postSettings.shafts && config.beamSteps > 0 ? keyLight.beamSource(beamSource) : null;
       post.render(renderer, camera, env, sunDirection, postSettings, dt);
 
       camera.position.copy(savedPosition);
       camera.quaternion.copy(savedQuaternion);
       camera.updateMatrixWorld();
       testScene?.restore();
+      // Whoever wants blur asks for it every frame, so it cannot stay on after they stop.
+      blurTarget = 0;
 
       const info = renderer.info;
       stats.drawCalls = info.render.calls;
@@ -375,6 +420,7 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
       water.dispose();
       particles.dispose();
+      fire.dispose();
       sky.dispose();
       skyPhotos.dispose();
       scans.dispose();

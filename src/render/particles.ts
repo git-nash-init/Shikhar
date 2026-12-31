@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { Rng } from '../core/rng';
 import type { ParticleKind } from '../core/types';
 import { detailIndex } from './detailTextures';
+import { GroundMap } from './groundMap';
 import type { EnvironmentModel } from './environment';
 import { FOG_FUNCTIONS_GLSL, GLOBALS_GLSL, globals } from './shared';
 
@@ -30,25 +31,42 @@ interface BurstSpec {
   alpha: number;
   /** 0 = normal blending, 1 = additive. */
   glow: number;
-  /** 0 puff, 1 drop or spark (stretched), 2 shard, 3 round mote */
-  shape: 0 | 1 | 2 | 3;
+  /** 0 puff, 1 drop or spark (stretched), 2 shard, 3 round mote, 4 tumbling leaf, 5 blinking light */
+  shape: 0 | 1 | 2 | 3 | 4 | 5;
   /** Start radius in metres. */
   radius: number;
+  /** Share of the burst thrown as fine bright drops instead of `shape`. */
+  drops?: number;
+  /** Side-to-side sway in metres, for leaves and fireflies. */
+  sway?: number;
 }
 
 export const BURSTS: Record<ParticleKind, BurstSpec> = {
-  snowPuff: { count: 14, life: [0.5, 1.1], size: [0.12, 0.6], speed: [0.6, 1.9], up: 0.6, spread: 1, gravity: -1.2, drag: 2.6, colors: [0xf4f8ff, 0xd5e2f2], alpha: 0.6, glow: 0, shape: 0, radius: 0.18 },
-  dust: { count: 12, life: [0.6, 1.4], size: [0.14, 0.75], speed: [0.5, 1.7], up: 0.5, spread: 1, gravity: 0.15, drag: 2.4, colors: [0xb39f80, 0x8d7b62], alpha: 0.42, glow: 0, shape: 0, radius: 0.2 },
-  splash: { count: 26, life: [0.45, 0.95], size: [0.05, 0.09], speed: [2.2, 5], up: 1.3, spread: 0.8, gravity: -9.8, drag: 0.4, colors: [0xeaf6fb, 0xa9d2dc], alpha: 0.85, glow: 0, shape: 1, radius: 0.25 },
-  spray: { count: 16, life: [0.5, 1.2], size: [0.12, 0.7], speed: [0.9, 2.4], up: 0.7, spread: 0.8, gravity: -1.6, drag: 1.8, colors: [0xf2fafc, 0xcfe4ea], alpha: 0.36, glow: 0, shape: 0, radius: 0.3 },
-  embers: { count: 12, life: [1.2, 2.8], size: [0.045, 0.015], speed: [0.4, 1.3], up: 1.6, spread: 0.6, gravity: 0.9, drag: 0.8, colors: [0xffa040, 0xff5a1c], alpha: 1, glow: 1, shape: 3, radius: 0.3 },
-  sparks: { count: 18, life: [0.2, 0.55], size: [0.045, 0.012], speed: [3, 8], up: 0.5, spread: 0.9, gravity: -8, drag: 1.2, colors: [0xffe0a0, 0xff9a3c], alpha: 1, glow: 1, shape: 1, radius: 0.05 },
-  hit: { count: 16, life: [0.16, 0.42], size: [0.1, 0.03], speed: [2.5, 6], up: 0.3, spread: 1, gravity: -3, drag: 3, colors: [0xfff1d0, 0xff6a3a], alpha: 0.95, glow: 0.7, shape: 1, radius: 0.08 },
-  iceShards: { count: 20, life: [0.5, 1.1], size: [0.13, 0.07], speed: [2, 5.5], up: 0.9, spread: 1, gravity: -9.8, drag: 0.5, colors: [0xd6f3ff, 0x74bfe0], alpha: 0.95, glow: 0.15, shape: 2, radius: 0.2 },
-  rockDebris: { count: 18, life: [0.6, 1.3], size: [0.16, 0.1], speed: [1.8, 5], up: 0.9, spread: 1, gravity: -9.8, drag: 0.4, colors: [0x8d857a, 0x544d45], alpha: 1, glow: 0, shape: 2, radius: 0.3 },
-  flare: { count: 26, life: [0.35, 1], size: [0.18, 0.5], speed: [0.8, 3.2], up: 0.9, spread: 1, gravity: 0.6, drag: 2.2, colors: [0xff5038, 0xffb070], alpha: 0.75, glow: 0.9, shape: 3, radius: 0.1 },
-  wraithMist: { count: 12, life: [0.9, 2], size: [0.35, 1.3], speed: [0.2, 0.9], up: 0.5, spread: 1, gravity: 0.25, drag: 1.4, colors: [0xa6e6ff, 0x5f8fd0], alpha: 0.32, glow: 0.45, shape: 0, radius: 0.45 },
-  heal: { count: 18, life: [0.8, 1.6], size: [0.05, 0.09], speed: [0.3, 0.9], up: 1.8, spread: 0.7, gravity: 0.7, drag: 0.9, colors: [0xfff0a8, 0x9ff0a0], alpha: 0.95, glow: 0.9, shape: 3, radius: 0.45 },
+  snowPuff: { count: 20, life: [0.4, 1.1], size: [0.05, 0.34], speed: [0.6, 2.1], up: 0.6, spread: 1, gravity: -1.8, drag: 2.6, colors: [0xf4f8ff, 0xd5e2f2], alpha: 0.4, glow: 0, shape: 0, radius: 0.18, drops: 0.3 },
+  dust: { count: 14, life: [0.6, 1.5], size: [0.08, 0.6], speed: [0.5, 1.7], up: 0.5, spread: 1, gravity: 0.1, drag: 2.4, colors: [0xb39f80, 0x8d7b62], alpha: 0.26, glow: 0, shape: 0, radius: 0.2 },
+  splash: { count: 30, life: [0.35, 0.85], size: [0.018, 0.012], speed: [1.6, 4.4], up: 1.3, spread: 0.8, gravity: -9.8, drag: 0.4, colors: [0xf4fbff, 0xbcd8e2], alpha: 0.75, glow: 0, shape: 1, radius: 0.22 },
+  spray: { count: 34, life: [0.45, 1.15], size: [0.05, 0.42], speed: [0.9, 2.8], up: 0.75, spread: 0.85, gravity: -2.4, drag: 1.6, colors: [0xf2fafc, 0xd3e6ec], alpha: 0.085, glow: 0, shape: 0, radius: 0.35, drops: 0.72 },
+  embers: { count: 12, life: [1.4, 3.4], size: [0.022, 0.008], speed: [0.4, 1.4], up: 1.7, spread: 0.6, gravity: 0.7, drag: 0.8, colors: [0xffa040, 0xff5a1c], alpha: 1, glow: 1, shape: 3, radius: 0.22, sway: 0.28 },
+  sparks: { count: 20, life: [0.2, 0.6], size: [0.022, 0.008], speed: [3, 8], up: 0.5, spread: 0.9, gravity: -8, drag: 1.2, colors: [0xffe0a0, 0xff9a3c], alpha: 1, glow: 1, shape: 1, radius: 0.05 },
+  hit: { count: 18, life: [0.14, 0.36], size: [0.045, 0.015], speed: [2.5, 6.5], up: 0.3, spread: 1, gravity: -3, drag: 3, colors: [0xfff1d0, 0xff8a4a], alpha: 0.95, glow: 0.8, shape: 1, radius: 0.08 },
+  iceShards: { count: 24, life: [0.5, 1.1], size: [0.09, 0.05], speed: [2, 5.5], up: 0.9, spread: 1, gravity: -9.8, drag: 0.5, colors: [0xd6f3ff, 0x74bfe0], alpha: 0.9, glow: 0.15, shape: 2, radius: 0.2, drops: 0.3 },
+  rockDebris: { count: 20, life: [0.6, 1.3], size: [0.11, 0.08], speed: [1.8, 5], up: 0.9, spread: 1, gravity: -9.8, drag: 0.4, colors: [0x8d857a, 0x544d45], alpha: 1, glow: 0, shape: 2, radius: 0.3 },
+  flare: { count: 26, life: [0.35, 1], size: [0.1, 0.4], speed: [0.8, 3.2], up: 0.9, spread: 1, gravity: 0.6, drag: 2.2, colors: [0xff5038, 0xffb070], alpha: 0.6, glow: 0.9, shape: 3, radius: 0.1 },
+  wraithMist: { count: 12, life: [0.9, 2], size: [0.3, 1.2], speed: [0.2, 0.9], up: 0.5, spread: 1, gravity: 0.25, drag: 1.4, colors: [0xa6e6ff, 0x5f8fd0], alpha: 0.24, glow: 0.45, shape: 0, radius: 0.45 },
+  heal: { count: 18, life: [0.8, 1.6], size: [0.035, 0.06], speed: [0.3, 0.9], up: 1.8, spread: 0.7, gravity: 0.7, drag: 0.9, colors: [0xfff0a8, 0x9ff0a0], alpha: 0.95, glow: 0.9, shape: 3, radius: 0.45, sway: 0.12 },
+  /** The boiling front of an avalanche; call every few frames along the front with scale 2 to 5. */
+  avalanchePowder: { count: 10, life: [1.4, 3.2], size: [0.7, 2.6], speed: [1, 3.6], up: 0.9, spread: 1, gravity: 0.25, drag: 1.1, colors: [0xf6f9ff, 0xc9d8ea], alpha: 0.42, glow: 0, shape: 0, radius: 0.9, drops: 0.12 },
+  avalancheDebris: { count: 14, life: [0.8, 1.8], size: [0.13, 0.1], speed: [2.5, 6.5], up: 0.8, spread: 1, gravity: -9.8, drag: 0.25, colors: [0xeef4fb, 0xb9cbdd], alpha: 1, glow: 0, shape: 2, radius: 0.7 },
+  /** One breath in cold air: spawn at the mouth, along the face. */
+  breath: { count: 5, life: [0.7, 1.5], size: [0.03, 0.2], speed: [0.35, 0.7], up: 0.2, spread: 0.3, gravity: 0.12, drag: 1.8, colors: [0xf2f6fb, 0xdfe8f2], alpha: 0.13, glow: 0, shape: 0, radius: 0.02 },
+  footDust: { count: 5, life: [0.4, 0.9], size: [0.04, 0.26], speed: [0.3, 0.9], up: 0.5, spread: 1, gravity: -0.3, drag: 2.8, colors: [0xb8a486, 0x8d7b62], alpha: 0.2, glow: 0, shape: 0, radius: 0.08, drops: 0.25 },
+  footSnow: { count: 8, life: [0.35, 0.8], size: [0.03, 0.18], speed: [0.5, 1.6], up: 0.7, spread: 1, gravity: -4, drag: 1.8, colors: [0xf6faff, 0xdbe6f3], alpha: 0.34, glow: 0, shape: 0, radius: 0.08, drops: 0.5 },
+  hitSpark: { count: 16, life: [0.1, 0.3], size: [0.03, 0.01], speed: [4, 10], up: 0.3, spread: 0.9, gravity: -4, drag: 3.4, colors: [0xffffff, 0xffc26a], alpha: 1, glow: 0.95, shape: 1, radius: 0.04 },
+  landingDust: { count: 26, life: [0.7, 1.8], size: [0.12, 0.9], speed: [1.6, 4.2], up: 0.06, spread: 1, gravity: 0.12, drag: 2.9, colors: [0xb5a183, 0x857459], alpha: 0.26, glow: 0, shape: 0, radius: 0.35, drops: 0.15 },
+  leafFall: { count: 6, life: [3, 6.5], size: [0.04, 0.04], speed: [0.1, 0.5], up: -0.4, spread: 1, gravity: -0.12, drag: 0.7, colors: [0xb98a2e, 0x7c8a35], alpha: 1, glow: 0, shape: 4, radius: 2.2, sway: 0.5 },
+  fireflies: { count: 8, life: [3.5, 7], size: [0.02, 0.02], speed: [0.05, 0.25], up: 0.4, spread: 1, gravity: 0.01, drag: 0.6, colors: [0xd8ff7a, 0xffe27a], alpha: 1, glow: 1, shape: 5, radius: 3, sway: 0.6 },
+  snowGlint: { count: 12, life: [1.5, 3.5], size: [0.012, 0.012], speed: [0.05, 0.25], up: 0.2, spread: 1, gravity: -0.06, drag: 0.8, colors: [0xffffff, 0xcfe6ff], alpha: 1, glow: 0.8, shape: 5, radius: 2.5, sway: 0.3 },
+  smoke: { count: 1, life: [2.6, 4.6], size: [0.16, 1.05], speed: [0.5, 0.9], up: 1.8, spread: 0.2, gravity: 0.08, drag: 0.55, colors: [0x6e6a68, 0x4c4a4c], alpha: 0.1, glow: 0, shape: 0, radius: 0.08, sway: 0.18 },
 };
 
 const QUAD = new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]);
@@ -67,32 +85,41 @@ float skSprite( float shape, vec2 q, float seed ) {
 		float edge = abs( q.x ) * ( 1.1 + seed * 0.5 ) + abs( q.y ) * ( 0.75 + fract( seed * 7.0 ) * 0.6 );
 		return 1.0 - smoothstep( 0.82, 0.95, edge );
 	}
+	if ( shape > 3.5 && shape < 4.5 ) return 1.0 - smoothstep( 0.75, 0.95, abs( q.y ) + q.x * q.x * 2.6 );
 	return pow( max( 1.0 - r, 0.0 ), 1.7 );
 }
 `;
 
 const BURST_VERTEX = /* glsl */ `
+${GLOBALS_GLSL}
 attribute vec4 aStart; // position, birth time
 attribute vec4 aVelocity; // velocity, life
 attribute vec4 aColor; // rgb, alpha
 attribute vec4 aMotion; // size at birth, size at death, gravity, drag
-attribute vec4 aLook; // shape, glow, seed, unused
+attribute vec4 aLook; // shape, glow, seed, ground height
+attribute float aSway; // side to side in metres
 uniform float uTime;
 varying vec2 vQ;
 varying vec4 vColor;
 varying vec3 vLook;
 varying vec3 vRay;
+varying float vGround;
+varying vec2 vLit;
 void main() {
 	float age = uTime - aStart.w;
 	float life = age / max( aVelocity.w, 1e-3 );
 	if ( life < 0.0 || life >= 1.0 ) {
 		gl_Position = vec4( 0.0, 0.0, -2.0, 1.0 );
-		vQ = vec2( 0.0 ); vColor = vec4( 0.0 ); vLook = vec3( 0.0 ); vRay = vec3( 0.0, 0.0, 1.0 );
+		vQ = vec2( 0.0 ); vColor = vec4( 0.0 ); vLook = vec3( 0.0 ); vRay = vec3( 0.0, 0.0, 1.0 ); vGround = 0.0; vLit = vec2( 0.0 );
 		return;
 	}
 	float drag = aMotion.w;
 	float travel = ( 1.0 - exp( - drag * age ) ) / drag;
 	vec3 world = aStart.xyz + aVelocity.xyz * travel + vec3( 0.0, 0.5 * aMotion.z * age * age, 0.0 );
+	float drift = age * ( 1.3 + aLook.z ) + aLook.z * 40.0;
+	world += vec3( sin( drift ), sin( drift * 1.7 ) * 0.3, cos( drift * 0.83 ) ) * aSway * min( age, 1.0 );
+	// Falling things stop at the ground they were thrown over.
+	if ( aLook.x > 0.5 ) world.y = max( world.y, aLook.w + aMotion.y * 0.4 );
 	vec3 velocity = aVelocity.xyz * exp( - drag * age ) + vec3( 0.0, aMotion.z * age, 0.0 );
 	vec4 view = viewMatrix * vec4( world, 1.0 );
 	float size = mix( aMotion.x, aMotion.y, sqrt( life ) );
@@ -108,14 +135,20 @@ void main() {
 		float spin = aLook.z * 6.283 + age * ( aLook.x > 1.5 && aLook.x < 2.5 ? 9.0 : 0.8 ) * ( aLook.z - 0.5 );
 		offset = mat2( cos( spin ), sin( spin ), - sin( spin ), cos( spin ) ) * corner * size;
 	}
+	if ( aLook.x > 3.5 && aLook.x < 4.5 ) offset.x *= 0.25 + 0.75 * abs( sin( age * 3.1 + aLook.z * 20.0 ) );
 	view.xy += offset;
 	gl_Position = projectionMatrix * view;
 	vQ = corner;
+	// Which side of the puff faces the light, and which the sky.
+	vLit = vec2( dot( offset, normalize( ( viewMatrix * vec4( uSk[2].xyz, 0.0 ) ).xy + 1e-4 ) ), offset.y ) / max( size, 1e-3 );
+	// Height of this corner over the ground, in puff sizes: puffs dissolve where they would cut into it.
+	vGround = ( world.y + offset.x * viewMatrix[ 1 ].x + offset.y * viewMatrix[ 1 ].y - aLook.w ) / max( size * 0.7, 0.02 );
 	vColor = aColor;
 	float fadeOut = aLook.x > 1.5 && aLook.x < 2.5 ? 0.8 : 0.25;
 	vColor.a *= smoothstep( 0.0, 0.06, life ) * ( 1.0 - smoothstep( fadeOut, 1.0, life ) );
 	// No giant sprites in the lens.
 	vColor.a *= smoothstep( 0.4, 1.4, - view.z );
+	if ( aLook.x > 4.5 ) vColor.a *= pow( 0.5 + 0.5 * sin( age * ( 2.0 + aLook.z * 3.0 ) + aLook.z * 30.0 ), 3.0 );
 	vLook = aLook.xyz;
 	vRay = view.xyz * mat3( viewMatrix );
 }
@@ -140,15 +173,24 @@ varying vec2 vQ;
 varying vec4 vColor;
 varying vec3 vLook;
 varying vec3 vRay;
+varying float vGround;
+varying vec2 vLit;
 uniform vec3 uLight;
+uniform vec3 uKey;
 ${SHAPES_GLSL}
 ${PARTICLE_FOG}
 void main() {
 	float a = vColor.a * skSprite( vLook.x, vQ, vLook.z );
+	if ( vLook.x < 0.5 ) a *= smoothstep( 0.0, 1.0, vGround );
 	if ( a < 0.004 ) discard;
 	float glow = vLook.y;
 	float shade = vLook.x > 1.5 && vLook.x < 2.5 ? 0.6 + 0.5 * step( 0.0, vQ.x + vQ.y * 0.4 ) : 0.85 + 0.15 * vQ.y;
-	vec3 color = vColor.rgb * mix( uLight * shade, vec3( 2.6 ), glow );
+	vec3 light = uLight * shade;
+	if ( vLook.x < 0.5 ) light = uLight * ( 0.72 + 0.28 * vLit.y ) + uKey * 0.11 * clamp( vLit.x + ( a / max( vColor.a, 1e-3 ) - 0.5 ) * 0.6, -0.6, 1.0 );
+	// Drops and thin puffs pass light on: bright against the sun, dull with it behind the viewer.
+	float toSun = pow( max( dot( normalize( vRay ), uSk[2].xyz ), 0.0 ), 6.0 );
+	light += uKey * toSun * ( vLook.x > 0.5 && vLook.x < 1.5 ? 0.6 : 0.3 );
+	vec3 color = vColor.rgb * mix( light, vec3( 3.4 ), glow );
 	color = mix( skParticleFog( color, vRay ), color, glow );
 	// Premultiplied: glow removes the background darkening, which makes it additive.
 	gl_FragColor = vec4( color * a * uSk[6].w, a * ( 1.0 - glow ) );
@@ -216,10 +258,11 @@ void main() {
 	vec4 view = vec4( toView * local, 1.0 );
 	alpha *= smoothstep( 0.5, 1.6, - view.z );
 	view.xy += offset;
+	vec3 rightUp = vec3( offset, 0.0 ) * toView;
 	gl_Position = alpha > 0.003 ? projectionMatrix * view : vec4( 0.0, 0.0, -2.0, 1.0 );
 	vQ = corner;
 	vData = vec4( shape, alpha, aSeed.x, aSeed.y );
-	vRay = local;
+	vRay = kind < 0.05 ? local + rightUp : local;
 }
 `;
 
@@ -230,15 +273,24 @@ varying vec4 vData;
 varying vec3 vRay;
 uniform vec3 uLight;
 uniform vec3 uSun;
+uniform sampler2D tGround;
+uniform vec4 uGround;
 ${SHAPES_GLSL}
 ${PARTICLE_FOG}
 void main() {
 	float mote = step( 3.5, vData.x );
 	float a = vData.y * skSprite( min( vData.x, 3.0 ), vQ, vData.z );
+	if ( vData.x < 0.5 ) {
+		// Wisps lie on the ground and thin out before they touch it.
+		vec3 at = cameraPosition + vRay;
+		float floor_ = texture2D( tGround, ( at.xz - uGround.xy ) / uGround.z + 0.5 ).r + uGround.w;
+		float over = at.y - floor_;
+		a *= smoothstep( 0.0, 2.2, over ) * ( 1.0 - smoothstep( 5.0, 9.5, over ) );
+	}
 	if ( a < 0.003 ) discard;
 	float toSun = pow( max( dot( normalize( vRay ), uSk[2].xyz ), 0.0 ), 5.0 );
 	vec3 color = vec3( 0.93, 0.96, 1.0 ) * uLight;
-	if ( vData.x < 0.5 ) color = skFogColor( uFog, normalize( vRay ) ) * 1.12;
+	if ( vData.x < 0.5 ) color = skFogColor( uFog, normalize( vRay ) ) * 1.08 + uSun * toSun * 0.1;
 	// Motes only shine where they catch the light.
 	color = mix( color, uSun * ( 0.12 + toSun * 0.55 ) + uLight * 0.25, mote );
 	gl_FragColor = vec4( color * a * uSk[6].w, a * ( 1.0 - mote * 0.7 ) );
@@ -250,6 +302,7 @@ export class ParticleSystem {
   private readonly burstMesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   private readonly weatherMesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   private readonly attributes: THREE.InstancedBufferAttribute[] = [];
+  private readonly ground: GroundMap;
   private readonly rng = new Rng(90210);
   private capacity: number;
   private cursor = 0;
@@ -264,11 +317,14 @@ export class ParticleSystem {
     detail: THREE.IUniform<THREE.DataArrayTexture>,
     private readonly maxBursts: number,
     private readonly maxWeather: number,
+    private readonly groundAt: (x: number, z: number) => number = () => Number.NaN,
   ) {
+    this.ground = new GroundMap(groundAt);
     this.capacity = maxBursts;
     const burstGeometry = quad();
-    for (const name of ['aStart', 'aVelocity', 'aColor', 'aMotion', 'aLook']) {
-      const attribute = new THREE.InstancedBufferAttribute(new Float32Array(maxBursts * 4), 4);
+    for (const name of ['aStart', 'aVelocity', 'aColor', 'aMotion', 'aLook', 'aSway']) {
+      const width = name === 'aSway' ? 1 : 4;
+      const attribute = new THREE.InstancedBufferAttribute(new Float32Array(maxBursts * width), width);
       attribute.setUsage(THREE.DynamicDrawUsage);
       burstGeometry.setAttribute(name, attribute);
       this.attributes.push(attribute);
@@ -299,7 +355,7 @@ export class ParticleSystem {
       new THREE.ShaderMaterial({
         ...shared,
         name: 'render.bursts',
-        uniforms: { ...uniforms(), uTime: { value: 0 } },
+        uniforms: { ...uniforms(), uTime: { value: 0 }, uKey: { value: new THREE.Color() } },
         vertexShader: BURST_VERTEX,
         fragmentShader: BURST_FRAGMENT,
       }),
@@ -323,6 +379,8 @@ export class ParticleSystem {
         uniforms: {
           ...uniforms(),
           uSun: { value: new THREE.Color() },
+          tGround: this.ground.texture,
+          uGround: this.ground.place,
           uFlakeShift: { value: new THREE.Vector3() },
           uMoteShift: { value: new THREE.Vector3() },
           uMistShift: { value: new THREE.Vector3() },
@@ -356,7 +414,10 @@ export class ParticleSystem {
     const count = Math.min(Math.max(1, Math.round(opts?.count ?? spec.count)), this.capacity >> 2);
     const direction = opts?.direction;
     const rng = this.rng;
-    const [start, velocity, color, motion, look] = this.attributes;
+    const [start, velocity, color, motion, look, sway] = this.attributes;
+    // Over water the bed lies deeper: the puff may then sink to where it was spawned.
+    const bed = this.groundAt(position.x, position.z);
+    const ground = Number.isFinite(bed) && position.y - bed < 6 ? Math.max(bed, position.y - 1.6) : position.y - 1.6;
     const a = this.colorA.set(spec.colors[0]);
     const b = this.colorB.set(spec.colors[1]);
     for (let n = 0; n < count; n++) {
@@ -391,13 +452,17 @@ export class ParticleSystem {
       color.array[o + 2] = a.b + (b.b - a.b) * t;
       color.array[o + 3] = spec.alpha;
       const size = scale * rng.range(0.7, 1.3);
-      motion.array[o] = spec.size[0] * size;
-      motion.array[o + 1] = spec.size[1] * size;
-      motion.array[o + 2] = spec.gravity;
-      motion.array[o + 3] = spec.drag;
-      look.array[o] = spec.shape;
+      const drop = spec.drops !== undefined && rng.next() < spec.drops;
+      motion.array[o] = drop ? 0.014 * size : spec.size[0] * size;
+      motion.array[o + 1] = drop ? 0.01 * size : spec.size[1] * size;
+      motion.array[o + 2] = drop ? -9 : spec.gravity;
+      motion.array[o + 3] = drop ? 0.5 : spec.drag;
+      if (drop) color.array[o + 3] = 0.7;
+      look.array[o] = drop ? 1 : spec.shape;
       look.array[o + 1] = spec.glow;
       look.array[o + 2] = rng.next();
+      look.array[o + 3] = ground;
+      sway.array[slot] = drop ? 0 : (spec.sway ?? 0);
       this.lastDeath = Math.max(this.lastDeath, this.time + life);
       this.markDirty(slot);
       if (slot >= this.burstMesh.geometry.instanceCount) this.burstMesh.geometry.instanceCount = slot + 1;
@@ -413,13 +478,15 @@ export class ParticleSystem {
     }
   }
 
-  update(env: EnvironmentModel, dt: number, visible: boolean): void {
+  update(env: EnvironmentModel, dt: number, visible: boolean, camera: THREE.Vector3): void {
     this.time += dt;
+    this.ground.update(camera, visible && env.mist + env.blizzard > 0.02);
     if (this.dirtyFrom.length) {
       for (const attribute of this.attributes) {
         attribute.clearUpdateRanges();
         for (let i = 0; i < this.dirtyFrom.length; i++) {
-          attribute.addUpdateRange(this.dirtyFrom[i] * 4, (this.dirtyTo[i] - this.dirtyFrom[i] + 1) * 4);
+          const width = attribute.itemSize;
+          attribute.addUpdateRange(this.dirtyFrom[i] * width, (this.dirtyTo[i] - this.dirtyFrom[i] + 1) * width);
         }
         attribute.needsUpdate = true;
       }
@@ -471,6 +538,7 @@ export class ParticleSystem {
         env.skyTint[2] * 0.9 + env.keyColor[2] * key + 0.05,
       );
     }
+    (this.burstMesh.material.uniforms.uKey.value as THREE.Color).setRGB(env.keyColor[0] * env.keyIntensity, env.keyColor[1] * env.keyIntensity, env.keyColor[2] * env.keyIntensity);
     (weather.uSun.value as THREE.Color).setRGB(
       env.keyColor[0] * env.keyIntensity,
       env.keyColor[1] * env.keyIntensity,
@@ -479,6 +547,7 @@ export class ParticleSystem {
   }
 
   dispose(): void {
+    this.ground.dispose();
     for (const mesh of this.objects) {
       mesh.removeFromParent();
       mesh.geometry.dispose();

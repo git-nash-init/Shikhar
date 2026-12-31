@@ -161,6 +161,24 @@ export function patchShadowChunk(source: string): string {
   return source.slice(0, start) + SHADOW_FILTER + source.slice(end + PCF_END.length);
 }
 
+/**
+ * Figures at night: a thin cold rim from the moon and sky, so a dark animal reads as a
+ * shape and not as a hole. Only for plain materials (characters, creatures, props).
+ */
+const NIGHT_RIM = /* glsl */ `
+#if defined( STANDARD ) && defined( USE_FOG ) && ! defined( SK_SURFACE )
+	{
+		float skNight = uSk[7].w;
+		if ( skNight > 0.01 ) {
+			float skEdge = 1.0 - clamp( dot( geometryNormal, geometryViewDir ), 0.0, 1.0 );
+			float skUp = clamp( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).y * geometryNormal.y * 0.5 + 0.6, 0.0, 1.0 );
+			reflectedLight.indirectSpecular += skNight * uSk[6].w * skUp
+				* ( pow( skEdge, 3.0 ) * vec3( 0.10, 0.15, 0.24 ) + vec3( 0.004, 0.006, 0.010 ) );
+		}
+	}
+#endif
+`;
+
 let patched = false;
 
 export function installShaderPatches(): void {
@@ -174,6 +192,7 @@ export function installShaderPatches(): void {
   const shadow = patchShadowChunk(chunks.shadowmap_pars_fragment);
   if (shadow === chunks.shadowmap_pars_fragment) console.warn('[render] shadow filter patch did not apply; using the default filter');
   chunks.shadowmap_pars_fragment = shadow;
+  chunks.lights_fragment_end += NIGHT_RIM;
   const uniform = { value: globals };
   (THREE.UniformsLib.fog as Record<string, unknown>).uSk = uniform;
   for (const shader of Object.values(THREE.ShaderLib)) {

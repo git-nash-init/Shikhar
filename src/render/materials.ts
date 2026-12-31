@@ -80,6 +80,7 @@ const VERTEX_MAIN = /* glsl */ `
 `;
 
 const FRAGMENT_PARS = /* glsl */ `
+#define SK_SURFACE
 ${GLOBALS_GLSL}
 uniform highp sampler2DArray tDetail;
 varying vec3 vObjPos;
@@ -286,7 +287,7 @@ const TRANSMISSION = (strength: string) => /* glsl */ `
 		// Light wraps around thin blades and leaks through from behind.
 		float wrap = max( ( ndl + 0.5 ) / 2.25, 0.0 ) - max( ndl, 0.0 ) * 0.4444;
 		float behind = max( dot( geometryViewDir, - normalize( L + geometryNormal * 0.35 ) ), 0.0 );
-		float through = pow( behind, 4.0 ) * 0.9 + max( - ndl, 0.0 ) * 0.45;
+		float through = pow( behind, 5.0 ) * 2.4 + pow( behind, 2.0 ) * 0.5 + max( - ndl, 0.0 ) * 0.5;
 		vec3 leafLight = diffuseColor.rgb / max( max( diffuseColor.r, max( diffuseColor.g, diffuseColor.b ) ), 0.05 );
 		vec3 through3 = mix( diffuseColor.rgb, leafLight * leafLight * 0.24, 0.55 );
 		reflectedLight.directDiffuse += skSssAmt * shade * skKeyColor() * RECIPROCAL_PI
@@ -342,14 +343,14 @@ export const TERRAIN: SurfaceProgram = {
 	vec3 base = skHasTint ? vTint : mix( vec3( 0.12, 0.17, 0.06 ), vec3( 0.2, 0.185, 0.165 ), rock );
 	// The vertex colour already has the snow in it: take it out to see what lies below.
 	vec3 under = max( ( base - snow * vec3( 0.82, 0.87, 0.93 ) ) / ( 1.02 - snow ), vec3( 0.015 ) );
-	under = mix( under, vec3( 0.2, 0.18, 0.16 ), smoothstep( 0.6, 0.95, snow ) );
+	under = mix( under, vec3( 0.2, 0.18, 0.16 ), smoothstep( 0.12, 0.5, snow ) );
 
 	// What the ground is made of, read from the colour the world painted: green is turf,
 	// brown is earth (dark brown: needles), grey is shingle.
 	float peak = max( under.r, max( under.g, under.b ) );
 	float chroma = 1.0 - min( under.r, min( under.g, under.b ) ) / peak;
 	float green = under.g / max( under.r, 1e-3 );
-	float wTurf = smoothstep( 0.76, 0.99, green ) * smoothstep( 0.4, 0.6, chroma );
+	float wTurf = smoothstep( 0.76, 0.99, green ) * smoothstep( 0.4, 0.6, chroma ) * ( 1.0 - smoothstep( 0.25, 0.6, snow ) );
 	float wStones = max( 1.0 - smoothstep( 0.34, 0.6, chroma ), wet * 0.8 ) ;
 	wTurf *= 1.0 - wStones;
 	float earth = max( 1.0 - wTurf - wStones, 0.0 );
@@ -693,8 +694,8 @@ export function createMaterialSystem(detail: THREE.IUniform<THREE.DataArrayTextu
     },
     // A fresh, plain material per call: callers switch on vertex colours, change
     // sides or install their own onBeforeCompile, and dispose it themselves.
-    standard: (opts) =>
-      new THREE.MeshStandardMaterial({
+    standard: (opts) => {
+      const material = new THREE.MeshStandardMaterial({
         color: opts.color,
         roughness: opts.roughness ?? 0.8,
         metalness: opts.metalness ?? 0,
@@ -703,7 +704,11 @@ export function createMaterialSystem(detail: THREE.IUniform<THREE.DataArrayTextu
         transparent: opts.transparent ?? false,
         opacity: opts.opacity ?? 1,
         flatShading: opts.flatShading ?? false,
-      }),
+      });
+      // The world's campfire is two see-through glowing cones; fire.ts draws the flames instead.
+      if (opts.transparent && (opts.emissiveIntensity ?? 1) >= 2 && (opts.opacity ?? 1) >= 0.75 && opts.roughness === 1) material.visible = false;
+      return material;
+    },
   };
 
   return {

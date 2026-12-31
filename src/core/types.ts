@@ -346,7 +346,19 @@ export type ParticleKind =
   | 'rockDebris'
   | 'flare'
   | 'wraithMist'
-  | 'heal';
+  | 'heal'
+  // Added for the realism pass.
+  | 'avalanchePowder'
+  | 'avalancheDebris'
+  | 'breath'
+  | 'footDust'
+  | 'footSnow'
+  | 'hitSpark'
+  | 'landingDust'
+  | 'leafFall'
+  | 'fireflies'
+  | 'snowGlint'
+  | 'smoke';
 
 export interface RenderStats {
   drawCalls: number;
