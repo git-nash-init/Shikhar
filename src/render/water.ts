@@ -9,10 +9,11 @@
 import * as THREE from 'three';
 import { detailIndex } from './detailTextures';
 import type { MaterialSystem, SurfaceProgram } from './materials';
-import { G, globals } from './shared';
+import { G, globals, isLite } from './shared';
 
 const WATER: SurfaceProgram = {
   key: 'water',
+  glossy: true,
   vertexPars: /* glsl */ `
 attribute vec4 waterInfo;
 varying vec4 vWaterInfo;
@@ -46,6 +47,9 @@ uniform vec4 uMirror;
 	float ripple = mix( 0.16 + wind * 0.2, 0.36, river ) / ( 1.0 + dist * 0.032 );
 	vec2 slope = ( skSlope( w1 ) + skSlope( w2 ) * 0.75 ) * ripple;
 	skGrad = vec3( slope.x, 0.0, slope.y );
+	#ifdef SK_LITE
+		skTilt = slope;
+	#endif
 
 	// Glacial water: clear at the edge, milky turquoise, then deep teal.
 	vec3 shallow = vec3( 0.12, 0.24, 0.21 );
@@ -69,6 +73,7 @@ uniform vec4 uMirror;
   indirect: /* glsl */ `
 	{
 		float fresnel = 0.02 + 0.98 * pow( 1.0 - clamp( dot( geometryNormal, geometryViewDir ), 0.0, 1.0 ), 5.0 );
+		#ifndef SK_LITE
 		float onPlane = 1.0 - smoothstep( 0.25, 1.2, abs( vObjPos.y - uMirror.x ) );
 		float amount = uMirror.y * onPlane * step( 0.0, vMirror.w );
 		if ( amount > 0.0 ) {
@@ -79,6 +84,7 @@ uniform vec4 uMirror;
 			vec3 mirror = texture2D( tMirror, clamp( mirrorUv, 0.002, 0.998 ) ).rgb;
 			radiance = mix( radiance, mirror, amount * inside.x * inside.y );
 		}
+		#endif
 		// Reflections and highlights must not fade with the transparency of the water body.
 		diffuseColor.a = max( diffuseColor.a, fresnel );
 	}
@@ -214,6 +220,8 @@ export class WaterSystem {
     mesh.userData.isWater = true;
     const record: WaterRecord = { level: options.level, sphere: geometry.boundingSphere!.clone() };
     mesh.onBeforeRender = (_renderer, _scene, camera) => {
+      // The low tier spends water's fetches on its ripples, not on shadows that hardly show on it.
+      mesh.receiveShadow = !isLite();
       if (!this.collecting) return;
       this.eye.setFromMatrixPosition(camera.matrixWorld);
       const distance = Math.max(0, record.sphere.center.distanceTo(this.eye) - record.sphere.radius);

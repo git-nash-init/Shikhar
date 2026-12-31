@@ -3,13 +3,17 @@
  * that let plain materials from other modules take part (fog with height and
  * sun glow, selectable shadow filter).
  *
- * `globals` is one Float32Array behind the uniform `uSk[9]`. Built-in materials
+ * `globals` is one Float32Array behind the uniform `uSk[14]`. Built-in materials
  * clone their uniform objects but keep plain typed arrays by reference, so
  * writing the array once per frame updates every material in the scene.
  */
 import * as THREE from 'three';
+import { FOG_FUNCTIONS_GLSL, GLOBALS_GLSL } from './glsl';
+import { liteChunks } from './liteShaders';
 
-export const globals = new Float32Array(9 * 4);
+export { FOG_FUNCTIONS_GLSL, GLOBALS_GLSL };
+
+export const globals = new Float32Array(14 * 4);
 
 /** Offsets into `globals`. */
 export const G = {
@@ -29,41 +33,17 @@ export const G = {
   sky: 24,
   /** key light colour times intensity, night 0..1 */
   key: 28,
-  /** campfire position, brightness; only where the world has no light for it (low tier) */
+  /** campfire position in view space, brightness; only where the world has no light for it (low tier) */
   fire: 32,
+  /** nearest lamp or flare in view space, 1 / range squared; low tier */
+  lamp: 36,
+  /** light of the surroundings as average, upward part and part towards the sun; low tier */
+  around: 40,
+  up: 44,
+  towards: 48,
+  /** colour times brightness of the lamp */
+  lampColor: 52,
 } as const;
-
-export const GLOBALS_GLSL = /* glsl */ `
-#ifndef SK_GLOBALS
-#define SK_GLOBALS
-uniform vec4 uSk[9];
-#define skNormalAmt uSk[0].x
-#define skRoughAmt uSk[0].y
-#define skAoAmt uSk[0].z
-#define skSssAmt uSk[0].w
-#define skNoiseAmt uSk[1].x
-#define skTime uSk[1].z
-#endif
-`;
-
-/** Shared by the fog chunk and the sky so the horizon has no visible join. */
-export const FOG_FUNCTIONS_GLSL = /* glsl */ `
-#ifndef SK_FOG_FUNCTIONS
-#define SK_FOG_FUNCTIONS
-vec3 skFogColor( vec3 base, vec3 ray ) {
-	float toSun = max( dot( ray, uSk[2].xyz ), 0.0 );
-	float wide = toSun * toSun;
-	float tight = wide * wide;
-	tight *= tight;
-	vec3 glow = uSk[3].rgb * uSk[2].w * ( wide * 0.045 + tight * 0.17 );
-	#ifdef SK_UNSCALED
-		// Shaders that work in full range and scale their output themselves.
-		glow /= max( uSk[6].w, 0.01 );
-	#endif
-	return base + glow;
-}
-#endif
-`;
 
 const FOG_PARS_VERTEX = /* glsl */ `
 #ifdef USE_FOG
@@ -156,28 +136,15 @@ const PCF_START = 'vec2 texelSize = vec2( 1.0 ) / shadowMapSize;';
 const PCF_END = ') * 0.2;';
 
 /** Replaces three's noisy 5-tap disk filter. Returns the input unchanged if its shape is unknown. */
-export function patchShadowChunk(source: string): string {
+export function patchShadowChunk(source: string, filter = SHADOW_FILTER): string {
   const start = source.indexOf(PCF_START);
   const end = source.indexOf(PCF_END, start);
   if (start < 0 || end < 0) return source;
-  return source.slice(0, start) + SHADOW_FILTER + source.slice(end + PCF_END.length);
+  return source.slice(0, start) + filter + source.slice(end + PCF_END.length);
 }
 
-/** Firelight for the low tier, which has no point lights: one distance and one dot product. */
-const FIRE_LIGHT = /* glsl */ `
-#if defined( STANDARD ) && defined( USE_FOG )
-	if ( uSk[8].w > 0.0 ) {
-		vec3 skTo = uSk[8].xyz - cameraPosition - vFogRay;
-		float skFar = dot( skTo, skTo );
-		if ( skFar < 220.0 ) {
-			float skFacing = dot( normalize( ( viewMatrix * vec4( skTo, 0.0 ) ).xyz ), geometryNormal );
-			float skFall = 1.0 - skFar / 220.0;
-			reflectedLight.directDiffuse += material.diffuseColor * vec3( 1.0, 0.42, 0.12 )
-				* ( uSk[8].w * uSk[6].w * clamp( skFacing * 0.8 + 0.2, 0.0, 1.0 ) * skFall * skFall / ( skFar + 0.8 ) );
-		}
-	}
-#endif
-`;
+/** One lookup; the hardware filters 2 x 2 texels in it. */
+const SHADOW_SINGLE = '\t\t\t\tshadow = texture( shadowMap, shadowCoord.xyz );\n';
 
 /**
  * Sunlit ground throws light back up. The sky photographs know nothing of the meadow or
@@ -212,19 +179,43 @@ const NIGHT_RIM = /* glsl */ `
 `;
 
 let patched = false;
+let liteOn = false;
+let full: Record<string, string> = {};
+let lite: Record<string, string> | null = null;
+
+/** True while the low tier's lighting is in place. */
+export function isLite(): boolean {
+  return liteOn;
+}
+
+/**
+ * Swaps the lighting of every lit material between the full model and the low tier's.
+ * Only shaders built afterwards see it: the caller rebuilds what exists. Returns true
+ * when something changed.
+ */
+export function setLiteShaders(on: boolean): boolean {
+  if (!lite || on === liteOn) return false;
+  liteOn = on;
+  Object.assign(THREE.ShaderChunk, on ? lite : full);
+  return true;
+}
 
 export function installShaderPatches(): void {
   if (patched) return;
   patched = true;
   const chunks = THREE.ShaderChunk as unknown as Record<string, string>;
+  const plainShadow = chunks.shadowmap_pars_fragment;
+  lite = liteChunks(patchShadowChunk(plainShadow, SHADOW_SINGLE));
+  if (!lite) console.warn('[render] the low tier keeps the full lighting: this version of three has other shader chunks');
   chunks.fog_pars_vertex = FOG_PARS_VERTEX;
   chunks.fog_vertex = FOG_VERTEX;
   chunks.fog_pars_fragment = FOG_PARS_FRAGMENT;
   chunks.fog_fragment = FOG_FRAGMENT;
-  const shadow = patchShadowChunk(chunks.shadowmap_pars_fragment);
-  if (shadow === chunks.shadowmap_pars_fragment) console.warn('[render] shadow filter patch did not apply; using the default filter');
+  const shadow = patchShadowChunk(plainShadow);
+  if (shadow === plainShadow) console.warn('[render] shadow filter patch did not apply; using the default filter');
   chunks.shadowmap_pars_fragment = shadow;
-  chunks.lights_fragment_end += GROUND_BOUNCE + FIRE_LIGHT + NIGHT_RIM;
+  chunks.lights_fragment_end += GROUND_BOUNCE + NIGHT_RIM;
+  full = Object.fromEntries(Object.keys(lite ?? {}).map((name) => [name, chunks[name]]));
   const uniform = { value: globals };
   (THREE.UniformsLib.fog as Record<string, unknown>).uSk = uniform;
   for (const shader of Object.values(THREE.ShaderLib)) {

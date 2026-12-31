@@ -10,16 +10,21 @@
  */
 import * as THREE from 'three';
 import type { MaterialLibrary } from '../core/types';
-import { GLOBALS_GLSL, globals } from './shared';
+import { GLOBALS_GLSL, globals, isLite } from './shared';
+import { ICE_TONES, LITE, LITE_AO_BLOCK, LITE_FRAGMENT_PARS, LITE_NORMAL_BLOCK, LITE_SURFACE_BLOCK, LITE_VERTEX_MAIN, LITE_VERTEX_PARS } from './liteSurfaces';
 import { detailIndex } from './detailTextures';
 import { PHOTO_SURFACES } from './photoAssets';
 import { photoIndex, type PhotoName, type PhotoTextures } from './photoTextures';
+import type { TierConfig } from './tiers';
 
 export interface MaterialSystem {
   library: MaterialLibrary;
   /** Extends a standard material with one of the surface programs. */
   extend(material: THREE.MeshStandardMaterial, surface: SurfaceProgram): THREE.MeshStandardMaterial;
-  setCheap(cheap: boolean): void;
+  /** Switches every library material to a tier's shaders; they compile when next drawn. */
+  setSurfaces(surfaces: TierConfig['surfaces']): void;
+  /** Low tier: the reflected surroundings, only for the materials that need a real reflection. */
+  setReflections(environment: THREE.Texture | null, intensity: number): void;
   dispose(): void;
 }
 
@@ -41,7 +46,26 @@ export interface SurfaceProgram {
   indirect?: string;
   /** Runs last, on outgoingLight / diffuseColor.a. */
   final?: string;
+  /** What the low tier does instead; parts left out are taken from the program itself. */
+  lite?: Partial<SurfaceProgram>;
+  /** Mirrors the surroundings also on the low tier. */
+  glossy?: boolean;
 }
+
+const WIND = /* glsl */ `
+#ifdef SK_SWAY
+	// Travelling gusts: a slow swell plus a fast flutter, both along the wind.
+	vec3 skWind( vec3 p, float phase ) {
+		float t = uSk[5].z;
+		vec2 dir = uSk[5].xy;
+		float along = dot( p.xz, dir );
+		float gust = 0.55 + 0.45 * sin( along * 0.09 - t * 1.1 + phase );
+		float flutter = sin( along * 1.3 - t * 5.2 + phase * 3.0 ) * 0.35 + sin( t * 8.7 + phase * 5.0 + p.y * 2.0 ) * 0.15;
+		float push = uSk[4].w * gust;
+		return vec3( dir.x, -0.12, dir.y ) * push + vec3( -dir.y, 0.4, dir.x ) * flutter * push;
+	}
+#endif
+`;
 
 const VERTEX_PARS = /* glsl */ `
 ${GLOBALS_GLSL}
@@ -57,19 +81,7 @@ varying vec3 vObjPos;
 varying vec3 vObjNormal;
 varying vec3 vTint;
 varying vec4 vSurface;
-#ifdef SK_SWAY
-	// Travelling gusts: a slow swell plus a fast flutter, both along the wind.
-	vec3 skWind( vec3 p, float phase ) {
-		float t = uSk[5].z;
-		vec2 dir = uSk[5].xy;
-		float along = dot( p.xz, dir );
-		float gust = 0.55 + 0.45 * sin( along * 0.09 - t * 1.1 + phase );
-		float flutter = sin( along * 1.3 - t * 5.2 + phase * 3.0 ) * 0.35 + sin( t * 8.7 + phase * 5.0 + p.y * 2.0 ) * 0.15;
-		float push = uSk[4].w * gust;
-		return vec3( dir.x, -0.12, dir.y ) * push + vec3( -dir.y, 0.4, dir.x ) * flutter * push;
-	}
-#endif
-`;
+${WIND}`;
 
 const VERTEX_MAIN = /* glsl */ `
 	#ifdef SK_TERRAIN
@@ -334,7 +346,7 @@ const SNOW_LIGHTING = /* glsl */ `
 const scale = (name: PhotoName) => (1 / PHOTO_SURFACES[photoIndex(name)].metres).toFixed(4);
 
 export const TERRAIN: SurfaceProgram = {
-  key: 'terrain',
+  key: 'terrain', lite: LITE.terrain,
   defines: { SK_TERRAIN: 1 },
   vertexMain: /* glsl */ `
 	vec4 skWorld = modelMatrix * vec4( transformed, 1.0 );
@@ -382,6 +394,24 @@ export const TERRAIN: SurfaceProgram = {
 	float size = dist < 26.0 ? 1.0 : ( dist < 95.0 ? 0.42 : 0.16 );
 	float seam = min( abs( dist - 26.0 ) / 6.0, abs( dist - 95.0 ) / 20.0 );
 
+	#ifdef SK_CHEAP
+		// At most the two strongest soils; the rest would cost two fetches each for a hint of colour.
+		float lead = max( max( max( wTurf, wNeedles ), max( wTrail, wScree ) ), wStones );
+		float least = lead;
+		{
+			float runner = 0.0;
+			float others[ 5 ] = float[ 5 ]( wTurf, wNeedles, wTrail, wScree, wStones );
+			bool skipped = false;
+			for ( int i = 0; i < 5; i ++ ) {
+				if ( ! skipped && others[ i ] == lead ) skipped = true;
+				else runner = max( runner, others[ i ] );
+			}
+			least = max( runner, lead * 0.12 );
+		}
+	#else
+		const float least = 0.0;
+	#endif
+
 	vec3 soilCol = vec3( 0.0 );
 	vec3 soilGrad = vec3( 0.0 );
 	float soilRough = 0.0;
@@ -389,7 +419,7 @@ export const TERRAIN: SurfaceProgram = {
 	float soilHigh = 0.0;
 	float total = 0.0;
 	#define SK_SOIL( weight, layer, scale, amount ) \
-		if ( weight > 0.03 && rock < 0.97 && snow < 0.98 ) { \
+		if ( weight > 0.03 && weight >= least && rock < 0.97 && snow < 0.98 ) { \
 			SkScan s = skGround( float( layer ), p.xz, dx, dy, scale * size, turn ); \
 			float w = weight * weight * ( s.height + 0.12 ); \
 			soilCol += skTowards( s.color, layer, under, amount ) * w; \
@@ -497,7 +527,7 @@ const WRAP = (name: PhotoName, opts: { gain: readonly [number, number, number]; 
 `;
 
 const ROCK: SurfaceProgram = {
-  key: 'rock',
+  key: 'rock', lite: LITE.rock,
   surface: WRAP('boulder', {
     gain: [1, 1, 1],
     relief: 1.35,
@@ -511,13 +541,13 @@ const ROCK: SurfaceProgram = {
   }),
 };
 const STONE: SurfaceProgram = {
-  key: 'stone',
-  surface: WRAP('masonry', { gain: [1.25, 1.25, 1.25], relief: 1.1, close: 0.6 }) + 'skRough = mix( skRough, 1.0, 0.45 );',
+  key: 'stone', lite: LITE.stone,
+  surface: WRAP('masonry', { gain: [1.7, 1.66, 1.6], relief: 1.1, close: 0.6 }) + 'skRough = mix( skRough, 1.0, 0.45 );',
 };
-const BARK: SurfaceProgram = { key: 'bark', surface: WRAP('bark', { gain: [1, 1, 1], relief: 1.2 }) };
-const WOOD: SurfaceProgram = { key: 'wood', surface: WRAP('planks', { gain: [1, 1, 1], relief: 1.0 }) + 'skRough = mix( skRough, 1.0, 0.25 );' };
+const BARK: SurfaceProgram = { key: 'bark', lite: LITE.bark, surface: WRAP('bark', { gain: [1, 1, 1], relief: 1.2 }) };
+const WOOD: SurfaceProgram = { key: 'wood', lite: LITE.wood, surface: WRAP('planks', { gain: [1.35, 1.32, 1.28], relief: 1.0 }) + 'skRough = mix( skRough, 1.0, 0.25 );' };
 const SNOW: SurfaceProgram = {
-  key: 'snow',
+  key: 'snow', lite: LITE.snow,
   surface: /* glsl */ `
 	SkScan s = skProjectScan( ${photoIndex('snow')}.0, vObjPos * ${scale('snow')}, skN );
 	diffuseColor.rgb *= skTint * mix( vec3( 1.0 ), mix( vec3( 1.0 ), s.color / SK_MEAN[ ${photoIndex('snow')} ], 0.5 ), skNoiseAmt );
@@ -530,7 +560,7 @@ const SNOW: SurfaceProgram = {
   lighting: SNOW_LIGHTING,
 };
 const ICE: SurfaceProgram = {
-  key: 'ice',
+  key: 'ice', lite: LITE.ice,
   surface: /* glsl */ `
 	SkScan s = skProjectScan( ${photoIndex('boulder')}.0, vObjPos * 0.21, skN );
 	vec3 g2;
@@ -547,15 +577,16 @@ const ICE: SurfaceProgram = {
 	float cracks = smoothstep( 0.42, 0.16, s.height );
 	float white = smoothstep( 0.6, 0.95, swell.a );
 	// Thick clear ice drinks the red; air bubbles and cracks scatter it back white.
-	vec3 body = mix( vec3( 0.09, 0.24, 0.31 ), vec3( 0.26, 0.42, 0.48 ), swell.a );
-	body = mix( body, vec3( 0.45, 0.6, 0.66 ), veins * 0.5 );
-	body = mix( body, vec3( 0.68, 0.76, 0.81 ), clamp( cracks * 0.75 + white * 0.6, 0.0, 1.0 ) );
+	vec3 body = mix( SK_ICE_DEEP, SK_ICE_PALE, swell.a );
+	body = mix( body, vec3( 0.5, 0.6, 0.66 ), veins * 0.5 );
+	body = mix( body, SK_ICE_WHITE, clamp( cracks * 0.75 + white * 0.6, 0.0, 1.0 ) );
 	diffuseColor.rgb = mix( diffuseColor.rgb, body, mix( 0.35, 1.0, skNoiseAmt ) ) * skTint;
 	skRough = mix( 0.09, 0.55, clamp( cracks * 0.8 + white * 0.8 + ( s.rough - 0.85 ), 0.0, 1.0 ) );
 	skGrad = s.grad * 0.35 - g2 * 0.35;
 	skAo *= mix( 1.0, s.ao, skAoAmt * 0.4 );
   `,
-  fragmentPars: SSS_PARS,
+  fragmentPars: `${ICE_TONES}${SSS_PARS}`,
+  glossy: true,
   // Light entering the ice glows blue on the far side.
   lighting: /* glsl */ `
 	{
@@ -563,13 +594,13 @@ const ICE: SurfaceProgram = {
 		float back = pow( max( dot( geometryViewDir, - normalize( L + geometryNormal * 0.6 ) ), 0.0 ), 3.0 );
 		float wrap = max( ( dot( geometryNormal, L ) + 0.6 ) / 1.6, 0.0 );
 		reflectedLight.directDiffuse += skSssAmt * ( skKeyColor() * RECIPROCAL_PI * mix( 0.35, 1.0, SK_KEY_SHADE )
-			* vec3( 0.05, 0.3, 0.46 ) * ( back * 1.5 + wrap * 0.3 ) + uSk[6].rgb * vec3( 0.02, 0.12, 0.18 ) );
+			* SK_ICE_GLOW * ( back * 1.5 + wrap * 0.3 ) + uSk[6].rgb * SK_ICE_GLOW * 0.4 );
 	}
   `,
 };
 
 const FOLIAGE: SurfaceProgram = {
-  key: 'foliage',
+  key: 'foliage', lite: LITE.foliage,
   defines: { SK_SWAY: 1, SK_EVEN_SIDES: 1 },
   vertexMain: /* glsl */ `
 	{
@@ -600,7 +631,7 @@ const FOLIAGE: SurfaceProgram = {
 };
 
 const CLOTH: SurfaceProgram = {
-  key: 'cloth',
+  key: 'cloth', lite: LITE.cloth,
   defines: { SK_SWAY: 1 },
   vertexMain: /* glsl */ `
 	{
@@ -635,16 +666,26 @@ const CLOTH: SurfaceProgram = {
 export function createMaterialSystem(detail: THREE.IUniform<THREE.DataArrayTexture>, scans: Pick<PhotoTextures, 'color' | 'data'>): MaterialSystem {
   const cache = new Map<string, THREE.Material>();
   const extended: THREE.MeshStandardMaterial[] = [];
-  let cheap = false;
+  const glossy: THREE.MeshStandardMaterial[] = [];
+  let surfaces: TierConfig['surfaces'] = 'full';
 
-  const extend = (material: THREE.MeshStandardMaterial, program: SurfaceProgram): THREE.MeshStandardMaterial => {
+  const define = (material: THREE.MeshStandardMaterial) => {
+    const defines = material.defines!;
+    delete defines.SK_CHEAP;
+    delete defines.SK_LITE;
+    if (surfaces === 'lite') defines.SK_LITE = 1;
+    else if (surfaces === 'reduced') defines.SK_CHEAP = 1;
+  };
+
+  const extend = (material: THREE.MeshStandardMaterial, base: SurfaceProgram): THREE.MeshStandardMaterial => {
     extended.push(material);
+    if (base.glossy) glossy.push(material);
     // Shared by everything that uses the library: a module cleaning up its own
     // meshes must not throw away the compiled programs. dispose() below does.
     material.dispose = () => {};
-    material.defines = { ...material.defines, ...program.defines };
-    if (cheap) material.defines.SK_CHEAP = 1;
-    material.customProgramCacheKey = () => `shikhar:${program.key}`;
+    material.defines = { ...material.defines, ...base.defines };
+    define(material);
+    material.customProgramCacheKey = () => `shikhar:${base.key}`;
     const before = material.onBeforeCompile;
     material.onBeforeCompile = (shader, renderer) => {
       before.call(material, shader, renderer);
@@ -652,25 +693,26 @@ export function createMaterialSystem(detail: THREE.IUniform<THREE.DataArrayTextu
       shader.uniforms.tDetail = detail;
       shader.uniforms.tScanColor = scans.color;
       shader.uniforms.tScanData = scans.data;
-      if (program.uniforms) Object.assign(shader.uniforms, program.uniforms);
-      let vertex = shader.vertexShader.replace('#include <common>', `#include <common>\n${VERTEX_PARS}\n${program.vertexPars ?? ''}`);
-      if (program.defines?.SK_SWAY) {
+      if (base.uniforms) Object.assign(shader.uniforms, base.uniforms);
+      const lite = surfaces === 'lite';
+      const sways = base.defines?.SK_SWAY !== undefined;
+      // The sway belongs to the shape and runs on every tier.
+      const program: SurfaceProgram = lite && base.lite ? { ...base, fragmentPars: undefined, ...base.lite, vertexMain: `${sways ? base.vertexMain : ''}\n${base.lite.vertexMain ?? ''}` } : base;
+      const vertexPars = lite ? `${LITE_VERTEX_PARS}\n${WIND}` : VERTEX_PARS;
+      const vertexMain = `${lite ? LITE_VERTEX_MAIN : VERTEX_MAIN}\n${program.vertexMain ?? ''}`;
+      let vertex = shader.vertexShader.replace('#include <common>', `#include <common>\n${vertexPars}\n${program.vertexPars ?? ''}`);
+      if (sways) {
         // Cloth bends its normal, which has to happen before three transforms it.
         vertex = vertex
           .replace('#include <begin_vertex>', '')
-          .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n#include <begin_vertex>\n${VERTEX_MAIN}\n${program.vertexMain}`);
-      } else if (program.defines?.SK_TERRAIN) {
-        vertex = vertex.replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>\n${VERTEX_MAIN}\n${program.vertexMain}\nvObjPos = skWorld.xyz;\nvObjNormal = mat3( modelMatrix ) * objectNormal;`,
-        );
+          .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n#include <begin_vertex>\n${vertexMain}`);
       } else {
-        vertex = vertex.replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERTEX_MAIN}\n${program.vertexMain ?? ''}`);
+        const after = base.defines?.SK_TERRAIN && !lite ? 'vObjPos = skWorld.xyz;\nvObjNormal = mat3( modelMatrix ) * objectNormal;' : '';
+        vertex = vertex.replace('#include <begin_vertex>', `#include <begin_vertex>\n${vertexMain}\n${after}`);
       }
-      shader.vertexShader = vertex;
       // The surface program applies the colour attribute itself; with vertexColors
       // switched on three would multiply it in a second time. Instance colours stay.
-      shader.vertexShader = shader.vertexShader.replace(
+      shader.vertexShader = vertex.replace(
         '#include <color_vertex>',
         `#include <color_vertex>
 #if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
@@ -681,11 +723,11 @@ export function createMaterialSystem(detail: THREE.IUniform<THREE.DataArrayTextu
 #endif`,
       );
       let fragment = shader.fragmentShader
-        .replace('#include <clipping_planes_pars_fragment>', `#include <clipping_planes_pars_fragment>\n${FRAGMENT_PARS}\n${program.fragmentPars ?? ''}`)
-        .replace('#include <roughnessmap_fragment>', SURFACE_BLOCK(program.surface))
-        .replace('#include <normal_fragment_maps>', NORMAL_BLOCK)
-        .replace('#include <aomap_fragment>', AO_BLOCK);
-      if (program.defines?.SK_EVEN_SIDES) {
+        .replace('#include <clipping_planes_pars_fragment>', `#include <clipping_planes_pars_fragment>\n${lite ? LITE_FRAGMENT_PARS : FRAGMENT_PARS}\n${program.fragmentPars ?? ''}`)
+        .replace('#include <roughnessmap_fragment>', lite ? LITE_SURFACE_BLOCK(program.surface) : SURFACE_BLOCK(program.surface))
+        .replace('#include <normal_fragment_maps>', lite ? LITE_NORMAL_BLOCK : NORMAL_BLOCK)
+        .replace('#include <aomap_fragment>', lite ? LITE_AO_BLOCK : AO_BLOCK);
+      if (base.defines?.SK_EVEN_SIDES) {
         // Undo three's flip for back faces: grass and leaves carry normals of the whole
         // plant, so both sides of a blade have to be lit alike.
         fragment = fragment.replace(
@@ -756,18 +798,26 @@ export function createMaterialSystem(detail: THREE.IUniform<THREE.DataArrayTextu
   return {
     library,
     extend,
-    setCheap(next) {
-      if (next === cheap) return;
-      cheap = next;
+    setSurfaces(next) {
+      // Without the low tier's lighting in place its surfaces have nothing to stand on.
+      const wanted = next === 'lite' && !isLite() ? 'reduced' : next;
+      if (wanted === surfaces) return;
+      surfaces = wanted;
       for (const material of extended) {
-        if (cheap) material.defines!.SK_CHEAP = 1;
-        else delete material.defines!.SK_CHEAP;
+        define(material);
+        THREE.Material.prototype.dispose.call(material);
         material.needsUpdate = true;
+      }
+    },
+    setReflections(environment, intensity) {
+      for (const material of glossy) {
+        if (material.envMap !== environment) material.envMap = environment;
+        material.envMapIntensity = intensity;
       }
     },
     dispose() {
       for (const material of extended) THREE.Material.prototype.dispose.call(material);
-      extended.length = 0;
+      extended.length = glossy.length = 0;
       cache.clear();
     },
   };

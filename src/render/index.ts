@@ -2,22 +2,29 @@
  * The game's renderer: owns the WebGL context, sky, key light, materials,
  * water, particles and post chain, and decides per tier what runs.
  *
- * Frame: [environment bake step] -> [mirror pass] -> shadows + scene -> [aux
+ * Frame: [environment bake step] -> [mirror pass] -> [shadows] -> scene -> [aux
  * pass] -> composite. Brackets run only when needed.
+ *
+ * The canvas keeps the screen's resolution (up to a limit per tier); the scene is drawn at
+ * the size `AutoQuality` allows and enlarged with a sharpening filter in the composite.
  */
 import * as THREE from 'three';
 import { PERF_BUDGET } from '../core/constants';
+import { isPhoneOrTablet } from '../core/quality';
 import { REALISM_LAYERS, type EnvironmentState, type GameContext, type QualityTier, type RealismLayer, type RenderApi, type RenderStats } from '../core/types';
 import { createDetailTexture } from './detailTextures';
-import { DynamicResolution } from './dynamicResolution';
+import { updateAmbient } from './ambient';
+import { AutoQuality, internalSize, OUTPUT_BUDGET, sizeFor, type Settled } from './autoQuality';
 import { EnvironmentModel } from './environment';
 import { FireSystem } from './fire';
+import { GpuClock, RefreshWatch } from './frameClock';
 import { createMaterialSystem } from './materials';
 import { MirrorGovernor } from './mirrorGovernor';
 import { ParticleSystem } from './particles';
 import { PostChain, type BeamSource, type PostSettings } from './post';
 import { PhotoTextures } from './photoTextures';
-import { G, globals, installShaderPatches } from './shared';
+import { drawEverything, SceneCare, sortSolid } from './sceneCare';
+import { G, globals, installShaderPatches, isLite, setLiteShaders } from './shared';
 import { KeyLightSystem } from './shadows';
 import { SkySystem } from './sky';
 import { SkyPhotos } from './skyPhotos';
@@ -26,6 +33,13 @@ import { LAYER_MODES, TIERS } from './tiers';
 import { WaterSystem } from './water';
 
 const FLAT_SKY = 0x9fc4e8;
+/** Raise when a tier's cost changes much: what a device settled on before no longer holds. */
+const SETTLED_VERSION = 1;
+
+interface SavedQuality {
+  device: string;
+  settled: Settled | null;
+}
 
 export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): RenderApi {
   installShaderPatches();
@@ -33,7 +47,10 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.info.autoReset = false;
+  // Drawn when due, by the main pass only.
+  renderer.shadowMap.autoUpdate = false;
   renderer.toneMapping = THREE.NoToneMapping;
+  renderer.setOpaqueSort(sortSolid);
 
   const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
   const floatTargets =
@@ -43,6 +60,8 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
   const lightScale = floatTargets ? 1 : 0.4;
 
   const scene = new THREE.Scene();
+  // Once per frame by hand; three would do it again for the mirror.
+  scene.matrixWorldAutoUpdate = false;
   const flatBackground = new THREE.Color(FLAT_SKY).multiplyScalar(lightScale);
   const fog = new THREE.Fog(FLAT_SKY, 60, 420);
   scene.fog = fog;
@@ -61,7 +80,7 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
   const groundAt = (x: number, z: number) => ctx.world?.heightAt(x, z) ?? Number.NaN;
   const particles = new ParticleSystem(detail, TIERS.high.burstParticles, TIERS.high.ambientParticles, groundAt);
   const fire = new FireSystem(ctx);
-  const post = new PostChain(bufferType, detail);
+  const post = new PostChain(bufferType, detail, floatTargets && renderer.extensions.has('EXT_color_buffer_float'));
   const water = new WaterSystem(materials, groundAt);
   scene.add(sky.mesh);
   for (const object of particles.objects) scene.add(object);
@@ -79,15 +98,23 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
 
   let width = Math.max(1, window.innerWidth);
   let height = Math.max(1, window.innerHeight);
-  let canvasRatio = 1;
-  const resolution = new DynamicResolution(0.6, 0.1);
-  // Automated checks need the same picture every time.
+  const phone = isPhoneOrTablet();
+  const quality = new AutoQuality(phone);
+  const refresh = new RefreshWatch();
+  const gpu = new GpuClock(renderer.getContext() as WebGL2RenderingContext);
+  const care = new SceneCare();
+  /** The tier was changed and its resources still have to follow. */
+  let tierDue = true;
+  let shadowClock = 0;
+  let mirrorClock = 0;
+  let careClock = 0;
   /** Screenshots: apply every environment change at once instead of easing into it. */
   const snapEnvironment = ctx.debug.enabled && params.get('snap') === '1';
-  const dynamicResolution = params.has('dynres') ? params.get('dynres') === '1' : !ctx.debug.enabled;
+  // Automated checks need the same picture every time.
+  const measuring = params.has('dynres') ? params.get('dynres') === '1' : !ctx.debug.enabled;
   let lastFrameAt = 0;
   let contextLost = false;
-  /** Set on entering a run: build the shaders of things that are still hidden (flare, lantern, markers). */
+  /** Set while a new scene is prepared behind the loading screen. */
   let warmUp = false;
 
   let blurTarget = 0;
@@ -104,6 +131,7 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
   const shakeEuler = new THREE.Euler();
   const shakeQuaternion = new THREE.Quaternion();
   const drawingSize = new THREE.Vector2();
+  const lampAt = new THREE.Vector3();
   const moodTarget = new THREE.Vector4(0, 0, 0, 0);
   let beat = 0;
   const beamSource: BeamSource = { map: null as unknown as THREE.Texture, near: new THREE.Matrix4(), far: new THREE.Matrix4() };
@@ -112,6 +140,7 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
     occlusion: false,
     blur: 0,
     grade: true,
+    bloom: true,
     scale: lightScale,
     mood: new THREE.Vector4(0, 0, 0, 0),
     pulse: 0,
@@ -136,25 +165,45 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
   // Frame totals, and what the mirror pass cost, for the reflection governor.
   const stats: RenderStats = { drawCalls: 0, triangles: 0, geometries: 0, textures: 0, pixelRatio: 1, tier };
   const governor = new MirrorGovernor();
+  /** A mirror drawn every other frame may take twice what is left in the budget. */
+  const mirrorBudget = { drawCalls: 0, triangles: 0 };
 
   const applySize = () => {
-    canvasRatio = Math.min(window.devicePixelRatio || 1, PERF_BUDGET[tier].pixelRatioMax);
-    if (renderer.getPixelRatio() !== canvasRatio) renderer.setPixelRatio(canvasRatio);
-    renderer.setSize(width, height, false);
-    applyInternalSize();
-  };
-  const applyInternalSize = () => {
+    const ratio = window.devicePixelRatio || 1;
+    const size = internalSize(width, height, ratio, quality.budget, quality.level);
+    const output = sizeFor(width, height, ratio, OUTPUT_BUDGET[tier][phone ? 'phone' : 'desktop']);
+    // Setting the size throws the canvas' memory away even when nothing changed.
     renderer.getDrawingBufferSize(drawingSize);
-    post.resize(Math.max(1, Math.round(drawingSize.x * resolution.scale)), Math.max(1, Math.round(drawingSize.y * resolution.scale)));
+    if (Math.abs(drawingSize.x - output.width) > 1 || Math.abs(drawingSize.y - output.height) > 1) renderer.setDrawingBufferSize(width, height, output.ratio);
+    post.resize(size.width, size.height);
+    stats.pixelRatio = size.ratio;
+    stats.width = size.width;
+    stats.height = size.height;
+  };
+
+  const applyExtras = () => {
+    const less = !quality.runs('particles');
+    particles.setCapacity(config.burstParticles >> (less ? 1 : 0), config.ambientParticles >> (less ? 1 : 0), config.wisps * (less ? 0.5 : 1));
+    keyLight.setReach(quality.runs('shadows') ? 1 : 0.7);
+    post.setSamples(quality.runs('samples') ? config.samples : config.samples > 2 ? 2 : 0);
+    shadowClock = 0;
   };
 
   const applyTier = () => {
+    tierDue = false;
     config = TIERS[tier];
+    const relit = setLiteShaders(config.surfaces === 'lite');
     keyLight.configure(config.shadow);
-    materials.setCheap(config.cheapMaterials);
-    particles.setCapacity(config.burstParticles, config.ambientParticles);
-    detail.value.anisotropy = Math.min(config.anisotropy, renderer.capabilities.getMaxAnisotropy());
-    detail.value.needsUpdate = true;
+    materials.setSurfaces(config.surfaces);
+    // What is on screen already was built for the other lighting.
+    if (relit) care.rebuild(scene);
+    care.scan(scene);
+    sky.configure(config.env);
+    const anisotropy = Math.min(config.anisotropy, renderer.capabilities.getMaxAnisotropy());
+    if (detail.value.anisotropy !== anisotropy) {
+      detail.value.anisotropy = anisotropy;
+      detail.value.needsUpdate = true;
+    }
     // `procedural=1` keeps the generated surfaces and sky, to compare or to test the fallback.
     if (params.get('procedural') !== '1') {
       scans.configure(config.photo, renderer.capabilities.getMaxAnisotropy());
@@ -162,9 +211,90 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
     } else scans.configure({ ...config.photo, color: 256, data: 256 }, 1);
     post.configure(config);
     if (config.reflectionScale === 0) water.releaseTarget();
-    resolution.reset();
     governor.reset();
+    const spare = 1 + 0.25 * (config.mirrorEvery - 1);
+    mirrorBudget.drawCalls = PERF_BUDGET[tier].drawCalls * spare;
+    mirrorBudget.triangles = PERF_BUDGET[tier].triangles * spare;
+    gpu.reset();
+    applyExtras();
     applySize();
+  };
+
+  const useTier = (next: QualityTier) => {
+    tier = next;
+    stats.tier = next;
+    tierDue = true;
+    ctx.events.emit('render:tierChanged', { tier, auto: quality.auto });
+  };
+
+  // What this device settled on, so the next launch starts there.
+  let device = '';
+  const slot = () => ctx.save.module<SavedQuality>('render', { device: '', settled: null });
+  const deviceName = () => {
+    if (device) return device;
+    const gl = renderer.getContext();
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    const chip = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+    const { width: w = 0, height: h = 0 } = typeof screen === 'undefined' ? {} : screen;
+    return (device = `${SETTLED_VERSION}|${chip}|${Math.max(w, h)}x${Math.min(w, h)}`);
+  };
+  const remember = () => {
+    if (!measuring || !quality.auto) return;
+    const saved = slot();
+    const settled = quality.settled();
+    if (saved.device === deviceName() && JSON.stringify(saved.settled) === JSON.stringify(settled)) return;
+    saved.device = deviceName();
+    saved.settled = settled;
+    ctx.save.commit();
+  };
+
+  /** Feeds the last frame's timing to the governor and does what it says. Only while the game moves. */
+  const govern = () => {
+    const now = performance.now();
+    const unhurried = refresh.take();
+    const { state } = ctx.flow;
+    if (!measuring || (state !== 'run' && state !== 'camp' && state !== 'menu') || document.hidden) {
+      lastFrameAt = 0;
+      return;
+    }
+    const since = lastFrameAt;
+    lastFrameAt = now;
+    if (since === 0) {
+      quality.settle(1);
+      return;
+    }
+    timing.frameMs = now - since;
+    timing.targetMs = 1000 / (ctx.save.data.settings.fpsCap >= 60 ? 60 : 30);
+    timing.scriptMs = ctx.perf?.sample.scriptMs ?? 0;
+    timing.gpuMs = gpu.ms;
+    timing.unhurried = unhurried;
+    const change = quality.frame(timing);
+    if (change === 'none') return;
+    gpu.reset();
+    if (change === 'resolution') applySize();
+    else if (change === 'extras') applyExtras();
+    else {
+      useTier(quality.tier);
+      applyTier();
+      remember();
+    }
+  };
+  const timing = { frameMs: 0, targetMs: 33, scriptMs: 0, gpuMs: 0, unhurried: false };
+
+  /**
+   * Everything a new scene needs is compiled, uploaded and drawn once while the loading
+   * screen is still up. Costs one long frame there instead of a stutter at every first sight.
+   */
+  const prepareScene = () => {
+    if (contextLost) return;
+    warmUp = true;
+    try {
+      api.render(0);
+    } catch (error) {
+      console.warn('[render] could not prepare the scene ahead', error);
+    } finally {
+      warmUp = false;
+    }
   };
 
   const onContextLost = (event: Event) => {
@@ -173,6 +303,8 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
   };
   const onContextRestored = () => {
     contextLost = false;
+    gpu.reset(true);
+    shadowClock = 0;
     // Render-target contents are gone: bake the sky again. three re-uploads everything else.
     scans.reload();
     skyPhotos.reset();
@@ -223,7 +355,7 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
     const skyOn = running('hdriSky');
     sky.mesh.visible = skyOn;
     ambient.visible = !skyOn;
-    scene.environmentIntensity = THREE.MathUtils.lerp(1.5, 1.15, skyPhotos.light.weight);
+    scene.environmentIntensity = THREE.MathUtils.lerp(1.5, THREE.MathUtils.lerp(0.82, 1.02, THREE.MathUtils.smoothstep(env.elevation, 0.2, 0.5)), skyPhotos.light.weight);
     if (skyOn) {
       scene.background = null;
       fog.color.setRGB(env.fogColor[0] * lightScale, env.fogColor[1] * lightScale, env.fogColor[2] * lightScale);
@@ -265,9 +397,21 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
     },
     async init() {
       // A run or the camp starts in its own light instead of drifting there.
+      if (measuring) refresh.start();
       ctx.events.on('state:changed', ({ from, to }) => {
-        if (from !== 'paused' && (to === 'run' || to === 'camp' || to === 'menu')) env.snap();
-        if (from !== 'paused' && to === 'run') warmUp = true;
+        // The next scene is about to be built: the cheap moment for a tier change.
+        if (to === 'boot' && quality.takePending()) useTier(quality.tier);
+        if (to !== 'run') remember();
+        lastFrameAt = 0;
+        if (to !== 'run' && to !== 'camp' && to !== 'menu') return;
+        const size = quality.level;
+        quality.enter(to === 'run' ? 'run' : 'camp');
+        if (quality.level !== size) applySize();
+        // A resumed or revived run, or the step from menu to camp, shows what was there before.
+        if (from !== 'boot') return;
+        env.snap();
+        prepareScene();
+        env.snap();
       });
       ctx.events.on('run:started', () => env.snap());
       if (params.get('rendertest')) {
@@ -276,9 +420,19 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       }
     },
     setQuality(next) {
-      if (next === tier && post.target) return;
-      tier = next;
-      applyTier();
+      if (next === tier && quality.tier === next && post.target) return;
+      quality.setTier(next);
+      // `floor=1` shows a tier as it looks when a device cannot keep up.
+      if (ctx.debug.enabled && params.get('floor') === '1') quality.pin(99, 99);
+      useTier(next);
+    },
+    setAutoQuality(on) {
+      if (quality.auto === on) return;
+      quality.auto = on;
+      const saved = on && measuring ? slot() : null;
+      if (saved?.settled && saved.device === deviceName() && saved.settled.tier in TIERS) quality.restore(saved.settled);
+      if (quality.tier !== tier) useTier(quality.tier);
+      else ctx.events.emit('render:tierChanged', { tier, auto: on });
     },
     setLayerEnabled(layer, on) {
       if (layers.get(layer) === on) return;
@@ -296,7 +450,8 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       if (running('particles')) particles.spawn(kind, position, opts);
     },
     setMotionBlur(amount) {
-      blurTarget = THREE.MathUtils.clamp(amount, 0, 1);
+      // Only real speed blurs: a sprint or a fall. Walking and standing stay sharp.
+      blurTarget = THREE.MathUtils.smoothstep(amount, 0.6, 1);
     },
     setScreenEffect(kind, amount) {
       const value = THREE.MathUtils.clamp(Number.isFinite(amount) ? amount : 0, 0, 1);
@@ -313,19 +468,18 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       height = Math.max(1, nextHeight);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
-      applySize();
+      if (tierDue) applyTier();
+      else applySize();
     },
     render(dt) {
       if (contextLost) return;
-      if (!post.target) applyTier();
-      if (dynamicResolution && dt > 0) {
-        const now = performance.now();
-        const cap = ctx.save.data.settings.fpsCap >= 60 ? 60 : 30;
-        if (lastFrameAt > 0 && resolution.update(now - lastFrameAt, 1000 / cap)) applyInternalSize();
-        lastFrameAt = now;
-      } else lastFrameAt = 0;
+      if (!warmUp) govern();
+      if (tierDue) applyTier();
+      gpu.begin();
 
-      scans.update(renderer);
+      const { state } = ctx.flow;
+      // One upload per frame while playing: a sky picture or a file of a surface, not both.
+      if (!skyPhotos.upload(renderer)) scans.update(renderer, state === 'run');
       renderer.info.reset();
       time = (time + dt) % 3600;
       testScene?.apply(dt);
@@ -353,23 +507,40 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       sky.update(env, moonDirection, dt);
       particles.update(env, dt, running('particles'), camera.position);
       fire.update(dt, camera, smoke);
-      // The world gives the low tier no point light at its fires.
-      const firelight = tier === 'low' ? fire.glow : 0;
-      globals[G.fire] = fire.heat.at.x;
-      globals[G.fire + 1] = fire.heat.at.y + 0.9;
-      globals[G.fire + 2] = fire.heat.at.z;
+      if (warmUp || --careClock <= 0) {
+        careClock = 90;
+        care.scan(scene);
+      }
+      scene.updateMatrixWorld();
+      care.updateLamp(camera, lightScale);
+      // The world gives the low tier no point light at its fires; one built for a higher tier counts as the lamp.
+      const lit = care.lamp !== null && fire.heat.at.distanceToSquared(lampAt.setFromMatrixPosition(care.lamp.matrixWorld)) < 9;
+      const firelight = isLite() && !lit ? fire.glow : 0;
+      lampAt.copy(fire.heat.at).setY(fire.heat.at.y + 0.9).applyMatrix4(camera.matrixWorldInverse);
+      globals[G.fire] = lampAt.x;
+      globals[G.fire + 1] = lampAt.y;
+      globals[G.fire + 2] = lampAt.z;
       globals[G.fire + 3] = firelight * 8 * (0.88 + 0.08 * Math.sin(time * 11) + 0.06 * Math.sin(time * 17.3));
       // Play time may stand still during a hit stop; moods go on.
       updateMood(Math.max(dt, 1 / 120));
       if (running('hdriSky')) {
         sky.bake(renderer, env, dt, skyPhotos);
-        scene.environment = sky.environment;
-      } else scene.environment = null;
+        // The low tier's materials work the sky's light out themselves; only ice and water reflect the map.
+        scene.environment = isLite() ? null : sky.environment;
+        if (isLite()) materials.setReflections(sky.environment, scene.environmentIntensity);
+        else materials.setReflections(null, 1);
+      } else {
+        scene.environment = null;
+        materials.setReflections(null, 1);
+      }
+      updateAmbient(env, sunDirection.y, sky.hazeFalloff, sky.veil, scene.environmentIntensity, lightScale, running('hdriSky'));
 
       const target = post.target!;
       const beforeCalls = renderer.info.render.calls;
       const beforeTriangles = renderer.info.render.triangles;
-      if (running('planarReflection') && !resolution.overloaded && !governor.resting && water.wantsMirror) {
+      if (running('planarReflection') && quality.runs('mirror') && !governor.resting && water.wantsMirror) {
+        // Between two updates the old picture stays, with the matrix it was drawn with.
+        if (mirrorClock++ % config.mirrorEvery === 0) {
         const scale = config.reflectionScale;
         water.renderMirror(
           renderer,
@@ -382,6 +553,7 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
           dt,
           mirrorHidden,
         );
+        }
       } else water.disableMirror();
       const mirrorCalls = renderer.info.render.calls - beforeCalls;
       const mirrorTriangles = renderer.info.render.triangles - beforeTriangles;
@@ -389,19 +561,28 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       water.beginCollect();
       renderer.setRenderTarget(target);
       if (warmUp) {
-        warmUp = false;
         renderer.compile(scene, camera);
+        renderer.shadowMap.needsUpdate = true;
+        drawEverything(renderer, scene, camera, target);
+        renderer.setRenderTarget(target);
+        shadowClock = 0;
+      }
+      if (--shadowClock <= 0) {
+        shadowClock = config.shadowEvery + (quality.runs('shadows') ? 0 : 1);
+        renderer.shadowMap.needsUpdate = true;
       }
       renderer.clear();
       renderer.render(scene, camera);
       water.endCollect();
 
-      postSettings.shafts = running('volumetricLight') && config.shaftTaps > 0;
-      postSettings.occlusion = running('ambientOcclusion') && config.screenSpaceAO && !resolution.overloaded;
+      postSettings.shafts = running('volumetricLight') && config.shaftTaps > 0 && quality.runs('beams');
+      postSettings.occlusion = running('ambientOcclusion') && config.screenSpaceAO && quality.runs('occlusion');
+      postSettings.bloom = quality.runs('bloom');
       postSettings.blur = running('motionBlur') ? blur : 0;
       postSettings.grade = running('colorGrade');
       postSettings.beams = postSettings.shafts && config.beamSteps > 0 ? keyLight.beamSource(beamSource) : null;
       post.render(renderer, camera, env, sunDirection, postSettings, dt);
+      gpu.end();
 
       camera.position.copy(savedPosition);
       camera.quaternion.copy(savedQuaternion);
@@ -415,14 +596,16 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       stats.triangles = info.render.triangles;
       stats.geometries = info.memory.geometries;
       stats.textures = info.memory.textures;
-      governor.update(dt, stats, mirrorCalls, mirrorTriangles, PERF_BUDGET[tier]);
+      governor.update(dt, stats, mirrorCalls, mirrorTriangles, mirrorBudget);
     },
     getStats() {
-      return { ...stats, pixelRatio: canvasRatio * resolution.scale, tier };
+      return { ...stats, tier, auto: quality.auto };
     },
     dispose() {
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
+      refresh.stop();
+      care.dispose();
       water.dispose();
       particles.dispose();
       sky.dispose();

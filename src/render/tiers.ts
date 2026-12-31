@@ -24,6 +24,8 @@ export interface TierConfig {
   blurTaps: number;
   burstParticles: number;
   ambientParticles: number;
+  /** Share of the large mist sprites that is drawn. */
+  wisps: number;
   anisotropy: number;
   /** Scanned surfaces: pixels per side of the colour and of the normal/roughness/occlusion arrays. */
   photo: { color: number; data: number; anisotropy: number };
@@ -33,8 +35,18 @@ export interface TierConfig {
   beamSteps: number;
   /** Glow around fire, sun glints and bright snow: a small blurred copy of the brightest parts. */
   bloom: boolean;
-  /** One detail fetch per surface instead of two blended projections. */
-  cheapMaterials: boolean;
+  /**
+   * full: two blended projections, turned copies against repetition, grain close up.
+   * reduced: one projection and at most two soils per pixel.
+   * lite: its own shaders with a fixed small number of texture fetches (see liteShaders.ts).
+   */
+  surfaces: 'lite' | 'reduced' | 'full';
+  /** The shadow map is drawn every this many frames; its matrix stays with it, so nothing slides. */
+  shadowEvery: number;
+  /** The mirror is drawn every this many frames. */
+  mirrorEvery: number;
+  /** Face size of the reflected surroundings, their filter taps, and seconds between two refreshes. */
+  env: { size: number; taps: number; every: number };
 }
 
 export const TIERS: Record<QualityTier, TierConfig> = {
@@ -49,30 +61,38 @@ export const TIERS: Record<QualityTier, TierConfig> = {
     blurTaps: 0,
     burstParticles: 384,
     ambientParticles: 320,
+    wisps: 0.4,
     anisotropy: 1,
     photo: { color: 512, data: 256, anisotropy: 2 },
     skyWidth: 2048,
     beamSteps: 0,
     bloom: false,
-    cheapMaterials: true,
+    surfaces: 'lite',
+    shadowEvery: 2,
+    mirrorEvery: 1,
+    env: { size: 64, taps: 16, every: 4 },
   },
   medium: {
     samples: 2,
     shadow: { cascades: 1, mapSize: 2048, reach: 46, radius: 1 },
-    reflectionScale: 0.5,
+    reflectionScale: 0.34,
     reflectionFar: 120,
     auxScale: 0.25,
-    shaftTaps: 12,
+    shaftTaps: 8,
     screenSpaceAO: false,
     blurTaps: 6,
-    burstParticles: 768,
-    ambientParticles: 800,
+    burstParticles: 640,
+    ambientParticles: 640,
+    wisps: 0.6,
     anisotropy: 2,
     photo: { color: 512, data: 512, anisotropy: 4 },
     skyWidth: 2048,
-    beamSteps: 8,
+    beamSteps: 5,
     bloom: true,
-    cheapMaterials: false,
+    surfaces: 'reduced',
+    shadowEvery: 1,
+    mirrorEvery: 2,
+    env: { size: 128, taps: 32, every: 1.5 },
   },
   high: {
     samples: 4,
@@ -85,12 +105,16 @@ export const TIERS: Record<QualityTier, TierConfig> = {
     blurTaps: 8,
     burstParticles: 1536,
     ambientParticles: 1600,
+    wisps: 1,
     anisotropy: 4,
     photo: { color: 1024, data: 512, anisotropy: 8 },
     skyWidth: 4096,
     beamSteps: 14,
     bloom: true,
-    cheapMaterials: false,
+    surfaces: 'full',
+    shadowEvery: 1,
+    mirrorEvery: 1,
+    env: { size: 128, taps: 40, every: 0.7 },
   },
 };
 
