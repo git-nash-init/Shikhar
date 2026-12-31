@@ -17,12 +17,12 @@ import type { TerrainField } from './terrain';
 
 const TIERS: Record<QualityTier, Reach> = {
   low: { near: 14, mid: 40, far: 250, prop: 20, big: 1.5, keep: 0.6, melt: 0.09, shadow: 46 },
-  medium: { near: 20, mid: 62, far: 400, prop: 36, big: 2, keep: 0.9, melt: 0.12, shadow: 72 },
+  medium: { near: 18, mid: 56, far: 400, prop: 32, big: 2, keep: 0.9, melt: 0.12, shadow: 56 },
   high: { near: 30, mid: 105, far: 600, prop: 64, big: 2.6, keep: 1, melt: 0.16, shadow: 105 },
 };
 /** Too small or too low to be made out in the river. */
-const UNMIRRORED: ReadonlySet<string> = new Set(['scree', 'cairn', 'stump', 'log', 'pole', 'rope', 'juniper', 'boulderB', 'slab', 'iceBlock', 'icicles', 'drift', 'sastrugi', 'crevasse', 'snowSlab', 'snowBoulderB', 'boulderA', 'snowBoulderA', 'snowOutcrop', 'snag', 'stump']);
-/** On the weakest phones these stones borrow the shape of another, squashed to fit: one draw call for three kinds. */
+const UNMIRRORED: ReadonlySet<string> = new Set(['scree', 'cairn', 'stump', 'log', 'pole', 'rope', 'juniper', 'boulderB', 'slab', 'iceBlock', 'icicles', 'drift', 'sastrugi', 'crevasse', 'snowSlab', 'snowBoulderB', 'boulderA', 'snowBoulderA', 'snowOutcrop', 'snag', 'rhododendron', 'serac']);
+/** On phones these stones borrow the shape of another, squashed to fit: one draw call for three kinds. */
 const STAND_INS: Partial<Record<PropKind, readonly [PropKind, number]>> = {
   boulderB: ['boulderA', 0.85], slab: ['boulderA', 0.55], snowBoulderB: ['snowBoulderA', 0.85], snowSlab: ['snowBoulderA', 0.55],
 };
@@ -53,10 +53,10 @@ export class Scenery {
     this.group.name = 'scenery';
     this.group.matrixAutoUpdate = false;
     const far: { tree: FarTree; list: PropList }[] = [];
-    const low = ctx.render.tier === 'low';
+    const shared = ctx.render.tier !== 'high';
     for (const kind of PROP_KINDS) {
-      if (low && STAND_INS[kind]) continue;
-      const guests = low ? PROP_KINDS.filter((k) => STAND_INS[k]?.[0] === kind && layout.props[k].count) : [];
+      if (shared && STAND_INS[kind]) continue;
+      const guests = shared ? PROP_KINDS.filter((k) => STAND_INS[k]?.[0] === kind && layout.props[k].count) : [];
       const list = guests.length ? PropList.merged([[layout.props[kind], 1], ...guests.map((k) => [layout.props[k], STAND_INS[k]![1]] as const)]) : layout.props[kind];
       if (!list.count) continue;
       const model = library.models[kind];

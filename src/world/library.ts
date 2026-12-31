@@ -160,7 +160,7 @@ export class SceneryLibrary {
       yellow: { cell: 'yellowFlowers', height: 0.38, width: 0.5 },
       pink: { cell: 'pinkFlowers', height: 0.34, width: 0.5 },
       reeds: { cell: 'reeds', height: 1.15, width: 0.8 },
-      fern: { geometry: g(fernClump(3, low ? 5 : ctx.render.tier === 'medium' ? 6 : 8)), material: 'plant', cap: 700 },
+      fern: { geometry: g(fernClump(3, ctx.render.tier === 'high' ? 8 : 5)), material: 'plant', cap: 700 },
       litter: { geometry: g(litter(5)), material: 'plant', cap: 700 },
       crust: { geometry: g(sastrugi(11, 8, 9)), material: 'snow', cap: 260 },
       chips: { geometry: g(iceBlock(12, 0)), material: 'ice', cap: 300 },
