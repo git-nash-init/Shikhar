@@ -1,5 +1,9 @@
 # Concept checkpoint
 
+**Outcome:** the owner chose A, asked for it to be reworked (the bar under the goggles did not make sense),
+and picked **A4** (close-up, zipped collar) from the second round in `iterations/`. The kit is built from A4;
+see `README.md`. What follows is the first-round record.
+
 ![Concepts](concept-sheet.png)
 
 - **A — Summit Gaze (mascot):** a climber's hood, with the ridge ahead mirrored in their goggles.
