@@ -20,6 +20,7 @@ export class Companion {
   private side = 1;
   private moving = false;
   private still = 0;
+  private face = new THREE.Vector3();
 
   constructor(private ctx: GameContext, private materials: () => FigureMaterials) {}
 
@@ -50,9 +51,12 @@ export class Companion {
     this.rig = null;
   }
 
-  update(dt: number, hero: THREE.Vector3, heroVelocity: THREE.Vector3, facing: number, down: boolean): void {
+  update(dt: number, hero: THREE.Vector3, heroVelocity: THREE.Vector3, facing: number, down: boolean, threat: THREE.Vector3 | null = null): void {
     const rig = this.rig;
     if (!rig) return;
+    this.face.set(hero.x, hero.y + 1.5, hero.z);
+    rig.setGaze(threat ?? (this.speed < 0.25 ? this.face : null));
+    rig.setExpression(down ? 'afraid' : threat ? 'angry' : this.speed > 5.5 ? 'strained' : this.speed < 0.25 ? 'joy' : 'calm', down ? 0.6 : 0.9);
     const { world } = this.ctx;
     const p = rig.object.position;
     const heroSpeed = Math.hypot(heroVelocity.x, heroVelocity.z);
@@ -105,7 +109,6 @@ export class Companion {
     else if (this.still > (down ? 0.6 : 2.4)) rig.setClip('sit', 0.45);
     else if (rig.clip !== 'sit') rig.setClip('idle');
     rig.wag = down ? 0.02 : this.speed > 0.25 ? 0.3 : 0.65;
-    rig.lookAt = this.speed < 0.25 ? clamp(angleDelta(yaw, Math.atan2(dx, dz)), -0.8, 0.8) : 0;
     rig.update(dt);
   }
 }
