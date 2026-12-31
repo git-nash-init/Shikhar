@@ -196,3 +196,27 @@ export class TutorialProgress {
     this.index = TUTORIAL_STEPS.length;
   }
 }
+
+/**
+ * CSS rotation for the hit glow, from camera-space x (right) and z (towards the
+ * viewer) of the attacker relative to the hero: right = 0, ahead = up.
+ */
+export function hitAngle(attackerX: number, attackerZ: number, heroX: number, heroZ: number): number {
+  return Math.atan2(attackerZ - heroZ, attackerX - heroX);
+}
+
+/** Damage that trickles in every second has its own tint and must not strobe the screen. */
+export function flashesOnDamage(source: string, amount: number): boolean {
+  return amount >= 1 && source !== 'cold' && source !== 'exhaustion';
+}
+
+/**
+ * Whether a living creature gets a HUD marker. Off screen: anything alerted or
+ * within the climber's sense radius. On screen the creature speaks for itself,
+ * except a leopard still stalking, which is nearly impossible to see.
+ */
+export function wantsThreatMarker(kind: string, alerted: boolean, sensed: boolean, onScreen: boolean): boolean {
+  if (!alerted && !sensed) return false;
+  if (!onScreen) return true;
+  return !alerted && kind === 'leopard';
+}

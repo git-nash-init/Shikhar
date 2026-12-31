@@ -18,11 +18,17 @@ export class Tutorial {
   private shown: string | null = null;
   private visible: (on: boolean) => void;
 
+  private keyboard = typeof matchMedia === 'function' && matchMedia('(hover: hover) and (pointer: fine)').matches;
+
   constructor(
     private kit: Kit,
     private touch: TouchControls,
   ) {
     this.visible = classToggler(this.element, 'is-on');
+    // The key itself counts: the flask is full on a first run, so no tea is actually drunk.
+    window.addEventListener('keydown', (event) => {
+      if (event.code === 'Digit2') this.record('tea');
+    });
   }
 
   get active(): boolean {
@@ -76,8 +82,9 @@ export class Tutorial {
     this.shown = step;
     const left = kit.ctx.save.data.settings.leftHanded;
     let key = `ui.tut.${step}`;
-    if ((step === 'move' || step === 'look') && left) key += 'L';
-    if (step === 'sprint' && kit.prefs().sprintToggle) key += 'T';
+    if (this.keyboard && step !== 'meters') key += 'K';
+    else if ((step === 'move' || step === 'look') && left) key += 'L';
+    else if (step === 'sprint' && kit.prefs().sprintToggle) key += 'T';
     const card = h('div', 'sk-coach');
     card.setAttribute('role', 'status');
     card.append(
@@ -108,7 +115,7 @@ export class Tutorial {
     }
     card.append(actions);
     this.element.replaceChildren(card);
-    if (step === 'move' || step === 'look') {
+    if (!this.keyboard && (step === 'move' || step === 'look')) {
       const onLeft = (step === 'move') !== left;
       this.element.append(h('div', `sk-ghost ${onLeft ? 'is-left' : 'is-right'} is-${step}`, h('i')));
     }

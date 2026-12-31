@@ -28,6 +28,7 @@ export class TouchControls {
   private buttons = new Map<ControlId, HTMLElement>();
   private counts = new Map<string, (value: string) => void>();
   private lanternLit: (on: boolean) => void = () => {};
+  private interactShown: string | null = null;
   private empty = new Map<string, (on: boolean) => void>();
 
   onPress: (id: ControlId) => void = () => {};
@@ -70,8 +71,16 @@ export class TouchControls {
       button.append(badge);
       this.counts.set(id, textSetter(badge));
       this.empty.set(id, classToggler(button, 'is-empty'));
-      if (id === 'lantern') this.lanternLit = classToggler(button, 'is-lit');
+      if (id === 'lantern') {
+        const lit = classToggler(button, 'is-lit');
+        const name = this.kit.t('ui.act.lantern');
+        this.lanternLit = (on) => {
+          lit(on);
+          button.setAttribute('aria-label', on ? `${name} (${this.kit.t('ui.lantern.lit')})` : name);
+        };
+      }
     }
+    this.interactShown = null;
   }
 
   private button(id: ControlId, iconName: IconName, className: string): HTMLElement {
@@ -132,7 +141,8 @@ export class TouchControls {
       /* synthetic events have no active pointer */
     }
     const leftHalf = e.clientX < window.innerWidth / 2;
-    const isMove = leftHalf !== this.kit.ctx.save.data.settings.leftHanded;
+    // A mouse always looks around (walking is on the keys); a finger picks by half.
+    const isMove = e.pointerType !== 'mouse' && leftHalf !== this.kit.ctx.save.data.settings.leftHanded;
     if (isMove) {
       if (this.movePointer !== null) return;
       this.movePointer = e.pointerId;
@@ -198,5 +208,13 @@ export class TouchControls {
       this.empty.get(id)?.(count === 0 && !(id === 'lantern' && run.lanternOn));
     }
     this.lanternLit(run.lanternOn);
+    // Only offered when gameplay says there is something to do here.
+    const hint = (this.kit.ctx.gameplay as { interactHint?: string | null }).interactHint || null;
+    if (hint !== this.interactShown) {
+      this.interactShown = hint;
+      const button = this.buttons.get('interact');
+      button?.classList.toggle('is-available', hint !== null);
+      button?.setAttribute('aria-label', (hint && this.kit.name(hint)) || this.kit.t('ui.act.interact'));
+    }
   }
 }

@@ -5,7 +5,7 @@ import type { CreatureInfo, GameEvents, HazardKind } from '../core/types';
 import { classToggler, h, iconEl, styleSetter, textSetter } from './dom';
 import { icon } from './icons';
 import type { Kit } from './kit';
-import { percent, projectThreat, type ArrowPlacement, type EdgeInsets } from './logic';
+import { flashesOnDamage, hitAngle, percent, projectThreat, wantsThreatMarker, type ArrowPlacement, type EdgeInsets } from './logic';
 
 const ARROWS = 6;
 const INSETS: EdgeInsets = { left: 30, right: 30, top: 78, bottom: 84 };
@@ -35,6 +35,8 @@ export class Hud {
   private tickKey = '';
   private biome: (value: string) => void;
   private stones: (value: string) => void;
+  private rope = h('div', 'sk-chip sk-rope', iconEl('rope'));
+  private ropeShow: (on: boolean) => void;
   private pause: HTMLButtonElement;
   private boss = h('div', 'sk-boss');
   private bossName: (value: string) => void;
@@ -92,10 +94,12 @@ export class Hud {
     this.bossFill = styleSetter(bossFill, 'transform');
     this.bossShow = classToggler(this.boss, 'is-on');
 
+    this.ropeShow = classToggler(this.rope, 'is-on');
+    this.rope.setAttribute('role', 'img');
     this.element.append(
       h('div', 'sk-meters', healthRow, warmthRow, staminaRow),
       progress,
-      h('div', 'sk-hud-right', h('div', 'sk-chip sk-stones', iconEl('stone'), stones), this.pause),
+      h('div', 'sk-hud-right', this.rope, h('div', 'sk-chip sk-stones', iconEl('stone'), stones), this.pause),
       this.boss,
       this.banner,
     );
@@ -128,6 +132,7 @@ export class Hud {
     this.meters.warmth.label.setAttribute('aria-label', t('ui.hud.warmth'));
     this.meters.stamina.label.setAttribute('aria-label', t('ui.hud.stamina'));
     this.pause.setAttribute('aria-label', t('ui.hud.pause'));
+    this.rope.setAttribute('aria-label', t('ui.hud.rope'));
     this.tickKey = '';
   }
 
@@ -142,6 +147,7 @@ export class Hud {
     this.pendingStage = null;
     this.tickKey = '';
     this.bossShow(false);
+    this.ropeShow(false);
     for (const arrow of this.arrows) arrow.show(false);
     this.frost('0');
   }
@@ -151,8 +157,8 @@ export class Hud {
   }
 
   onDamage(event: GameEvents['player:damaged']): void {
-    // Cold drains in tiny steps every frame; the frost tint already says so.
-    if (event.amount < 1) return;
+    // Cold drains second by second; the frost tint already says so.
+    if (!flashesOnDamage(event.source, event.amount)) return;
     const now = performance.now();
     if (now - this.lastHit < 120) return;
     this.lastHit = now;
@@ -161,9 +167,12 @@ export class Hud {
     if (!event.from) return;
     const camera = this.kit.ctx.render.camera;
     camera.updateMatrixWorld();
+    // Measured from the hero, not the camera: something between the two is behind.
+    const hero = this.camera.copy(this.kit.ctx.player.position).applyMatrix4(camera.matrixWorldInverse);
+    const heroX = hero.x;
+    const heroZ = hero.z;
     const local = this.camera.copy(event.from).applyMatrix4(camera.matrixWorldInverse);
-    // Screen direction of the attacker: right of us, ahead (up) or behind (down).
-    const angle = Math.atan2(local.z, local.x);
+    const angle = hitAngle(local.x, local.z, heroX, heroZ);
     this.direction.style.setProperty('--angle', `${angle}rad`);
     this.restart(this.direction);
   }
@@ -222,6 +231,7 @@ export class Hud {
     const stage = plan.stages[passed];
     if (stage) this.biome(this.kit.name(`biome.${stage.biome}.name`, stage.biome));
     this.stones(this.kit.num(run.stones));
+    this.ropeShow(run.tools.rope > 0);
 
     if (this.pendingStage !== null) {
       const index = this.pendingStage;
@@ -257,24 +267,26 @@ export class Hud {
     const list = ctx.creatures.list();
     let used = 0;
     let boss: CreatureInfo | null = null;
-    for (let i = 0; i < list.length; i++) {
-      const c = list[i];
-      if (c.health <= 0) continue;
-      if (c.boss && c.alerted) boss = c;
-      if (used >= ARROWS) continue;
-      const dx = c.position.x - hero.x;
-      const dz = c.position.z - hero.z;
-      const near = dx * dx + dz * dz <= senseRadius * senseRadius;
-      if (!c.alerted && !near) continue;
-      const p = this.project(c.position);
-      // On screen the creature speaks for itself, unless it is only sensed (hidden).
-      if (p.onScreen && c.alerted) continue;
-      const arrow = this.arrows[used++];
-      arrow.move(`translate(${Math.round(p.x)}px, ${Math.round(p.y) - (p.onScreen ? 28 : 0)}px)`);
-      arrow.turn(`rotate(${(p.onScreen ? Math.PI / 2 : p.angle).toFixed(2)}rad)`);
-      arrow.sensed(!c.alerted);
-      arrow.boss(c.boss);
-      arrow.show(true);
+    // Alerted creatures claim the arrows first; merely sensed ones take what is left.
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i];
+        if (c.health <= 0 || c.alerted !== (pass === 0)) continue;
+        if (c.boss && c.alerted) boss = c;
+        if (used >= ARROWS) continue;
+        const dx = c.position.x - hero.x;
+        const dz = c.position.z - hero.z;
+        const sensed = dx * dx + dz * dz <= senseRadius * senseRadius;
+        if (!c.alerted && !sensed) continue;
+        const p = this.project(c.position);
+        if (!wantsThreatMarker(c.kind, c.alerted, sensed, p.onScreen)) continue;
+        const arrow = this.arrows[used++];
+        arrow.move(`translate(${Math.round(p.x)}px, ${Math.round(p.y) - (p.onScreen ? 28 : 0)}px)`);
+        arrow.turn(`rotate(${(p.onScreen ? Math.PI / 2 : p.angle).toFixed(2)}rad)`);
+        arrow.sensed(!c.alerted);
+        arrow.boss(c.boss);
+        arrow.show(true);
+      }
     }
     for (let i = used; i < ARROWS; i++) this.arrows[i].show(false);
     this.bossShow(boss !== null);

@@ -362,6 +362,8 @@
 .sk-biome-name { font-size: 12px; font-weight: 600; padding: 0 10px; border-radius: 9px; background: rgba(12, 18, 26, 0.68); white-space: nowrap; }
 
 .sk-hud-right { position: absolute; top: calc(8px + var(--sat)); right: calc(10px + var(--sar)); display: flex; align-items: center; gap: 10px; }
+.sk-rope { display: none; padding-inline: 10px; }
+.sk-rope.is-on { display: flex; }
 .sk-pause-btn { background: rgba(12, 18, 26, 0.7); }
 
 .sk-boss { position: absolute; left: 50%; top: calc(50px + var(--sat)); transform: translateX(-50%); width: clamp(180px, 34vw, 340px); display: none; flex-direction: column; align-items: center; gap: 3px; text-shadow: 0 1px 4px #000; }
@@ -438,7 +440,8 @@
 .sk-dodge { right: 110px; bottom: 14px; }
 .sk-jump { right: 96px; bottom: 86px; }
 .sk-sprint { right: 18px; bottom: 114px; }
-.sk-interact { width: 48px; height: 48px; right: 94px; bottom: 160px; }
+.sk-interact { width: 48px; height: 48px; right: 94px; bottom: 160px; display: none; }
+.sk-interact.is-available { display: flex; }
 .sk-interact .sk-icon { width: 22px; height: 22px; }
 .sk-tools { position: absolute; left: 50%; bottom: calc(10px + var(--sab)); transform: translateX(-50%); display: flex; gap: 10px; }
 .sk-tool { position: relative; width: 52px; height: 52px; border-radius: 14px; }
@@ -457,6 +460,8 @@
 .sk-tutorial { display: none; }
 .sk[data-state='run'] .sk-tutorial.is-on { display: block; }
 .sk-coach { position: absolute; left: 50%; top: calc(34px + var(--sat)); transform: translateX(-50%); width: min(360px, 46vw); display: flex; flex-direction: column; gap: 0; padding: 5px 12px 2px; font-size: 13px; border-radius: 14px; background: rgba(240, 232, 213, 0.96); color: var(--ink); border: 1px solid var(--gold); text-align: center; animation: sk-in 200ms ease both; }
+/* The boss bar keeps its place: the card drops below it. */
+.sk-hud:has(.sk-boss.is-on) ~ .sk-tutorial .sk-coach { top: calc(92px + var(--sat)); }
 .sk-coach small { color: var(--ink-soft); }
 .sk-coach p { font-weight: 600; }
 .sk-coach ul { list-style: none; text-align: left; font-size: 13px; display: flex; flex-direction: column; gap: 3px; }
