@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { getCharacterDef } from '../core/constants';
 import { clamp } from '../core/noise';
-import { hash32 } from '../core/rng';
+import { Rng, hash32 } from '../core/rng';
 import type {
   CharacterId,
   DamageSource,
@@ -18,18 +18,22 @@ import type {
   RunPlan,
   RunResult,
   RunStatus,
+  SetPieceKind,
 } from '../core/types';
 import { BOSS_STONES, CREATURE_STONES, TOOLS, VITALS, isNatural } from './balance';
 import { HazardField } from './hazards';
-import type { HazardWorld } from './hazards/hazard';
 import { downstream, pushAlong } from './hazards/traps';
 import { ItemField } from './items';
 import { findShrine, planLayout, planTestLayout, type RunLayout } from './layout';
 import { createMeta } from './meta';
 import { buildRunPlan, dailySeed, dayKeyUtc } from './plan';
 import { bankRun } from './scoring';
+import { SetPieces } from './setPieces';
+import type { PieceWorld } from './setPieces/piece';
+import { BIOMES, placeSetPiece } from './setPieces/plan';
 import { Spawner } from './spawner';
 import { registerStrings } from './strings';
+import { Thrill } from './thrill';
 import { ToolEffects } from './toolEffects';
 import { upgradeEffects, type UpgradeEffects } from './upgrades';
 import { fallDamage, mercyAfter, resolveDamage, spendStamina, stepStamina, warmthLoss, type StaminaState } from './vitals';
@@ -66,6 +70,9 @@ export function createGameplay(ctx: GameContext): GameplayApi {
   let weatherCheck = 0;
   let safeTimer = 0;
   let hazardTest = false;
+  let pieceTest: SetPieceKind | null = null;
+  /** The shrine stays shut for a moment after its keeper falls, so the fall can be seen. */
+  let shrineShutUntil = 0;
   const stamina: StaminaState = { delay: 0 };
   const usedFires = new Set<number>();
   const shrine = { x: 0, z: 0, radius: 8, known: false };
@@ -81,6 +88,8 @@ export function createGameplay(ctx: GameContext): GameplayApi {
   let hazards: HazardField | null = null;
   let items: ItemField | null = null;
   let tools: ToolEffects | null = null;
+  let pieces: SetPieces | null = null;
+  let thrill: Thrill | null = null;
   const spawner = new Spawner(ctx);
   const root = new THREE.Group();
   root.name = 'gameplay';
@@ -143,7 +152,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
   };
 
   /** Falls hurt; a fatal one is forgiven once per run when the hero carries a rope. */
-  const applyFall = (amount: number, source: DamageSource, exit: THREE.Vector3 | null): void => {
+  const applyFall = (amount: number, source: DamageSource, exit: THREE.Vector3 | null, seconds = 0.6): void => {
     if (!run || run.down) return;
     const protectedNow = ctx.debug.god || now() < shieldUntil;
     const fatal = amount * (isNatural(source) ? 1 : 1 - effects.armour) >= ctx.vitals.health;
@@ -158,7 +167,9 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       return;
     }
     applyDamage(amount, source);
-    if (exit) startPull(exit, 0.6);
+    if (exit && !run.down) startPull(exit, seconds);
+    // Room to get up and away before anything else may bite.
+    if (exit) shieldUntil = Math.max(shieldUntil, now() + seconds + VITALS.fallGrace);
   };
 
   // ------------------------------------------------------------- tools
@@ -293,8 +304,12 @@ export function createGameplay(ctx: GameContext): GameplayApi {
 
   // ------------------------------------------------------------- obstacles
 
-  const hazardWorld: HazardWorld = {
+  const hazardWorld: PieceWorld = {
     ctx,
+    get hazards() {
+      return hazards;
+    },
+    brush: (source, position) => thrill?.brush(source, position),
     get visuals() {
       return visuals!;
     },
@@ -321,6 +336,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
   const removeObjects = () => {
     hazards?.clear();
     items?.clear();
+    pieces?.clear();
     marks?.clear();
     tools?.end();
     spawner.clear();
@@ -423,10 +439,17 @@ export function createGameplay(ctx: GameContext): GameplayApi {
   /** The yeti of the pass keeps the shrine for as long as it stands near it. */
   const guarded = (): boolean => {
     if (ctx.debug.god || !shrine.known) return false;
+    if (now() < shrineShutUntil) return true;
     for (const c of ctx.creatures.list()) {
       if (c.boss && Math.hypot(c.position.x - shrine.x, c.position.z - shrine.z) < 34) return true;
     }
     return false;
+  };
+
+  /** The edges darken a little while the keeper of the pass is hunting the hero. */
+  const bossNear = (): number => {
+    for (const c of ctx.creatures.list()) if (c.boss && c.alerted) return 0.35;
+    return 0;
   };
 
   const updateProgress = (dt: number) => {
@@ -453,7 +476,9 @@ export function createGameplay(ctx: GameContext): GameplayApi {
     const reached = shrine.known
       ? Math.hypot(p.x - shrine.x, p.z - shrine.z) <= shrine.radius || p.z >= plan.length - 1.5
       : p.z >= plan.length - 10;
-    if (!summitSent && reached && guarded()) toast('toast.guarded', 5);
+    if (!summitSent && reached && guarded()) {
+      if (now() >= shrineShutUntil) toast('toast.guarded', 5);
+    }
     else if (!summitSent && reached) {
       summitSent = true;
       run.distance = plan.length;
@@ -490,6 +515,8 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       v.warmth = v.maxWarmth;
       v.stamina = v.maxStamina;
       cause = undefined;
+      shrineShutUntil = 0;
+      thrill?.begin();
       summitSent = false;
       ropeUsed = false;
       coldWarned = false;
@@ -527,7 +554,21 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       ctx.creatures.setLantern(false, TOOLS.lanternRadius);
 
       layout = hazardTest ? planTestLayout(plan, ctx.world) : planLayout(plan, ctx.world, { hasJournalPage: page !== null });
+      if (pieceTest) {
+        // Development: the one asked for, in the first stage that has a place for it.
+        layout.encounters = layout.encounters.filter((e) => e.boss);
+        layout.setPieces = [];
+        for (const stage of plan.stages) {
+          if (!BIOMES[pieceTest].includes(stage.biome)) continue;
+          const placed = placeSetPiece(ctx.world, pieceTest, stage, stage.index === plan.stages.length - 1, new Rng(plan.seed), true);
+          if (!placed) continue;
+          layout.setPieces.push(placed);
+          layout.hazards = layout.hazards.filter((h) => h.onFeature || h.z < placed.z - 20 || h.z > placed.end + 30);
+          break;
+        }
+      }
       hazards?.build(layout.hazards);
+      pieces?.begin(layout.setPieces);
       items?.build(layout.items);
       tools?.begin();
       spawner.begin(layout.encounters);
@@ -566,7 +607,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
     finalizeRun(outcome) {
       if (!run) return emptyResult(outcome, ctx.save.data.selectedCharacter);
       setLantern(false);
-      const result = bankRun(ctx.save.data, run, outcome, { cause, stoneBonus: effects.stoneBonus, dayKey: dayKeyUtc() });
+      const result = bankRun(ctx.save.data, run, outcome, { cause, stoneBonus: effects.stoneBonus, dayKey: dayKeyUtc(), thrill: thrill?.score });
       ctx.save.commit();
       run = null;
       removeObjects();
@@ -583,9 +624,32 @@ export function createGameplay(ctx: GameContext): GameplayApi {
     init() {
       registerStrings(ctx.i18n);
       hazardTest = typeof location !== 'undefined' && new URLSearchParams(location.search).get('hazardtest') === '1';
+      pieceTest = typeof location !== 'undefined' ? (new URLSearchParams(location.search).get('setpiece') as SetPieceKind | null) : null;
       visuals = new Visuals();
       marks = new WarningMarks(visuals);
       hazards = new HazardField(hazardWorld);
+      thrill = new Thrill(ctx, {
+        get playing() {
+          return run !== null && !run.down && ctx.flow.state === 'run';
+        },
+        giveStamina(amount) {
+          ctx.vitals.stamina = Math.min(ctx.vitals.maxStamina, ctx.vitals.stamina + amount);
+        },
+        shield(seconds) {
+          shieldUntil = Math.max(shieldUntil, now() + seconds);
+        },
+      });
+      pieces = new SetPieces(hazardWorld, {
+        started(plan) {
+          // The rush of it: nobody meets a set piece out of breath.
+          ctx.vitals.stamina = Math.max(ctx.vitals.stamina, ctx.vitals.maxStamina * 0.85);
+          toastQuiet = 0;
+          toast(`hazard.setPiece.${plan.kind}.hint`, 3);
+        },
+        ended(_plan, survived) {
+          if (survived) thrill?.survived();
+        },
+      });
       items = new ItemField(ctx, visuals, {
         get magnet() {
           return effects.magnet;
@@ -596,7 +660,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
         collect,
       });
       tools = new ToolEffects(ctx, visuals);
-      root.add(hazards.root, items.root, marks.mesh, tools.root);
+      root.add(hazards.root, pieces.root, items.root, marks.mesh, tools.root);
       ctx.render.scene.add(root);
 
       const { events } = ctx;
@@ -606,7 +670,8 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       events.on('player:attack', (attack) => {
         if (!run || run.down) return;
         spend(VITALS.staminaAttack);
-        ctx.creatures.damageInArc(attack.origin, attack.direction, attack.range, attack.arc, attack.damage * effects.axeDamage);
+        thrill?.axe(attack.origin, attack.direction, (factor) =>
+          ctx.creatures.damageInArc(attack.origin, attack.direction, attack.range, attack.arc, attack.damage * effects.axeDamage * factor));
       });
       events.on('player:dodge', () => spend(VITALS.staminaDodge));
       events.on('player:jump', () => spend(VITALS.staminaJump));
@@ -628,14 +693,21 @@ export function createGameplay(ctx: GameContext): GameplayApi {
         const value = boss ? BOSS_STONES : CREATURE_STONES[kind];
         if (!items?.drop(position, value)) run.stones += Math.floor(value * effects.stoneBonus);
       });
+      events.on('thrill:cinematic', ({ kind, seconds }) => {
+        if (!run || kind !== 'bossDown') return;
+        shrineShutUntil = now() + seconds;
+        toast('toast.shrineOpen', 4);
+      });
       events.on('hazard:triggered', ({ kind }) => {
+        // A set piece brings its own words.
+        if (pieces?.current) return;
         if (kind === 'avalanche') toast('toast.avalanche', 3);
         else if (kind === 'riverCurrent') toast('toast.current', 3);
       });
 
       if (ctx.debug.enabled && typeof window !== 'undefined') {
         (window as unknown as Record<string, unknown>).__shikharGameplay = {
-          root, hazards, items, marks, pull,
+          root, hazards, items, marks, pull, pieces, thrill,
           get layout() {
             return layout;
           },
@@ -643,8 +715,12 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       }
     },
     update(dt) {
-      if (!layout) return;
       const playing = run !== null && !run.down && ctx.flow.state === 'run';
+      if (thrill) {
+        thrill.danger = Math.max(pieces?.danger ?? 0, playing ? bossNear() : 0);
+        thrill.show(playing);
+      }
+      if (!layout) return;
       updatePull(dt);
       if (playing) {
         readTools();
@@ -655,6 +731,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       }
       // Rocks keep rolling and items keep turning while the hero is down.
       hazards?.update(dt);
+      pieces?.update(dt);
       items?.update(dt);
       marks?.update(dt);
       tools?.update(dt, run?.lanternOn ?? false);

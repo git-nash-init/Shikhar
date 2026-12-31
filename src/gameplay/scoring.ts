@@ -6,8 +6,8 @@ import { REWARD } from './balance';
 
 type ScoredRun = Pick<RunStatus, 'plan' | 'distance' | 'kills' | 'relics' | 'elapsed' | 'revivesUsed'>;
 
-export function computeScore(run: ScoredRun, outcome: RunOutcome): number {
-  let score = Math.max(0, run.distance) + run.kills * REWARD.scoreKill + run.relics * REWARD.scoreRelic;
+export function computeScore(run: ScoredRun, outcome: RunOutcome, thrill = 0): number {
+  let score = Math.max(0, run.distance) + Math.max(0, thrill) + run.kills * REWARD.scoreKill + run.relics * REWARD.scoreRelic;
   if (outcome === 'summit') {
     const par = run.plan.length / REWARD.parSpeed;
     score += REWARD.scoreSummit * (1 + run.plan.difficulty);
@@ -33,10 +33,10 @@ export function bankRun(
   data: SaveData,
   run: RunStatus,
   outcome: RunOutcome,
-  opts: { cause?: DamageSource; stoneBonus: number; dayKey: string },
+  opts: { cause?: DamageSource; stoneBonus: number; dayKey: string; /** Points from close calls, chains and set pieces. */ thrill?: number },
 ): RunResult {
   const { plan } = run;
-  const score = computeScore(run, outcome);
+  const score = computeScore(run, outcome, opts.thrill);
   const stones = computeStones(run, outcome, opts.stoneBonus);
   const previousBest = data.stats.bestScore[plan.routeId] ?? 0;
   const counts = outcome !== 'abandoned';

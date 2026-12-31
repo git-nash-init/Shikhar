@@ -58,6 +58,13 @@ const en: StringTable = {
   'toast.avalanche': 'Avalanche! Run clear or get behind a boulder!',
   'toast.current': 'The current is strong here!',
   'toast.guarded': 'The yeti guards the shrine. Bring it down first!',
+  'hazard.setPiece.avalancheChase.hint': 'Avalanche! Run for the flags and get behind the rocks!',
+  'hazard.setPiece.stampede.hint': 'Stampede! Get well off the trail!',
+  'hazard.setPiece.bridgeCollapse.hint': 'The bridge is going! Do not stop!',
+  'hazard.setPiece.rockslide.hint': 'Rockslide! Watch the beat, cross between the boulders!',
+  'hazard.setPiece.iceBreakup.hint': 'The ice is breaking up! Keep moving and jump the gaps!',
+  'hazard.setPiece.blizzardFront.hint': 'Whiteout! Find shelter from the wind!',
+  'toast.shrineOpen': 'The guardian of the pass has fallen. The shrine is open.',
   'interact.rest': 'Rest',
 };
 
@@ -119,6 +126,13 @@ const hi: StringTable = {
   'toast.avalanche': 'हिमस्खलन! दूर भागें या चट्टान के पीछे छिपें!',
   'toast.current': 'यहाँ बहाव बहुत तेज़ है!',
   'toast.guarded': 'हिममानव मंदिर की रखवाली कर रहा है। पहले उसे हराएँ!',
+  'hazard.setPiece.avalancheChase.hint': 'हिमस्खलन! झंडियों की ओर भागें और चट्टानों के पीछे छिपें!',
+  'hazard.setPiece.stampede.hint': 'भगदड़! रास्ते से दूर हट जाएँ!',
+  'hazard.setPiece.bridgeCollapse.hint': 'पुल टूट रहा है! रुकिए मत!',
+  'hazard.setPiece.rockslide.hint': 'चट्टानें गिर रही हैं! लय देखें और बीच से निकलें!',
+  'hazard.setPiece.iceBreakup.hint': 'बर्फ़ टूट रही है! चलते रहें और दरारें कूदकर पार करें!',
+  'hazard.setPiece.blizzardFront.hint': 'बर्फ़ीला तूफ़ान! हवा से बचने की जगह ढूँढ़ें!',
+  'toast.shrineOpen': 'दर्रे का रखवाला गिर गया। मंदिर का रास्ता खुला है।',
   'interact.rest': 'आराम करें',
 };
 

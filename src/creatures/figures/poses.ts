@@ -32,6 +32,8 @@ class Motion {
   dead = 0;
   /** Trembling effort at the top of a wind-up. */
   strain = 0;
+  /** Smoothed turning, about -1..1. */
+  bend = 0;
   private lastHeading = 0;
 
   read(c: Creature, dt: number, stride: (speed: number, run: number) => number): void {
@@ -57,7 +59,9 @@ class Motion {
     } else if (c.state === 'stagger') this.rate = 18;
     this.dead = c.state === 'dead' ? t : 0;
 
-    const turned = Math.abs(wrapAngle(c.heading - this.lastHeading)) / Math.max(dt, 1e-3);
+    const turn = wrapAngle(c.heading - this.lastHeading) / Math.max(dt, 1e-3);
+    const turned = Math.abs(turn);
+    this.bend += (clamp(turn * 0.16, -0.5, 0.5) - this.bend) * Math.min(1, dt * 7);
     this.lastHeading = c.heading;
     const moving = c.state === 'travel' || c.state === 'dead' ? 0 : Math.max(c.speed, Math.min(0.9, turned * 0.45));
     this.speed += (moving - this.speed) * Math.min(1, dt * 10);
@@ -154,6 +158,32 @@ export function animateQuadruped(rig: Rig, kind: 'wolf' | 'leopard' | 'bear' | '
       rig.add(tail1, -0.12 * run, Math.sin(a * 1.6 + c.id) * style.tail, 0);
       rig.add(tail2, -0.1 * run, Math.sin(a * 1.6 + c.id - 0.8) * style.tail * 1.1, 0);
       rig.add(tail3, 0, Math.sin(a * 1.6 + c.id - 1.6) * style.tail * 1.2, 0);
+
+      // Turning: the head leads, the spine bends into it, the tail swings out.
+      rig.add(spine, 0, m.bend * 0.5, 0);
+      rig.add(chest, 0, m.bend * 0.4, -m.bend * 0.25 * (0.4 + run));
+      rig.add(neck, 0, m.bend * 0.6, 0);
+      rig.add(tail1, 0, -m.bend * 0.9, 0);
+      if (!c.alerted && c.state !== 'warn' && kind !== 'yak') {
+        // Idle life: nose to the ground, a shake of the head, a listening pause.
+        const mood = Math.sin(a * 0.41 + c.id * 2.3);
+        const sniff = smooth((mood - 0.25) * 3) * (1 - run);
+        rig.add(neck, 0.62 * sniff, Math.sin(a * 1.1) * 0.18 * sniff, 0);
+        rig.add(head, 0.22 * sniff + Math.sin(a * 13) * 0.02 * sniff, 0, 0);
+        const shake = Math.max(0, Math.sin(a * 0.67 + c.id)) ** 40;
+        rig.add(head, 0, 0, Math.sin(a * 34) * 0.22 * shake);
+        rig.add(neck, 0, 0, Math.sin(a * 34 - 0.6) * 0.1 * shake);
+        const listen = smooth((-mood - 0.6) * 4);
+        rig.add(neck, -0.2 * listen, 0, 0);
+        rig.add(head, 0.08 * listen, 0, 0.16 * listen * side);
+      }
+      if (c.state === 'recover' && kind !== 'yak') {
+        // Lands heavily and gathers itself.
+        const sink = Math.sin(Math.PI * clamp(c.stateTime / Math.max(0.01, c.stateSpan) * 1.6, 0, 1));
+        rig.gy -= height * 0.13 * sink;
+        rig.add(chest, 0.1 * sink, 0, 0);
+        rig.add(jaw, (0.18 + 0.12 * Math.sin(a * 9)) * sink, 0, 0);
+      }
 
       const hunting = c.alerted && kind !== 'yak' ? 1 : 0;
       rig.add(neck, style.headWalk * go * (1 - hunting) + style.headHunt * hunting * (1 - wind), 0, 0);
@@ -271,9 +301,21 @@ export function animateQuadruped(rig: Rig, kind: 'wolf' | 'leopard' | 'bear' | '
       }
       if (c.state === 'dead') {
         // Folds at the legs and rolls onto its side.
-        const fall = smooth(m.dead * 2.4);
+        // Each in its own way: the wolf drops at once, the cat twists, the bear and the yak go down front first.
+        const heavy = kind === 'bear' || kind === 'yak';
+        const knees = heavy ? smooth(m.dead * 3.4) : 0;
+        const fall = heavy ? smooth((m.dead - 0.2) * 2.6) : smooth(m.dead * (kind === 'wolf' ? 3.2 : 2.4));
         m.rate = 12;
         rig.clearGoals();
+        rig.add(pelvis, 0.3 * knees * (1 - fall), 0, 0);
+        rig.add(neck, 0.3 * knees - (heavy ? 0.5 * Math.sin(Math.PI * clamp(m.dead * 2, 0, 1)) : 0), 0, 0);
+        rig.add(jaw, 0.3 * (1 - fall) + 0.14, 0, 0);
+        if (kind === 'leopard') {
+          rig.add(spine, 0, 0.55 * side * Math.sin(Math.PI * fall), 0);
+          rig.add(tail1, -0.7 * Math.sin(Math.PI * fall), 0.6 * side * fall, 0);
+        }
+        if (kind === 'wolf') rig.add(spine, 0.12 * fall, -0.25 * side * fall, 0);
+        rig.gz += heavy ? 0.35 * knees : 0.15 * fall;
         rig.add(pelvis, 0, 0, 1.42 * side * fall);
         rig.gy = -(height - rig.data.joints[0].at[1] * 0.24) * fall;
         rig.add(neck, 0.35 * fall, 0, 0);
@@ -357,6 +399,25 @@ export function animateBiped(rig: Rig, stone: boolean): Animator {
         m.rate = 12;
       }
 
+      if (!stone && c.phase > 0 && c.state !== 'dead') {
+        // Wounded and furious: lower, heaving, arms spread.
+        const fury = c.phase * 0.5;
+        const heave = Math.sin(a * 5.2) * 0.03 * fury;
+        rig.gy -= 0.07 * fury;
+        rig.add(spine, 0.14 * fury + heave, 0, 0);
+        rig.add(neck, -0.14 * fury, 0, 0);
+        rig.add(armL, 0, 0, 0.16 * fury);
+        rig.add(armR, 0, 0, -0.16 * fury);
+        rig.add(jaw, 0.16 * fury, 0, 0);
+      }
+      if (c.state === 'recover' && !stone) {
+        // Spent for a moment: head down, leaning on its knuckles.
+        const spent = Math.sin(Math.PI * clamp(c.stateTime / c.stateSpan, 0, 1));
+        rig.gy -= 0.1 * spent;
+        rig.add(spine, 0.22 * spent, 0, 0);
+        rig.add(neck, 0.2 * spent, 0, 0);
+        rig.add(chest, Math.sin(a * 7) * 0.05 * spent, 0, 0);
+      }
       const strong = side > 0 ? armL : armR;
       const strongFore = side > 0 ? foreL : foreR;
       const strongHand = side > 0 ? handL : handR;
@@ -391,7 +452,41 @@ export function animateBiped(rig: Rig, stone: boolean): Animator {
         rig.add(jaw, 0.5 * wind + 0.5 * strike, 0, 0);
         left.dz += 0.12 * strike;
         right.dz -= 0.12 * strike;
-      } else if (id === 'boulder') {
+      } else if (id === 'leapSlam') {
+        // Coils down on its haunches, launches with both fists high, lands behind them.
+        const air = c.state === 'travel' ? 1 : 0;
+        const up = Math.max(air * (1 - 0.35 * strike), wind * 0.35);
+        const down = c.state === 'travel' ? 0 : strike;
+        rig.gy -= 0.42 * wind * (1 - air) + 0.45 * down;
+        rig.gz -= 0.2 * wind * (1 - air);
+        rig.add(spine, 0.5 * wind * (1 - air) - 0.25 * air + 0.55 * down, 0, 0);
+        rig.add(chest, 0.3 * wind * (1 - air) - 0.3 * air + 0.6 * down, 0, 0);
+        rig.add(neck, -0.6 * wind * (1 - air) - 0.5 * down, 0, 0);
+        rig.add(armL, (0.7 * (1 - air) - 2.9 * air) * up * 1.4 - 1.35 * down + m.strain * 0.03, 0, 0.35 * wind * (1 - air) - 0.2 * down);
+        rig.add(armR, (0.7 * (1 - air) - 2.9 * air) * up * 1.4 - 1.35 * down + m.strain * 0.03, 0, -0.35 * wind * (1 - air) + 0.2 * down);
+        rig.add(foreL, -0.4 * up, 0, 0);
+        rig.add(foreR, -0.4 * up, 0, 0);
+        rig.add(jaw, 0.35 * wind + 0.6 * strike, 0, 0);
+        if (air > 0) {
+          rig.free(left, 1, -0.7, 1.1, 0.4);
+          rig.free(right, 1, 0.25, 0.9, 0.5);
+        }
+      } else if (id === 'roar') {
+        // Fills its chest with its arms drawn back, then lets go with its whole body.
+        const shake = Math.sin(a * 37) * 0.03 * strike;
+        rig.gy += 0.06 * wind - 0.14 * strike;
+        rig.add(spine, -0.3 * wind + 0.35 * strike, 0, 0);
+        rig.add(chest, -0.3 * wind + 0.2 * strike + shake, 0, 0);
+        rig.add(neck, -0.3 * wind - 0.45 * strike, 0, 0);
+        rig.add(head, -0.1 * wind + shake, 0, shake * 1.5);
+        rig.add(jaw, 0.15 * wind + 0.85 * strike, 0, 0);
+        rig.add(armL, 0.55 * wind + 0.25 * strike, 0, 0.35 * wind + 0.95 * strike);
+        rig.add(armR, 0.55 * wind + 0.25 * strike, 0, -0.35 * wind - 0.95 * strike);
+        rig.add(foreL, -0.7 * wind - 0.5 * strike, 0, 0);
+        rig.add(foreR, -0.7 * wind - 0.5 * strike, 0, 0);
+        left.dz += 0.2 * strike;
+        right.dz -= 0.2 * strike;
+      } else if (id === 'boulder' || id === 'volley') {
         // Tears a block from the ice, hoists it, hurls it.
         const t = c.state === 'windup' ? c.stateTime / c.stateSpan : 1;
         const scoop = c.state === 'windup' ? 1 - smooth((t - 0.25) / 0.3) : 0;

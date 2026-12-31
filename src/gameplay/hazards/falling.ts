@@ -3,11 +3,12 @@ import * as THREE from 'three';
 import { clamp, lerp } from '../../core/noise';
 import type { HazardPlacement } from '../layout';
 import { hideInstance, mergeParts, setColor } from '../visuals';
+import { isNearMiss } from '../thrill';
 import { Hazard, type HazardWorld } from './hazard';
 
 const GRAVITY = 20;
 
-interface Boulder { x: number; y: number; z: number; vx: number; vy: number; vz: number; r: number; spin: number; angle: number; start: number; live: boolean }
+interface Boulder { x: number; y: number; z: number; vx: number; vy: number; vz: number; r: number; spin: number; angle: number; start: number; live: boolean; near: boolean }
 
 /** Pebbles and dust trickle down a scar in the slope, then boulders bounce across the trail. */
 export class Rockfall extends Hazard {
@@ -41,7 +42,7 @@ export class Rockfall extends Hazard {
     for (let i = 0; i < count; i++) {
       this.boulders.push({
         x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, r: this.rng.range(0.5, 0.95), spin: this.rng.range(2, 5), angle: 0,
-        start: Rockfall.WARNING + i * this.rng.range(0.28, 0.5), live: false,
+        start: Rockfall.WARNING + i * this.rng.range(0.28, 0.5), live: false, near: false,
       });
     }
     for (let i = 0; i < count + this.pebbles; i++) hideInstance(this.mesh, i);
@@ -149,6 +150,10 @@ export class Rockfall extends Hazard {
           this.puff('rockDebris', b.x, b.y, b.z, 12);
           this.puff('hit', hero.x, hero.y + 1, hero.z, 8);
           this.ctx.render.addCameraShake(0.5);
+        } else if (Math.abs(dy) < b.r + 1.2 && isNearMiss(flat, b.r + 0.42)) b.near = true;
+        else if (b.near && flat > b.r + 1.6) {
+          b.near = false;
+          this.world.brush('rockfall', this.from.set(b.x, b.y, b.z));
         }
       }
       this.q.setFromAxisAngle(this.axis.set(0.25, 0.1, 1).normalize(), -b.angle * Math.sign(b.vx));
@@ -179,6 +184,7 @@ export class Avalanche extends Hazard {
   private time = 0;
   private puffIn = 0;
   private struck = false;
+  private passed = false;
 
   constructor(world: HazardWorld, place: HazardPlacement) {
     super(world, place);
@@ -306,6 +312,14 @@ export class Avalanche extends Hazard {
             this.world.knock(-side * 8, 3.5, 0);
             this.ctx.render.addCameraShake(0.7);
           }
+        }
+      }
+      if (!this.passed && (hero.x - (this.position.x + side * front)) * side > 3) {
+        // The slab has gone by: right past the edge of it, or over the rock the hero hid behind.
+        this.passed = true;
+        const edge = Math.abs(hero.z - this.position.z) - this.place.size;
+        if (!this.struck && this.world.heroActive && Math.abs(hero.x - this.position.x) < 20 && edge < 3 && (edge > 0 || this.sheltered(hero.x, hero.z))) {
+          this.world.brush('avalanche', this.p.set(hero.x, hero.y + 1, hero.z - Math.sign(hero.z - this.position.z)));
         }
       }
       if (front < -34) {
@@ -465,7 +479,10 @@ export class Icicles extends Hazard {
           continue;
         }
       }
-      if (tip <= c.floor) this.shatter(i, c.floor + 0.1);
+      if (tip <= c.floor) {
+        this.shatter(i, c.floor + 0.1);
+        if (active && isNearMiss(Math.hypot(hero.x - c.x, hero.z - c.z), 0.62, 0.7)) this.world.brush('icicles', this.p.set(c.x, c.floor + 0.6, c.z));
+      }
       else this.write(i, 0);
     }
     if (changed) this.mesh.instanceMatrix.needsUpdate = true;

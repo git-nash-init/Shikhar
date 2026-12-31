@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { Rng } from '../../core/rng';
 
 export type V3 = readonly [number, number, number];
-/** glow (eyes), fur, rosettes (leopard), cracks (guardian) - each 0..1. */
+/** glow (eyes), hair length (1 = 20 cm), rosettes (leopard; 2 = ice), stone (guardian). */
 export type Surf = readonly [number, number, number, number];
 
 export interface JointDef {
@@ -47,11 +47,15 @@ export interface Spike {
   tip?: number;
   c: number;
   c2?: number;
+  /** Starts narrow instead of cut off: for pieces whose base stands free. */
+  bud?: boolean;
   /** Cross-section flattening along X. */
   flat?: number;
   sides?: number;
   surf?: Surf;
   m?: boolean;
+  /** Left out of the simpler builds (low tier and distant bodies). */
+  fine?: boolean;
 }
 
 export interface Ball {
@@ -62,6 +66,39 @@ export interface Ball {
   c: number;
   surf?: Surf;
   m?: boolean;
+  fine?: boolean;
+}
+
+/** An eyeball: dark pupil, coloured iris, dark rim, looking along `dir`. */
+export interface Eye {
+  j: string;
+  at: V3;
+  r: number;
+  dir: V3;
+  iris: number;
+  /** Colour of the upper lid, which hangs lower towards the nose. */
+  lid: number;
+  /** Burns by day too (monsters). */
+  burns?: boolean;
+  /** Pupil size, 0..1 of the visible ball. */
+  pupil?: number;
+  m?: boolean;
+}
+
+/** A hanging strip of cloth: joints and places along its middle line. */
+export interface Ribbon {
+  path: readonly { j: string; at: V3 }[];
+  width: number;
+  /** Width at the end, as a share of `width`. */
+  taper?: number;
+  /** Direction of the strip's width. */
+  side: V3;
+  c: number;
+  c2?: number;
+  /** How torn it is at the start and at the end, 0..1. */
+  worn?: readonly [number, number];
+  /** Depth of the fold down its middle. */
+  fold?: number;
 }
 
 export interface Tufts {
@@ -90,6 +127,8 @@ export interface FigureShape {
   groups: SculptGroup[];
   spikes?: Spike[];
   balls?: Ball[];
+  eyes?: Eye[];
+  ribbons?: Ribbon[];
   /** Final colour adjustment: receives the base colour in place. */
   tint?: (color: THREE.Color, x: number, y: number, z: number, nx: number, ny: number, nz: number, surf: Surf) => void;
   /** Per-vertex opacity; only for transparent figures. */
@@ -111,7 +150,7 @@ export interface FigureData {
 const flipName = (name: string) => (name.endsWith('L') ? `${name.slice(0, -1)}R` : name);
 const flip = (v: V3): V3 => [-v[0], v[1], v[2]];
 
-const FUR: Surf = [0, 1, 0, 0];
+const FUR: Surf = [0, 0.25, 0, 0];
 
 export function smoothNoise(x: number, y: number, z: number): number {
   const xi = Math.floor(x);
@@ -205,14 +244,22 @@ export function buildFigure(shape: FigureShape, detail: number, seed: number, ha
   const out = new Buffers();
   const rng = new Rng(seed);
   for (const group of shape.groups) buildGroup(out, group, shape, joint, detail, hair, rng.fork('group'));
+  const plain = detail >= 1.5;
   for (const spike of shape.spikes ?? []) {
+    if (plain && spike.fine) continue;
     addSpike(out, spike, joint(spike.j), spike.path);
     if (spike.m) addSpike(out, spike, joint(flipName(spike.j)), spike.path.map(flip));
   }
   for (const ball of shape.balls ?? []) {
+    if (plain && ball.fine) continue;
     addBall(out, ball, joint(ball.j), ball.at);
     if (ball.m) addBall(out, ball, joint(flipName(ball.j)), flip(ball.at));
   }
+  for (const eye of shape.eyes ?? []) {
+    addEye(out, eye, joint(eye.j), eye.at, eye.dir);
+    if (eye.m) addEye(out, eye, joint(flipName(eye.j)), flip(eye.at), flip(eye.dir));
+  }
+  for (const ribbon of shape.ribbons ?? []) addRibbon(out, ribbon, ribbon.path.map((p) => joint(p.j)));
 
   const count = out.count;
   let color: Float32Array;
@@ -474,6 +521,7 @@ function buildGroup(out: Buffers, group: SculptGroup, shape: FigureShape, joint:
   if (rough) {
     // Blend in the normals of the displaced surface so lumps catch the light.
     const face = new Float32Array(count * 3);
+    const relief = rough.chisel ? 0.75 : 0.4;
     const at = (i: number, k: number) => out.position[(base + i) * 3 + k];
     for (let q = 0; q < quads.length; q += 3) {
       const [a, b, c] = [quads[q], quads[q + 1], quads[q + 2]];
@@ -490,7 +538,7 @@ function buildGroup(out: Buffers, group: SculptGroup, shape: FigureShape, joint:
       const l = Math.hypot(face[i * 3], face[i * 3 + 1], face[i * 3 + 2]) || 1;
       let sum = 0;
       for (let k = 0; k < 3; k++) {
-        const n = out.normal[(base + i) * 3 + k] * 0.3 + (face[i * 3 + k] / l) * 0.7;
+        const n = out.normal[(base + i) * 3 + k] * (1 - relief) + (face[i * 3 + k] / l) * relief;
         out.normal[(base + i) * 3 + k] = n;
         sum += n * n;
       }
@@ -550,7 +598,8 @@ function addTufts(out: Buffers, t: Tufts, base: number, count: number, joints: s
       out.normal.push(nx, ny, nz);
       out.color.push(Math.min(1, c[0] * bright), Math.min(1, c[1] * bright), Math.min(1, c[2] * bright));
       for (let k = 0; k < 4; k++) {
-        out.surf.push(out.surf[v * 4 + k]);
+        // Locks are hair themselves: only a little fuzz grows on them.
+        out.surf.push(k === 1 ? Math.min(0.12, out.surf[v * 4 + 1]) : out.surf[v * 4 + k]);
         out.skinIndex.push(out.skinIndex[v * 4 + k]);
         out.skinWeight.push(out.skinWeight[v * 4 + k]);
       }
@@ -593,7 +642,7 @@ function addSpike(out: Buffers, spike: Spike, joint: number, path: readonly V3[]
     u.addScaledVector(dir, -u.dot(dir)).normalize();
     v.crossVectors(dir, u);
     const t = i / (rings - 1);
-    const r = spike.r + (tip - spike.r) * t ** 1.2;
+    const r = (spike.r + (tip - spike.r) * t ** 1.2) * (i === 0 && spike.bud ? 0.12 : 1);
     c.copy(c1).lerp(c2, t);
     for (let s = 0; s < sides; s++) {
       const angle = (s / sides) * Math.PI * 2;
@@ -614,6 +663,101 @@ function addSpike(out: Buffers, spike: Spike, joint: number, path: readonly V3[]
       const e = b + sides;
       if (i === rings - 2 && tip === 0) out.index.push(a, b, d);
       else out.index.push(a, b, e, a, e, d);
+    }
+  }
+}
+
+const EYE_RINGS: readonly (readonly [number, 'pupil' | 'iris' | 'rim'])[] = [[0, 'pupil'], [1, 'pupil'], [1.12, 'iris'], [1.85, 'iris'], [2.1, 'rim'], [4.4, 'rim']];
+
+function addEye(out: Buffers, eye: Eye, joint: number, at: V3, dir: V3): void {
+  const forward = new THREE.Vector3(...dir).normalize();
+  const u = new THREE.Vector3(0, 1, 0).addScaledVector(forward, -forward.y).normalize();
+  const v = new THREE.Vector3().crossVectors(forward, u);
+  const n = new THREE.Vector3();
+  const iris = new THREE.Color(eye.iris);
+  const colors = { pupil: new THREE.Color(0x030303), iris, rim: new THREE.Color(0x0b0908) };
+  const start = out.count;
+  const cols = 8;
+  const unit = 0.42 * (0.6 + 0.8 * (eye.pupil ?? 0.5));
+  EYE_RINGS.forEach(([step, part], ring) => {
+    const a = ring < 3 ? step * unit : 0.42 * step * 0.98;
+    for (let i = 0; i < cols; i++) {
+      const b = (i / cols) * Math.PI * 2;
+      n.copy(forward).multiplyScalar(Math.cos(a)).addScaledVector(u, Math.sin(a) * Math.cos(b)).addScaledVector(v, Math.sin(a) * Math.sin(b));
+      out.push(at[0] + n.x * eye.r, at[1] + n.y * eye.r, at[2] + n.z * eye.r, n.x, n.y, n.z, colors[part], [part === 'iris' ? (eye.burns ? 1 : 0.65) : 0.03, 0, 0, 0], joint);
+    }
+  });
+  for (let r = 0; r < EYE_RINGS.length - 1; r++) {
+    for (let i = 0; i < cols; i++) {
+      const a = start + r * cols + i;
+      const b = start + r * cols + ((i + 1) % cols);
+      if (r > 0) out.index.push(a, a + cols, b);
+      out.index.push(b, a + cols, b + cols);
+    }
+  }
+  // The lid: a cap over the top of the ball, tipped forward and towards the nose for a hard stare.
+  const pole = new THREE.Vector3(-Math.sign(at[0]) * 0.32, 0.86, 0).addScaledVector(forward, 0.5).normalize();
+  const p1 = new THREE.Vector3(0, 0, 1).addScaledVector(pole, -pole.z).normalize();
+  const p2 = new THREE.Vector3().crossVectors(pole, p1);
+  const lid = new THREE.Color(eye.lid);
+  const first = out.count;
+  const angles = [0, 0.55, 1.0];
+  for (const a of angles) {
+    for (let i = 0; i < cols; i++) {
+      const b = (i / cols) * Math.PI * 2;
+      n.copy(pole).multiplyScalar(Math.cos(a)).addScaledVector(p1, Math.sin(a) * Math.cos(b)).addScaledVector(p2, Math.sin(a) * Math.sin(b));
+      const r = eye.r * 1.16;
+      out.push(at[0] + n.x * r, at[1] + n.y * r, at[2] + n.z * r, n.x, n.y, n.z, lid, [0, 0, 0, 0], joint);
+    }
+  }
+  for (let r = 0; r < angles.length - 1; r++) {
+    for (let i = 0; i < cols; i++) {
+      const a = first + r * cols + i;
+      const b = first + r * cols + ((i + 1) % cols);
+      if (r > 0) out.index.push(a, a + cols, b);
+      out.index.push(b, a + cols, b + cols);
+    }
+  }
+}
+
+function addRibbon(out: Buffers, r: Ribbon, joints: readonly number[]): void {
+  const c1 = new THREE.Color(r.c);
+  const c2 = new THREE.Color(r.c2 ?? r.c);
+  const c = new THREE.Color();
+  const side = new THREE.Vector3(...r.side).normalize();
+  const along = new THREE.Vector3();
+  const normal = new THREE.Vector3();
+  const start = out.count;
+  const rings = r.path.length;
+  const across = 4;
+  const [w0, w1] = r.worn ?? [0, 0.8];
+  for (let i = 0; i < rings; i++) {
+    const a = r.path[Math.max(0, i - 1)].at;
+    const b = r.path[Math.min(rings - 1, i + 1)].at;
+    along.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
+    normal.crossVectors(along, side).normalize();
+    const t = i / (rings - 1);
+    const width = r.width * (1 + ((r.taper ?? 0.5) - 1) * t);
+    c.copy(c1).lerp(c2, t);
+    const [x, y, z] = r.path[i].at;
+    for (let k = 0; k <= across; k++) {
+      const u = (k / across) * 2 - 1;
+      // Folded like a leaf, with a ripple that grows towards the hem.
+      const lift = (r.fold ?? 0.25) * width * (1 - u * u) + Math.sin(u * 5 + i * 1.3 + x * 9) * width * 0.12 * t;
+      const edge = Math.abs(u) > 0.9 ? 0.25 : 0;
+      const bend = u * (r.fold ?? 0.25) * 1.6;
+      out.push(
+        x + side.x * u * width + normal.x * lift, y + side.y * u * width + normal.y * lift, z + side.z * u * width + normal.z * lift,
+        normal.x + side.x * bend, normal.y + side.y * bend, normal.z + side.z * bend,
+        c, [0, Math.min(1, w0 + (w1 - w0) * t + edge), 0, 0], joints[i],
+      );
+    }
+  }
+  const row = across + 1;
+  for (let i = 0; i < rings - 1; i++) {
+    for (let k = 0; k < across; k++) {
+      const a = start + i * row + k;
+      out.index.push(a, a + row, a + 1, a + 1, a + row, a + row + 1);
     }
   }
 }

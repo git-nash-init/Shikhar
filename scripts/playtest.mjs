@@ -7,6 +7,10 @@
  *   node scripts/playtest.mjs runs --route route1 --style new --count 6  damage, stones and pace
  *   node scripts/playtest.mjs soak                                        five runs in a row, leak check
  *   node scripts/playtest.mjs budget                                      frame cost in a fight on each tier
+ *   node scripts/playtest.mjs campaign --count 4                          runs with upgrades bought in between, to the first summit
+ *   node scripts/playtest.mjs pieces --kinds stampede --times 1,3,5       pictures of a set piece while it runs
+ *   node scripts/playtest.mjs boss                                        pictures of the fight at the shrine, phase by phase
+ *   node scripts/playtest.mjs portraits --kinds wolf,yeti --hours 13,22 --poses idle,windup   creatures close up
  *
  * Or import { open } and write a scenario: page.evaluate(() => __bot.play({ until: 200 })).
  */
@@ -22,9 +26,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 /** The kinds of player the balance runs imitate. */
 export const STYLES = {
   // Finds the buttons, but reacts to half of what is coming.
-  new: { avoid: 0.6, fight: true, dodge: 0.4, tools: true, herbs: 5, sprint: false },
-  careful: { avoid: 0.95, fight: true, dodge: 0.85, tools: true, herbs: 12, sprint: false },
-  careless: { avoid: 0.2, fight: false, dodge: 0, tools: false, herbs: 0, sprint: true },
+  new: { react: 0.75, avoid: 0.6, fight: true, dodge: 0.4, tools: true, herbs: 5, sprint: false },
+  careful: { react: 1, avoid: 0.95, fight: true, dodge: 0.85, tools: true, herbs: 12, sprint: false },
+  careless: { react: 0.3, avoid: 0.2, fight: false, dodge: 0, tools: false, herbs: 0, sprint: true },
 };
 
 export async function open({ query = 'debug=1&mute=1', size = [844, 390] } = {}) {
@@ -49,6 +53,7 @@ export async function open({ query = 'debug=1&mute=1', size = [844, 390] } = {})
         __bot.frames(1);
         __bot.log.length = 0;
         await __shikhar.flow.startRun(r, { seed: s });
+        if (__shikhar.gameplay.run?.plan.seed !== s) throw new Error(`the run did not start: state ${__shikhar.flow.state}/${__shikhar.flow.runOverPhase}, busy ${__shikhar.flow.busy}, seed ${__shikhar.gameplay.run?.plan.seed} instead of ${s}`);
         __bot.frames(3);
       }, [route, seed]);
     },
@@ -126,6 +131,7 @@ async function runs() {
     await game.page.evaluate(() => __shikhar.flow.declineRevive());
     await game.until(`__shikhar.flow.runOverPhase === 'results'`, 8000);
     const result = await game.page.evaluate(() => __shikhar.flow.lastResult);
+    if (args.includes('--falls')) for (const e of log.filter((x) => x.trail)) console.log(`   fell at ${Math.round(e.z)}: ${e.trail}`);
     const perStage = {};
     for (const e of log.filter((x) => x.type === 'damage')) {
       const s = Math.floor(e.z / 400);
@@ -133,6 +139,10 @@ async function runs() {
     }
     const stageTimes = log.filter((x) => x.type === 'stage').map((x) => Math.round(x.t - log.find((y) => y.type === 'stage').t));
     rows.push(result);
+    const pieces = log.filter((x) => x.type === 'pieceEnd').map((x) => `${x.kind}@${Math.round(x.z)}:${x.survived ? 'ok' : 'hit'}`);
+    const first = log.find((x) => x.type === 'piece');
+    const from = log.find((x) => x.type === 'stage')?.t ?? 0;
+    console.log(`   set pieces ${pieces.join(' ') || '-'}, first at ${first ? Math.round(first.t - from) : '-'} s, close calls ${log.filter((x) => x.type === 'close').length}, score ${result?.score}`);
     console.log(`${route} ${style} seed ${seed}: ${result?.outcome} ${result?.cause ?? ''} at ${Math.round(result?.distance ?? r.z)} m, ${Math.round(result?.elapsed ?? r.elapsed)}s, stones ${result?.stones}, kills ${result?.kills}, hp ${Math.round(r.hp)}, warmth ${Math.round(r.warm)}, stage starts ${stageTimes.join('/')}, stuck ${r.stuck.length}, damage ${JSON.stringify(perStage)}`);
   }
   const mean = (f) => Math.round(rows.reduce((a, r) => a + f(r), 0) / rows.length);
@@ -208,6 +218,15 @@ async function budget() {
           const now = render.getStats();
           worst = { ...now, drawCalls: Math.max(worst.drawCalls, now.drawCalls), triangles: Math.max(worst.triangles, now.triangles) };
         }
+        // The same view without the creatures: the difference is their share.
+        const hidden = [];
+        render.scene.traverse((o) => { if (o.visible && o.name.startsWith('creature:')) hidden.push(o); });
+        const before = render.getStats();
+        for (const o of hidden) o.layers.disableAll();
+        render.render(0.0001);
+        const after = render.getStats();
+        for (const o of hidden) o.layers.enable(0);
+        worst.creatures = { calls: before.drawCalls - after.drawCalls, triangles: before.triangles - after.triangles };
         __bot.draw = false;
         return worst;
       }, [kinds, z]);
@@ -218,10 +237,263 @@ async function budget() {
   }
 }
 
-const commands = { walk, runs, soak, budget };
+/** One player's first weeks: runs in a row, spending the stones between them, until a summit. */
+async function campaign() {
+  const route = opt('route', 'route1');
+  const style = opt('style', 'new');
+  const firsts = [];
+  for (let player = 0; player < Number(opt('count', '4')); player++) {
+    const game = await open({ query: 'debug=1&mute=1&quality=low' });
+    let summit = 0;
+    const story = [];
+    for (let i = 1; i <= Number(opt('max', '9')) && !summit; i++) {
+      const seed = 1000 + player * 131 + i * 17;
+      await game.start(route, seed);
+      await game.play({ ...STYLES[style], seed, frames: 30_000 });
+      await game.until(`__shikhar.flow.runOverPhase !== 'none' && __shikhar.flow.state === 'runOver'`, 8000);
+      await game.page.evaluate(() => __shikhar.flow.declineRevive());
+      await game.until(`__shikhar.flow.runOverPhase === 'results'`, 8000);
+      const r = await game.page.evaluate(() => {
+        const { flow, gameplay, save } = __shikhar;
+        // Spends like someone who wants to get further: health, axe and coat first.
+        const order = ['vitality', 'sharpAxe', 'warmCoat', 'teaFlask', 'ironLungs', 'flarePouch', 'lanternOil', 'luckyCharm', 'sheruTraining'];
+        for (let k = 0; k < 20; k++) {
+          const cost = Object.fromEntries(gameplay.meta.listUpgrades().map((u) => [u.id, u.cost ?? Infinity]));
+          const pick = order.filter((id) => (cost[id] ?? Infinity) <= save.data.stones)
+            .sort((a, b) => cost[a] + order.indexOf(a) * 12 - cost[b] - order.indexOf(b) * 12)[0];
+          if (!pick || !gameplay.meta.buyUpgrade(pick)) break;
+        }
+        return { ...flow.lastResult, upgrades: { ...save.data.upgrades } };
+      });
+      story.push(`${Math.round(r.distance)}m/${Math.round(r.elapsed)}s/${r.cause ?? r.outcome}`);
+      if (r.outcome === 'summit') summit = i;
+    }
+    firsts.push(summit);
+    console.log(`player ${player + 1}: first summit ${summit ? `on run ${summit}` : 'not reached'} | ${story.join('  ')}`);
+    await game.close();
+  }
+  console.log(`first summits: ${firsts.join(', ')}`);
+}
+
+/** The fight at the shrine, with a picture of the entrance, each phase and the end. */
+async function boss() {
+  const game = await open({ query: `debug=1&mute=1&quality=${opt('quality', 'medium')}` });
+  await game.start(opt('route', 'route1'), Number(opt('seed', '7')));
+  await game.hud(args.includes('--hud'));
+  await game.page.evaluate(() => {
+    const { gameplay } = __shikhar;
+    __bot.teleport(gameplay.run.plan.length - 62);
+    __bot.frames(20);
+  });
+  const step = (frames) => game.page.evaluate((n) => {
+    const { creatures, gameplay, flow } = __shikhar;
+    // Kept alive: this shows the fight, it does not judge the player.
+    for (let i = 0; i < n && flow.state === 'run'; i += 6) {
+      if (__shikhar.vitals.health < 60) gameplay.healPlayer(60);
+      __bot.play({ frames: 6, fight: true, dodge: 0.7, react: 1, avoid: 1 });
+    }
+    const y = creatures.list().find((c) => c.kind === 'yeti' && c.boss);
+    return { state: flow.state, t: +__shikhar.clock.now.toFixed(1), boss: y ? { hp: Math.round(y.health), of: y.maxHealth, state: y.state, attack: y.attack?.id, phase: y.phase } : null, hp: Math.round(__shikhar.vitals.health) };
+  }, frames);
+  let shots = 0;
+  const seen = new Set();
+  for (let i = 0; i < 260; i++) {
+    const s = await step(6);
+    const key = s.boss ? (s.boss.state === 'windup' || s.boss.state === 'travel' || s.boss.state === 'active' ? `${s.boss.phase}-${s.boss.attack}-${s.boss.state}` : s.boss.state === 'alert' ? `${s.boss.phase}-alert` : '') : s.state === 'run' ? 'gone' : s.state;
+    if (key && !seen.has(key) && shots < 30) {
+      seen.add(key);
+      shots++;
+      console.log(key, JSON.stringify(s), await game.shot(`boss-${key}`, 2));
+    }
+    if (s.state !== 'run') break;
+  }
+  console.log(JSON.stringify(await game.page.evaluate(() => __bot.log.filter((e) => ['cinematic', 'close', 'damage', 'died', 'summit', 'end', 'piece', 'pieceEnd'].includes(e.type)))));
+  if (game.problems.length) console.log('PROBLEMS', [...new Set(game.problems)].filter((p) => !p.includes('ReadPixels')).slice(0, 8));
+  await game.close();
+}
+
+/** Dies at once, then starts again: the second run must be playable like the first. */
+async function again() {
+  const game = await open({ query: 'debug=1&mute=1&quality=low' });
+  const look = () => game.page.evaluate(() => {
+    const { player, flow, input, clock } = __shikhar;
+    return JSON.stringify({ z: +player.position.z.toFixed(1), state: player.state, flow: flow.state, move: input.move, clock: +clock.now.toFixed(1), scale: __shikhar.feel.timeScale, down: __shikhar.gameplay.run?.down });
+  });
+  for (let i = 0; i < 3; i++) {
+    await game.start('route1', 100 + i);
+    await game.play({ frames: 240, fight: false });
+    console.log(`run ${i + 1} after 8 s`, await look());
+    await game.page.evaluate(() => {
+      const { gameplay } = __shikhar;
+      for (let k = 0; k < 400 && !gameplay.run.down; k++) {
+        gameplay.damagePlayer(400, 'wolf');
+        __bot.frames(5);
+      }
+    });
+    await game.until(`__shikhar.flow.runOverPhase !== 'none' && __shikhar.flow.state === 'runOver'`, 8000);
+    await game.page.evaluate(() => __shikhar.flow.declineRevive());
+    await game.until(`__shikhar.flow.runOverPhase === 'results'`, 8000);
+  }
+  if (game.problems.length) console.log('PROBLEMS', [...new Set(game.problems)].filter((p) => !p.includes('ReadPixels')).slice(0, 8));
+  await game.close();
+}
+
+/** Every obstacle of a kind on a route, seen from just before it. */
+async function hazards() {
+  const game = await open({ query: `debug=1&mute=1&god=1&quality=${opt('quality', 'high')}` });
+  await game.start(opt('route', 'route1'), Number(opt('seed', '7')));
+  await game.hud(false);
+  const kind = opt('kind', 'ropeBridge');
+  const at = await game.page.evaluate((k) => __shikharGameplay.layout.hazards.filter((h) => h.kind === k).map((h) => h.z), kind);
+  for (const z of at.slice(0, Number(opt('count', '3')))) {
+    await game.page.evaluate((to) => {
+      __bot.teleport(to - 12);
+      __bot.frames(30);
+    }, z);
+    console.log(await game.shot(`hazard-${kind}-${Math.round(z)}`, 3));
+  }
+  await game.close();
+}
+
+/** Pictures of a set piece while it runs. */
+async function pieces() {
+  const where = { avalancheChase: 'route1', stampede: 'route1', bridgeCollapse: 'route1', rockslide: 'route2', iceBreakup: 'route1', blizzardFront: 'route4' };
+  for (const kind of opt('kinds', Object.keys(where).join(',')).split(',')) {
+    const game = await open({ query: `debug=1&mute=1&god=1&quality=${opt('quality', 'medium')}&setpiece=${kind}` });
+    await game.start(where[kind], Number(opt('seed', '7')));
+    const z = await game.page.evaluate(() => __shikharGameplay.layout.setPieces[0]?.z ?? null);
+    if (z === null) {
+      console.log(`${kind}: no place on ${where[kind]}`);
+      await game.close();
+      continue;
+    }
+    await game.page.evaluate((at) => {
+      __bot.teleport(at - 32);
+      __bot.frames(20);
+      __bot.play({ frames: 700, until: at + 0.2, react: 1 });
+    }, z);
+    await game.hud(args.includes('--hud'));
+    await game.page.evaluate((view) => {
+      const { player, render, world } = __shikhar;
+      // The danger often comes from behind: look back past the hero at it.
+      if (view === 'game') return;
+      const s = view === 'back' ? 1 : -1;
+      const eye = player.position.clone();
+      __bot.camera = () => {
+        const p = player.position;
+        eye.set(p.x + 2.2, 0, p.z + 6.5 * s);
+        if (view === 'high') {
+          render.camera.position.set(p.x + 5, p.y + 6, p.z + 8);
+          render.camera.lookAt(p.x - 1, p.y, p.z - 5);
+          render.camera.updateMatrixWorld();
+          return;
+        }
+        eye.y = Math.max(world.heightAt(eye.x, eye.z) + 1.2, p.y + 1.7);
+        render.camera.position.copy(eye);
+        eye.set(p.x, p.y + 1.6, p.z - 9 * s);
+        render.camera.lookAt(eye);
+        render.camera.updateMatrixWorld();
+      };
+    }, opt('view', 'game'));
+    let last = 0;
+    for (const at of opt('times', '1,3,5,7,9').split(',').map(Number)) {
+      const state = await game.page.evaluate(([steps, react]) => {
+        __bot.play({ frames: steps, react });
+        const c = __shikharGameplay.pieces.current;
+        return { time: c && +c.time.toFixed(1), z: +__shikhar.player.position.z.toFixed(1), danger: c && +c.danger.toFixed(2), weather: `${__shikhar.world.weather.kind} ${__shikhar.world.weather.intensity.toFixed(2)} ${Math.round(__shikhar.world.weather.visibility)} m` };
+      }, [Math.round((at - last) * 30), Number(opt('react', '1'))]);
+      last = at;
+      const picture = await game.shot(`piece-${kind}-${opt('view', 'game')}-${at}`, 3);
+      const cost = await game.page.evaluate(() => {
+        __bot.draw = true;
+        __bot.frames(1);
+        __bot.draw = false;
+        const { drawCalls, triangles } = __shikhar.render.getStats();
+        return `${drawCalls} calls ${Math.round(triangles / 1000)}k`;
+      });
+      console.log(kind, at, JSON.stringify(state), cost, picture);
+    }
+    console.log(JSON.stringify(await game.page.evaluate(() => __bot.log.filter((e) => ['piece', 'pieceEnd', 'cinematic', 'close', 'damage'].includes(e.type)))));
+    if (game.problems.length) console.log('PROBLEMS', [...new Set(game.problems)].filter((p) => !p.includes('ReadPixels')).slice(0, 8));
+    await game.close();
+  }
+}
+
+/** Close-ups of single creatures, side on and three-quarter, by day and by night. */
+async function portraits() {
+  const quality = opt('quality', 'high');
+  const game = await open({ query: `debug=1&mute=1&god=1&creaturetest=1&snap=1&quality=${quality}`, size: [640, 420] });
+  await game.start(opt('route', 'route1'), 7);
+  await game.hud(false);
+  await game.page.evaluate((z) => {
+    __bot.teleport(z);
+    __bot.frames(10);
+  }, Number(opt('z', '40')));
+  for (const hour of opt('hours', '13').split(',').map(Number)) {
+    for (const kind of opt('kinds', 'yeti,bear,wolf,crawler,leopard,wraith,yak,guardian').split(',')) {
+      for (const poseName of opt('poses', 'idle').split(',')) {
+        await game.page.evaluate(([k, p, h, turn, zoom, face]) => {
+          const { render, player, world, creatures } = __shikhar;
+          const env = { timeOfDay: h, weather: { ...world.weather, kind: h > 24 ? 'blizzard' : world.weather.kind, intensity: h > 24 ? 0.9 : world.weather.intensity }, biome: world.biomeAt(player.position.x, player.position.z) };
+          env.timeOfDay = h % 24;
+          if (h > 24) env.weather.visibility = 70;
+          __bot.setEnv ??= render.setEnvironment.bind(render);
+          render.setEnvironment = () => {};
+          __creatures.lineup(p);
+          const c = creatures.list().find((x) => x.kind === k);
+          c.toHeroX = 0;
+          c.toHeroZ = -9;
+          for (const other of [...creatures.list()]) if (other !== c) other.position.z -= 300;
+          c.position.x = player.position.x;
+          c.position.z = player.position.z + 9;
+          c.position.y = world.heightAt(c.position.x, c.position.z);
+          c.heading = Math.PI + turn;
+          player.object.visible = false;
+          const tall = c.def.height * (c.boss ? 1.12 : 1);
+          const size = Math.max(tall, c.def.halfLength * 2.2) * zoom;
+          const eye = c.position.clone();
+          eye.y += tall * 0.62 + 0.25;
+          eye.z -= size * 1.75 + 0.3;
+          const look = c.position.clone();
+          look.y += tall * 0.5;
+          if (face) {
+            // Close on the head, wherever the pose carries it.
+            const bones = [];
+            render.scene.traverse((o) => { if (o.isSkinnedMesh && o.name === `creature:${k}` && o.visible) bones.push(o); });
+            __bot.camera = () => {
+              const mesh = bones.find((o) => Math.abs(o.position.z - c.position.z) < 1) ?? bones[0];
+              if (!mesh) return;
+              const names = { wraith: 4, crawler: 3 };
+              const e = mesh.skeleton.bones[names[k] ?? 5].matrixWorld.elements;
+              const d = face * (tall ** 0.5);
+              render.camera.position.set(e[12] - Math.sin(c.heading - 0.5) * -d, e[13] + 0.05 + d * 0.12, e[14] + Math.cos(c.heading - 0.5) * d);
+              render.camera.lookAt(e[12] + Math.sin(c.heading) * 0.1, e[13] + 0.03, e[14] + Math.cos(c.heading) * 0.1);
+              render.camera.updateMatrixWorld();
+            };
+            __bot.setEnv(env);
+            __bot.frames(14);
+            return;
+          }
+          __bot.camera = () => {
+            render.camera.position.copy(eye);
+            render.camera.lookAt(look);
+            render.camera.updateMatrixWorld();
+          };
+          __bot.setEnv(env);
+          __bot.frames(14);
+        }, [kind, poseName, hour, Number(opt('turn', '0.75')), Number(opt('zoom', '1')), Number(opt('face', '0'))]);
+        console.log(await game.shot(`${opt('prefix', 'p')}-${kind}-${poseName.replace(':', '.')}-${hour}`, 4));
+      }
+    }
+  }
+  if (game.problems.length) console.log('PROBLEMS', [...new Set(game.problems)].slice(0, 12));
+  await game.close();
+}
+
+const commands = { walk, runs, soak, budget, portraits, campaign, pieces, boss, hazards, again };
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const command = commands[args[0]];
-  if (!command) console.log('usage: playtest.mjs walk | runs | soak | budget');
+  if (!command) console.log('usage: playtest.mjs walk | runs | soak | budget | portraits | campaign | pieces | boss | hazards | again');
   else await command();
   process.exit(0);
 }

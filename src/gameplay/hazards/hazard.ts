@@ -15,7 +15,9 @@ export interface HazardWorld {
   /** Returns the damage that got through. */
   hurt(amount: number, source: DamageSource, from?: THREE.Vector3): number;
   /** Damage from falling in. A fatal one is forgiven once by the rope. The hero is then moved to `exit`. */
-  fallIn(amount: number, source: DamageSource, exit: THREE.Vector3): void;
+  fallIn(amount: number, source: DamageSource, exit: THREE.Vector3, seconds?: number): void;
+  /** The danger passed the hero by a hair: a close call. */
+  brush(source: DamageSource, position: THREE.Vector3): void;
   chill(amount: number): void;
   /** Costs stamina. */
   drain(amount: number): void;

@@ -4,12 +4,15 @@
  * as fast as the machine allows, and drawing happens only when asked for.
  */
 (() => {
-  let pending = null;
+  // The game loop is not the only one that asks for frames: screens animate too.
+  let pending = new Map();
+  let handle = 0;
   let clock = 0;
   window.requestAnimationFrame = (callback) => {
-    pending = callback;
-    return 1;
+    pending.set(++handle, callback);
+    return handle;
   };
+  window.cancelAnimationFrame = (id) => pending.delete(id);
   const DT = 1000 / 30;
   const bot = (window.__bot = { log: [], draw: false, hooked: false });
 
@@ -20,9 +23,9 @@
     if (!clock) clock = performance.now();
     for (let i = 0; i < count; i++) {
       clock += DT + 0.01;
-      const callback = pending;
-      pending = null;
-      callback?.(clock);
+      const due = pending;
+      pending = new Map();
+      for (const callback of due.values()) callback(clock);
     }
   };
 
@@ -30,11 +33,13 @@
     bot.hooked = true;
     const draw = ctx.render.render.bind(ctx.render);
     ctx.render.render = (dt) => {
+      // A scenario may hold the camera where it wants it for a picture.
+      bot.camera?.();
       if (bot.draw) draw(dt);
     };
     const note = (type, data) => bot.log.push({ t: +ctx.clock.now.toFixed(2), z: +ctx.player.position.z.toFixed(1), type, ...data });
     const e = ctx.events;
-    e.on('player:damaged', (d) => note('damage', { source: d.source, amount: +d.amount.toFixed(1), left: Math.round(d.healthAfter) }));
+    e.on('player:damaged', (d) => note('damage', { source: d.source, amount: +d.amount.toFixed(1), left: Math.round(d.healthAfter), ...(d.source === 'ropeBridge' ? { trail: (bot.trail ?? []).slice(-8).join(' ') } : {}) }));
     e.on('player:died', (d) => note('died', { cause: d.cause }));
     e.on('run:stageEntered', (d) => note('stage', { index: d.index, biome: d.biome }));
     e.on('checkpoint:reached', (d) => note('checkpoint', { index: d.index }));
@@ -49,6 +54,10 @@
     e.on('creature:died', (d) => note('killed', { kind: d.kind }));
     e.on('item:collected', (d) => note('item', { kind: d.kind, amount: d.amount }));
     e.on('item:used', (d) => note('used', { kind: d.kind }));
+    e.on('thrill:nearMiss', (d) => note('close', { source: d.source }));
+    e.on('thrill:cinematic', (d) => note('cinematic', { kind: d.kind, seconds: d.seconds }));
+    e.on('setPiece:started', (d) => note('piece', { kind: d.kind }));
+    e.on('setPiece:ended', (d) => note('pieceEnd', { kind: d.kind, survived: d.survived }));
     e.on('ui:toast', (d) => note('toast', { key: d.key }));
   };
 
@@ -77,6 +86,7 @@
    *   fight   strike what comes close  dodge   chance to answer a wind-up with a roll
    *   sprint  run when rested          tools   drink tea, throw flares, light the lantern
    *   avoid   chance to notice an open crevasse, ice or falling rocks and act on it
+   *   react   chance to understand and follow what a set piece asks for
    *   herbs   walk to pickups near the trail     sample  metres between samples
    */
   bot.play = (o = {}) => {
@@ -95,18 +105,26 @@
     let seed = o.seed ?? 1;
     const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     let frame = 0;
+    let piece = null;
+    let follows = true;
     bot.done = false;
     for (; frame < (o.frames ?? 20000); frame++) {
       if (bot.done || ctx.flow.state !== 'run' || (gameplay.run && gameplay.run.down)) break;
       const p = player.position;
       if (p.z >= (o.until ?? Infinity)) break;
+      // The last steps, to tell from the log how a fall came about.
+      if (frame % 6 === 0) {
+        const c = creatures.list().reduce((n, k) => (!n || k.distance < n.distance ? k : n), null);
+        (bot.trail ??= []).push(`${p.x.toFixed(1)},${p.z.toFixed(1)},${player.state}${c && c.distance < 12 ? `,${c.kind}${c.distance.toFixed(0)}${c.state}` : ''}`);
+        if (bot.trail.length > 24) bot.trail.shift();
+      }
       const lead = Math.max(3, Math.hypot(player.velocity.x, player.velocity.z));
       let tx = world.pathCenterX(p.z + lead) - p.x;
       let tz = lead;
       // At the shrine with its guard still up: turn and face it.
       let foe = null;
       for (const c of creatures.list()) if (!foe || c.distance < foe.distance) foe = c;
-      const threat = creatures.list().find((c) => c.state === 'windup' && c.distance < 9);
+      const threat = creatures.list().find((c) => (c.state === 'windup' || (c.state === 'travel' && c.attack.travel > 0.5)) && c.distance < (c.attack.maxRange > 9 && c.attack.travel > 0.5 ? 16 : 9));
       strike -= 1 / 30;
       // Cross a bridge first; what lies on the other bank is reached from there.
       const crossing = world.features.some((f) => f.kind === 'bridge' && Math.abs(f.position.z - p.z) < f.radius + 6);
@@ -141,7 +159,52 @@
           } else if (h.kind === 'rockfall' && h.phase !== 'idle' && ahead > 5 && ahead < 12) moving = 0;
         }
       }
-      if (o.fight && !crossing && foe && foe.alerted && foe.distance < 7 && foe.kind !== 'yak') {
+      const running = window.__shikharGameplay.pieces.current;
+      let rush = false;
+      let busy = false;
+      if (running !== piece) {
+        piece = running;
+        follows = random() < (o.react ?? 0.85);
+      }
+      if (piece && follows && piece.time > 0.7) {
+        const { kind, safeZ, safeX, z: start } = piece.plan;
+        const c = world.pathCenterX(p.z);
+        busy = true;
+        if (kind === 'avalancheChase') {
+          rush = true;
+          if (!piece.passed) {
+            // Round a rock of the world by the gap under the flags, then in behind it.
+            const round = piece.plan.natural && p.z < safeZ + 2;
+            tx = safeX - (round ? piece.plan.side * 3.4 : 0) - p.x;
+            tz = (round ? Math.max(2.5, safeZ - p.z) : safeZ + 4.5 - p.z);
+            if (!round && tz < 1 && Math.abs(tx) < 2) moving = 0;
+          }
+        } else if (kind === 'stampede') {
+          // Off the trail, to the nearer side.
+          const s = p.x >= c ? 1 : -1;
+          tx = c + s * 9 - p.x;
+          tz = 0.4;
+          if (Math.abs(p.x - c) > 8) moving = 0;
+        } else if (kind === 'bridgeCollapse') rush = true;
+        else if (kind === 'rockslide') {
+          for (const lane of piece.lanes) {
+            const ahead = lane.z - p.z;
+            if (ahead < 1.5 || ahead > 3.4) continue;
+            // Wait at the line while a boulder is on its way down this lane and close.
+            if (piece.rocks.some((b) => b.on && Math.abs(b.z - lane.z) < 1 && (b.x - c) * piece.plan.side > -2 && (b.x - c) * piece.plan.side < 13)) moving = 0;
+          }
+        } else if (kind === 'iceBreakup') {
+          for (const g of piece.gaps) if (g - p.z > 0.9 && g - p.z < 1.7) input.press('jump');
+        } else if (kind === 'blizzardFront' && piece.inside) {
+          let best = null;
+          for (const r of piece.rocks) if (!best || Math.abs(r.z - p.z) < Math.abs(best.z - p.z)) best = r;
+          tx = best.x - p.x;
+          tz = best.z - p.z;
+          if (Math.hypot(tx, tz) < best.r + 1.6) moving = 0;
+          busy = false;
+        }
+      }
+      if (o.fight && !busy && !crossing && foe && foe.alerted && foe.distance < 7 && foe.kind !== 'yak') {
         tx = foe.position.x - p.x;
         tz = foe.position.z - p.z;
         if (foe.distance < 1.6) moving = 0.15;
@@ -165,7 +228,9 @@
           seen = threat.attackSeq * 1000 + threat.id;
           willDodge = random() < o.dodge;
         }
-        const left = threat.stateSpan - threat.stateTime + (threat.attack?.travel ?? 0) * 0.5;
+        // A leap is dodged where it lands, everything else as the blow starts.
+        const travel = threat.attack?.travel ?? 0;
+        const left = threat.stateSpan - threat.stateTime + (threat.state === 'travel' ? 0 : travel > 0.5 ? travel : travel * 0.5);
         if (willDodge && left < 0.2) {
           const s = (threat.id % 2) * 2 - 1;
           const ax = p.x - threat.position.x, az = p.z - threat.position.z;
@@ -184,7 +249,7 @@
         if (gameplay.run.tools.lantern > 0 && wraith !== gameplay.run.lanternOn) input.press('lantern');
         input.press('interact');
       }
-      input.setSprint(o.sprint === true && (input.sprint ? vitals.stamina > 25 : vitals.stamina > 75) && !(foe && foe.alerted && foe.distance < 8 && o.fight));
+      input.setSprint(rush || o.sprint === true && (input.sprint ? vitals.stamina > 25 : vitals.stamina > 75) && !(foe && foe.alerted && foe.distance < 8 && o.fight));
       // Something in the way: try one side, then the other, then a hop.
       if (p.z > bestZ + 0.5) {
         bestZ = p.z;

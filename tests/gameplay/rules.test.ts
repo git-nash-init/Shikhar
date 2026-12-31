@@ -219,9 +219,13 @@ describe('director', () => {
           for (const item of layout.items) expect(Number.isFinite(item.x + item.z)).toBe(true);
           for (const stage of plan.stages) {
             const encounters = layout.encounters.filter((e) => e.stageIndex === stage.index && !e.boss);
-            expect(encounters).toHaveLength(stageBudget(stage.difficulty).encounters);
+            // A set piece takes the place of what would have stood on its stretch of trail.
+            const pieces = layout.setPieces.filter((p) => p.stageIndex === stage.index).length;
+            const budget = stageBudget(stage.difficulty).encounters;
+            expect(encounters.length).toBeLessThanOrEqual(budget);
+            expect(encounters.length).toBeGreaterThanOrEqual(Math.max(1, budget - pieces * 2));
             const hazards = layout.hazards.filter((h) => h.stageIndex === stage.index);
-            expect(hazards.length).toBeGreaterThanOrEqual(2);
+            expect(hazards.length).toBeGreaterThanOrEqual(pieces ? 1 : 2);
             for (let i = 1; i < encounters.length; i++) expect(encounters[i].z - encounters[i - 1].z).toBeGreaterThan(24);
           }
         }

@@ -2,9 +2,9 @@
 import * as THREE from 'three';
 import type { FigureData } from './sculpt';
 
-/** Slot 0 is not a joint: its matrix carries flash, dissolve, eye glow and seam glow to the shader. */
+/** Slot 0 is not a joint: its matrix carries flash, dissolve, eye glow, seam glow, shells and snow to the shader. */
 class EffectSkeleton extends THREE.Skeleton {
-  readonly fx = new Float32Array(4);
+  readonly fx = new Float32Array(8);
   override update(): void {
     super.update();
     const m = this.boneMatrices as Float32Array | null;
@@ -23,6 +23,21 @@ export function createGeometry(data: FigureData): THREE.BufferGeometry {
   geometry.setIndex(new THREE.BufferAttribute(data.index, 1));
   geometry.computeBoundingSphere();
   return geometry;
+}
+
+const MAX_SHELLS = 6;
+
+/**
+ * The coat of a nearby body: copies of its simple build, one per fur layer, in a single
+ * draw call. It also casts the shadow, so the detailed body is drawn only once.
+ */
+export function createCoat(simple: THREE.BufferGeometry): THREE.InstancedBufferGeometry {
+  const coat = new THREE.InstancedBufferGeometry();
+  for (const name of Object.keys(simple.attributes)) coat.setAttribute(name, simple.attributes[name]);
+  coat.setIndex(simple.index);
+  coat.boundingSphere = simple.boundingSphere;
+  coat.setAttribute('aLayer', new THREE.InstancedBufferAttribute(new Float32Array(Array.from({ length: MAX_SHELLS }, (_, i) => i + 1)), 1));
+  return coat;
 }
 
 export interface Leg {
@@ -69,6 +84,9 @@ export class Rig {
   gy = 0;
   gz = 0;
   readonly fx: Float32Array;
+  /** Fur layers over the skin; 0 = the plain body. */
+  shells = 0;
+  coat: THREE.SkinnedMesh | null = null;
   readonly legs: Leg[] = [];
   private readonly rest: Float32Array;
   private readonly skeleton: EffectSkeleton;
@@ -105,6 +123,32 @@ export class Rig {
     // A fixed, generous bound: computing it from the posed vertices would be slow.
     const s = geometry.boundingSphere as THREE.Sphere;
     this.mesh.boundingSphere = new THREE.Sphere(s.center.clone(), s.radius * 1.5 + 0.4);
+  }
+
+  /** Puts a coat over the body, or takes it off. The geometry is shared between bodies of a kind. */
+  wear(geometry: THREE.InstancedBufferGeometry | null): void {
+    if (!geometry) {
+      if (this.coat) this.coat.visible = false;
+      return;
+    }
+    if (!this.coat) {
+      const coat = new THREE.SkinnedMesh(geometry, this.mesh.material);
+      coat.bind(this.skeleton, new THREE.Matrix4());
+      coat.receiveShadow = this.mesh.receiveShadow;
+      coat.name = `${this.mesh.name}:coat`;
+      coat.boundingSphere = this.mesh.boundingSphere;
+      // Each body sets its own number of layers just before it is drawn.
+      coat.onBeforeRender = () => {
+        (coat.geometry as THREE.InstancedBufferGeometry).instanceCount = this.shells;
+      };
+      coat.onBeforeShadow = () => {
+        (coat.geometry as THREE.InstancedBufferGeometry).instanceCount = 1;
+      };
+      this.mesh.add(coat);
+      this.coat = coat;
+    }
+    this.coat.geometry = geometry;
+    this.coat.visible = true;
   }
 
   joint(name: string): number {

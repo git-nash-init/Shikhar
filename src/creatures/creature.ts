@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { CreatureInfo, CreatureKind } from '../core/types';
 import { Rng, hash32, hashString } from '../core/rng';
-import { BOSS_HEALTH, KINDS, cadenceScale, powerScale, type AttackDef, type KindDef } from './kinds';
+import { bossHealth, KINDS, cadenceScale, powerScale, type AttackDef, type KindDef } from './kinds';
 
 export type StateName =
   | 'dormant'
@@ -71,6 +71,14 @@ export class Creature implements CreatureInfo {
   poiseLost = 0;
   staggerGuard = 0;
   enraged = false;
+  /** Boss only: how far the fight has turned, 0..2. */
+  phase: 0 | 1 | 2 = 0;
+  /** Projectiles thrown so far in this attack. */
+  thrown = 0;
+  lastAttack = '';
+  /** How long the next bolt lasts at least, for herds driven along the trail. */
+  boltFor = 0;
+  driven = false;
   noticed = false;
   /** Free-use timer and values for the per-kind behaviour. */
   timer = 0;
@@ -90,6 +98,8 @@ export class Creature implements CreatureInfo {
 
   /** 1 right after being hit, fades quickly. */
   flash = 0;
+  /** The boss's new attack that is still to be shown after a turn of the fight. */
+  opener = '';
   distance = 999;
   toHeroX = 0;
   toHeroZ = 1;
@@ -113,9 +123,9 @@ export class Creature implements CreatureInfo {
     this.position = new THREE.Vector3().copy(at);
     this.home = new THREE.Vector3().copy(at);
     this.rng = new Rng(hash32(seed, id, hashString(kind)));
-    this.damageScale = powerScale(difficulty);
+    this.damageScale = boss ? 1 + 0.45 * (powerScale(difficulty) - 1) : powerScale(difficulty);
     this.cadence = cadenceScale(difficulty);
-    this.maxHealth = Math.round((boss ? Math.max(BOSS_HEALTH, this.def.health * 2) : this.def.health) * this.damageScale);
+    this.maxHealth = boss ? bossHealth(difficulty) : Math.round(this.def.health * this.damageScale);
     this.health = this.maxHealth;
     this.heading = this.rng.range(-Math.PI, Math.PI);
     this.side = this.rng.chance(0.5) ? 1 : -1;

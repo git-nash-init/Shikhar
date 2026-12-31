@@ -30,6 +30,8 @@ export function hazardDamage(kind: HazardKind, difficulty: number): number {
 
 export const VITALS = {
   mercySeconds: 0.6,
+  /** Nothing can hurt the hero for this long after they were pulled out of a fall. */
+  fallGrace: 1.6,
   wraithChill: 8,
   staminaSprint: 10,
   staminaDodge: 18,

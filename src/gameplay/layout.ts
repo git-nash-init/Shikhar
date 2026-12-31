@@ -11,6 +11,8 @@ import { clamp } from '../core/noise';
 import { Rng } from '../core/rng';
 import type { BiomeId, CreatureKind, HazardKind, ItemKind, RunPlan, SpawnKind, StageDef, SurfaceKind, WorldFeatureKind } from '../core/types';
 
+import { planSetPieces, type SetPiecePlan } from './setPieces/plan';
+
 export interface Point { x: number; y: number; z: number }
 export interface ProbeFeature {
   kind: WorldFeatureKind;
@@ -73,6 +75,7 @@ export interface RunLayout {
   hazards: HazardPlacement[];
   encounters: Encounter[];
   items: ItemPlacement[];
+  setPieces: SetPiecePlan[];
 }
 
 /** No obstacle or creature before this point of a run. */
@@ -656,7 +659,9 @@ export function planItems(plan: RunPlan, world: TerrainProbe, hazards: readonly 
 }
 
 export function planLayout(plan: RunPlan, world: TerrainProbe, opts: { hasJournalPage: boolean }): RunLayout {
-  const { hazards, encounters } = planHazards(plan, world);
+  const setPieces = planSetPieces(plan, world);
+  const planned = planHazards(plan, world);
+  const { hazards, encounters } = makeRoom(plan, world, planned, setPieces);
   const items = planItems(plan, world, hazards, opts.hasJournalPage);
   // A relic in the ruins lies at the feet of the stage's guardian, so taking it has a price.
   for (const item of items) {
@@ -668,7 +673,95 @@ export function planLayout(plan: RunPlan, world: TerrainProbe, opts: { hasJourna
     item.x = spot.x;
     item.z = spot.z;
   }
-  return { hazards, encounters, items };
+  addRests(plan, world, setPieces, encounters, items);
+  addTemptations(plan, world, hazards, encounters, items);
+  return { hazards, encounters, items, setPieces };
+}
+
+/** Trail before a set piece with nothing new on it, and the quiet stretch after. */
+export const PIECE_LEAD = 16;
+export const PIECE_CALM = 34;
+
+/**
+ * A set piece is alone on its stretch of trail, and the hero can breathe after
+ * it. Packs that would have stood there wait further on, if there is room.
+ */
+function makeRoom(
+  plan: RunPlan, world: TerrainProbe, planned: { hazards: HazardPlacement[]; encounters: Encounter[] }, pieces: readonly SetPiecePlan[],
+): { hazards: HazardPlacement[]; encounters: Encounter[] } {
+  let { hazards, encounters } = planned;
+  for (const piece of pieces) {
+    const from = piece.z - PIECE_LEAD;
+    const to = piece.end + PIECE_CALM;
+    hazards = hazards.filter((h) => {
+      if (piece.kind === 'avalancheChase' && h.kind === 'avalanche' && h.stageIndex === piece.stageIndex) return false;
+      // What the world built stays: a bridge is still a bridge.
+      return h.onFeature || h.z + footprint(h) < piece.z - 6 || h.z - footprint(h) > piece.end + 12;
+    });
+    encounters = encounters.filter((e) => {
+      if (e.boss || e.z < from || e.z > to) return true;
+      const stage = plan.stages[e.stageIndex];
+      const limit = stage.zEnd - (e.stageIndex === plan.stages.length - 1 ? BOSS_ARENA + 14 : 10);
+      for (let z = to + 6; z < limit; z += 8) {
+        if (encounters.some((o) => o !== e && Math.abs(o.z - z) < 26)) continue;
+        const shift = z - e.z;
+        for (const m of e.members) {
+          const beside = m.x - world.pathCenterX(m.z);
+          m.z += shift;
+          const spot = settle(world, world.pathCenterX(m.z) + beside, m.z, 1);
+          m.x = spot.x;
+          m.z = spot.z;
+        }
+        e.z = z;
+        return true;
+      }
+      return false;
+    });
+  }
+  encounters.sort((a, b) => a.z - b.z);
+  return { hazards, encounters };
+}
+
+/** After the fright, something kind: a herb, tea and stones by the trail. And a last rest before the boss. */
+function addRests(plan: RunPlan, world: TerrainProbe, pieces: readonly SetPiecePlan[], encounters: readonly Encounter[], items: ItemPlacement[]): void {
+  const lay = (kind: ItemKind, stageIndex: number, z: number, beside: number, amount = 1) => {
+    const spot = settle(world, world.pathCenterX(z) + beside, z, 0.6);
+    items.push({ kind, stageIndex, x: spot.x, z: spot.z, amount });
+  };
+  for (const piece of pieces) {
+    const z = piece.end + 12;
+    lay('herb', piece.stageIndex, z, 2.2);
+    if (plan.stages[piece.stageIndex].biome === 'glacier') lay('tea', piece.stageIndex, z + 3, -2.4);
+    for (let i = 0; i < 4; i++) lay('stone', piece.stageIndex, z + 5 + i * 1.8, Math.sin(i) * 0.8, 2);
+  }
+  const boss = encounters.find((e) => e.boss);
+  if (boss) {
+    lay('herb', boss.stageIndex, boss.z - 42, 2.4);
+    lay('herb', boss.stageIndex, boss.z - 40, -2.6);
+    lay('tea', boss.stageIndex, boss.z - 37, 1.6);
+  }
+}
+
+/** Worth the risk or not? Stones out on the thin ice, and at the bear's back. */
+function addTemptations(plan: RunPlan, world: TerrainProbe, hazards: readonly HazardPlacement[], encounters: readonly Encounter[], items: ItemPlacement[]): void {
+  const rng = new Rng(plan.seed).fork('temptation');
+  const pile = (stageIndex: number, x: number, z: number, count: number, ring: number) => {
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2;
+      items.push({ kind: 'stone', stageIndex, x: x + Math.cos(a) * ring, z: z + Math.sin(a) * ring, amount: 3 });
+    }
+  };
+  for (const stage of plan.stages) {
+    const ice = hazards.find((h) => h.kind === 'thinIce' && h.stageIndex === stage.index);
+    if (ice) pile(stage.index, ice.x, ice.z, 5, 1.6);
+    const bear = encounters.find((e) => e.kind === 'bear' && e.stageIndex === stage.index);
+    if (!bear) continue;
+    const m = bear.members[0];
+    const away = Math.sign(m.x - world.pathCenterX(m.z)) || 1;
+    const spot = settle(world, m.x + away * 4, m.z + 2, 0.8);
+    if (rng.chance(0.5)) items.push({ kind: 'relic', stageIndex: stage.index, x: spot.x, z: spot.z, amount: 1 });
+    pile(stage.index, spot.x, spot.z, 4, 1.4);
+  }
 }
 
 /** One of each obstacle and item along the first metres (`?hazardtest=1`). */
@@ -687,5 +780,5 @@ export function planTestLayout(plan: RunPlan, world: TerrainProbe): RunLayout {
   });
   const itemKinds: ItemKind[] = ['herb', 'tea', 'flare', 'lanternOil', 'rope', 'stone', 'relic', 'journalPage'];
   const items = itemKinds.map((kind, i) => ({ kind, stageIndex: 0, x: world.pathCenterX(12) + (i - 3.5) * 1.7, z: 13, amount: kind === 'stone' ? 2 : 1 }));
-  return { hazards, encounters: [], items };
+  return { hazards, encounters: [], items, setPieces: [] };
 }

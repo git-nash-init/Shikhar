@@ -5,7 +5,8 @@
 import type * as THREE from 'three';
 import type { CreatureKind, ParticleKind } from '../core/types';
 import { Creature } from './creature';
-import { HERO_RADIUS, inArc, inRing, windupTime, wrapAngle, type AttackDef } from './kinds';
+import { INTRO_SECONDS, OPENING_BONUS, PHASE_HASTE, PHASE_OPENER, TURNING_ARMOUR, bossPhase, chooseBossAttack } from './boss';
+import { BRACE_SPEED, HERO_RADIUS, inArc, inRing, isPerfectDodge, windupTime, wrapAngle, type AttackDef } from './kinds';
 
 /** Everything the behaviour needs from the rest of the game. */
 export interface CreatureHost {
@@ -28,6 +29,12 @@ export interface CreatureHost {
   emit(type: 'spawned' | 'alert' | 'attack' | 'hit' | 'died', creature: Creature, damage: number): void;
   particles(kind: ParticleKind, x: number, y: number, z: number, count: number, scale: number): void;
   shake(amount: number, x: number, z: number): void;
+  /** A bridge deck (with a little of both banks). Creatures never fight on one. */
+  onBridge?(x: number, z: number): boolean;
+  /** The hero slipped this creature's blow at the last moment. */
+  perfectDodge?(creature: Creature): void;
+  /** The boss is met for the first time, or falls. */
+  bossMoment?(kind: 'bossIntro' | 'bossDown', creature: Creature, seconds: number): void;
 }
 
 export interface Boulder {
@@ -56,6 +63,12 @@ const DETOUR_LIMIT = 6;
 const AIM_UNTIL = 0.72;
 /** Hero feet this far above the ground clear a ground shockwave. */
 const JUMP_CLEARS = 0.7;
+/** While the hero crosses a bridge, creatures keep this far from them. */
+const BRIDGE_ROOM = 9;
+/** A herd driven along the trail runs this much faster than a lone frightened yak. */
+const DRIVEN = 1.4;
+/** Pause between the blocks of a volley. */
+const VOLLEY_GAP = 0.45;
 
 export class CreatureSystem {
   /** Living creatures; the same array every call. */
@@ -71,6 +84,12 @@ export class CreatureSystem {
   /** Wolf that currently has the pack's permission to dart in, and until when. */
   private wolfTurn = 0;
   private wolfTurnUntil = 0;
+  /** When the hero last began a dodge. */
+  private dodgedAt = -99;
+  /** The boss has been introduced; everything stands still until `truceUntil`. */
+  private introduced = false;
+  private truceUntil = -99;
+  private heroOnBridge = false;
 
   constructor(private host: CreatureHost) {
     for (let i = 0; i < 3; i++) {
@@ -102,6 +121,19 @@ export class CreatureSystem {
     this.wolfTurn = 0;
     this.lanternOn = false;
     this.lanternRadius = 0;
+    this.introduced = false;
+    this.truceUntil = -99;
+    this.dodgedAt = -99;
+  }
+
+  /** The hero started a dodge right now. */
+  heroDodged(): void {
+    this.dodgedAt = this.host.now;
+  }
+
+  /** Everything is held still for the boss's introduction. */
+  get truce(): boolean {
+    return this.host.now < this.truceUntil;
   }
 
   setLantern(on: boolean, radius: number): void {
@@ -138,7 +170,8 @@ export class CreatureSystem {
     c.flash = 1;
     const dormant = c.state === 'dormant' || c.state === 'waking';
     // Solid stone shrugs off most of a blow until it moves.
-    const amount = dormant ? damage * 0.5 : damage;
+    const opening = c.boss && (c.state === 'recover' || c.state === 'stagger');
+    const amount = dormant ? damage * 0.5 : opening ? damage * OPENING_BONUS : c.boss && c.phase > 0 && c.state === 'alert' ? damage * TURNING_ARMOUR : damage;
     c.health = Math.max(0, c.health - amount);
     const y = p.y + c.lift + c.def.height * 0.55;
     if (c.kind === 'guardian') this.host.particles('rockDebris', p.x - dx * 0.5, y, p.z - dz * 0.5, 8, 0.7);
@@ -164,18 +197,30 @@ export class CreatureSystem {
       c.alerted = true;
       c.setState('chase');
     }
-    if (c.boss && !c.enraged && c.health < c.maxHealth * 0.5) {
-      c.enraged = true;
-      c.attack = null;
-      c.setState('alert', 1.1);
-      this.host.shake(0.35, p.x, p.z);
-      return;
+    if (c.boss) {
+      const phase = bossPhase(c.health, c.maxHealth);
+      if (phase > c.phase && c.state !== 'travel') {
+        // The fight turns: it beats its chest and bellows, and the hero gets a breath.
+        c.phase = phase;
+        c.enraged = true;
+        c.attack = null;
+        c.lift = 0;
+        c.special = 0.6;
+        c.poiseLost = 0;
+        c.opener = PHASE_OPENER[phase];
+        c.setState('alert', 1.4);
+        this.puff(c, p.x, p.z, 20, 1.6);
+        this.host.shake(0.5, p.x, p.z);
+        return;
+      }
     }
     const push = c.def.poise > 0 ? 0.8 : c.kind === 'crawler' ? 5 : 3.2;
     c.pushX += dx * push;
     c.pushZ += dz * push;
-    c.poiseLost += amount;
-    if (c.staggerGuard <= 0 && c.poiseLost >= c.def.poise && c.state !== 'travel') {
+    // Nothing shakes the boss out of its bellow at a turn of the fight.
+    const turning = c.boss && c.opener !== '' && c.state === 'alert';
+    if (!turning) c.poiseLost += amount;
+    if (!turning && c.staggerGuard <= 0 && c.poiseLost >= c.def.poise && c.state !== 'travel') {
       c.poiseLost = 0;
       c.staggerGuard = c.def.staggerTime + (c.boss ? 6 : c.def.poise > 0 ? 3 : 0.7);
       c.attack = null;
@@ -200,6 +245,12 @@ export class CreatureSystem {
       this.host.particles('dust', p.x, p.y + 0.3, p.z, 14, 1.5);
     } else if (c.kind === 'crawler') this.host.particles('iceShards', p.x, y, p.z, 18, 1);
     if (this.wolfTurn === c.id) this.wolfTurn = 0;
+    if (c.boss) {
+      for (const b of this.boulders) b.active = false;
+      this.puff(c, p.x, p.z, 26, 1.8);
+      this.host.shake(0.8, p.x, p.z);
+      this.host.bossMoment?.('bossDown', c, 2.6);
+    }
     this.host.emit('died', c, 0);
   }
 
@@ -215,6 +266,7 @@ export class CreatureSystem {
         continue;
       }
       if (c.kind === 'yak') {
+        for (const other of this.live) if (other.kind === 'yak') other.boltFor = seconds;
         this.spook(c, position.x, position.z, 0);
         continue;
       }
@@ -278,6 +330,7 @@ export class CreatureSystem {
   update(dt: number): void {
     const host = this.host;
     const hero = host.heroPosition;
+    this.heroOnBridge = host.onBridge?.(hero.x, hero.z) ?? false;
     for (let i = this.live.length - 1; i >= 0; i--) {
       const c = this.live[i];
       const dx = hero.x - c.position.x;
@@ -339,6 +392,7 @@ export class CreatureSystem {
     }
 
     if (host.heroDown) this.backOff(c);
+    else if (this.truce && !(c.boss && c.state === 'alert')) this.standStill(c);
     else if (c.state === 'flee') this.flee(c);
     else if (!this.combat(c, dt)) this.think(c, dt);
     this.move(c, dt);
@@ -355,6 +409,26 @@ export class CreatureSystem {
       if (c.state !== 'retreat') c.setState('retreat');
       this.go(c, -c.toHeroX, -c.toHeroZ, c.def.walk * 1.5);
     } else if (c.state !== 'idle') c.setState('idle');
+  }
+
+  /** The boss is being introduced: nothing else may use the moment. */
+  private standStill(c: Creature): void {
+    if (c.state === 'dormant' || c.state === 'waking') return;
+    c.attack = null;
+    c.lift = 0;
+    c.cooldown = Math.max(c.cooldown, 0.8);
+    c.faceHero = c.alerted;
+    if (c.state !== 'idle') c.setState('idle');
+  }
+
+  /** The hero is on a bridge: nobody follows, strikes across or waits right at its end. */
+  private waitForBridge(c: Creature): boolean {
+    if (!this.heroOnBridge || c.busy || !c.alerted || c.kind === 'yak' || c.kind === 'guardian') return false;
+    if (c.state === 'idle' || c.state === 'patrol' || c.state === 'flee') return false;
+    c.cooldown = Math.max(c.cooldown, 0.5);
+    c.faceHero = true;
+    if (c.distance < BRIDGE_ROOM) this.go(c, -c.toHeroX, -c.toHeroZ, c.def.run * 0.5);
+    return true;
   }
 
   private flee(c: Creature): void {
@@ -374,7 +448,7 @@ export class CreatureSystem {
 
   /** Limits how many of a kind strike together so the hero is not buried. */
   private mayAttack(c: Creature): boolean {
-    if (c.cooldown > 0 || this.host.heroDown) return false;
+    if (c.cooldown > 0 || this.host.heroDown || this.heroOnBridge) return false;
     const last = this.lastAttackStart.get(c.kind);
     if (last !== undefined && this.host.now - last < c.def.attackGap) return false;
     let busy = 0;
@@ -386,7 +460,9 @@ export class CreatureSystem {
     c.attack = def;
     c.attackSeq++;
     c.attackLocked = false;
-    c.setState('windup', windupTime(def, c.enraged ? 1.3 : 1));
+    c.setState('windup', windupTime(def, c.boss ? PHASE_HASTE[c.phase] : 1));
+    c.thrown = 0;
+    c.lastAttack = def.id;
     this.lastAttackStart.set(c.kind, this.host.now);
     this.aim(c, def);
     this.host.emit('attack', c, 0);
@@ -440,7 +516,9 @@ export class CreatureSystem {
         this.turn(c, Math.atan2(0, c.side), dt, 2.2);
         if (c.stateTime >= c.stateSpan) {
           c.attack = null;
-          c.setState('stampede', c.rng.range(4.5, 6.5));
+          c.setState('stampede', Math.max(c.rng.range(4.5, 6.5), c.boltFor));
+          c.driven = c.boltFor > 6;
+          c.boltFor = 0;
         }
         return true;
       }
@@ -467,7 +545,7 @@ export class CreatureSystem {
       const t = Math.min(1, c.stateTime / c.stateSpan);
       const x = c.fromX + (c.aimX - c.fromX) * t;
       const z = c.fromZ + (c.aimZ - c.fromZ) * t;
-      if (c.kind === 'wraith' || this.host.waterDepthAt(x, z) <= MAX_WADE) {
+      if (!this.blocked(c, x, z)) {
         c.position.x = x;
         c.position.z = z;
       }
@@ -481,6 +559,10 @@ export class CreatureSystem {
       return true;
     }
     if (c.state === 'active') {
+      if (def.id === 'volley' && c.thrown < 3 && c.stateTime >= c.thrown * VOLLEY_GAP) {
+        this.aim(c, def);
+        this.throwBoulder(c);
+      }
       if (c.stateTime >= def.active) {
         c.cooldown = def.cooldown * c.cadence * c.rng.range(0.85, 1.2) * (c.enraged ? 0.7 : 1);
         c.setState('recover', def.recover * (c.enraged ? 0.75 : 1));
@@ -516,12 +598,15 @@ export class CreatureSystem {
       this.throwBoulder(c);
       return;
     }
-    if (def.id === 'slam') {
+    if (def.id === 'roar') {
+      this.puff(c, p.x + fx * 2, p.z + fz * 2, 26, 2);
+      host.shake(0.8, p.x, p.z);
+    } else if (def.id === 'slam' || def.id === 'leapSlam') {
       this.puff(c, p.x + fx, p.z + fz, 26, 1.8);
-      host.particles('rockDebris', p.x + fx, p.y + 0.3, p.z + fz, 14, 1.2);
+      host.particles(c.kind === 'yeti' ? 'iceShards' : 'rockDebris', p.x + fx, p.y + 0.3, p.z + fz, 14, 1.2);
       host.shake(0.7, p.x, p.z);
     } else if (def.id === 'fist') {
-      host.particles('rockDebris', p.x + fx * 1.8, p.y + 0.4, p.z + fz * 1.8, 8, 0.8);
+      host.particles(c.kind === 'yeti' ? 'iceShards' : 'rockDebris', p.x + fx * 1.8, p.y + 0.4, p.z + fz * 1.8, 8, 0.8);
       host.particles('dust', p.x + fx * 1.8, p.y + 0.3, p.z + fz * 1.8, 8, 1);
       host.shake(0.3, p.x, p.z);
     } else if (def.id === 'swing' || def.id === 'maul') {
@@ -531,12 +616,22 @@ export class CreatureSystem {
     }
     const hero = host.heroPosition;
     if (Math.abs(hero.y - p.y) > 2.6) return;
-    const hit =
+    const inside =
       def.shape === 'cone'
         ? inArc(p.x, p.z, fx, fz, def.reach, def.arc, hero.x, hero.z, HERO_RADIUS)
-        : inRing(p.x, p.z, def.reach, hero.x, hero.z, HERO_RADIUS) &&
-          !(def.id === 'slam' && hero.y - host.heightAt(hero.x, hero.z) > JUMP_CLEARS);
-    if (hit) this.hitHero(c, def, p);
+        : inRing(p.x, p.z, def.reach, hero.x, hero.z, HERO_RADIUS);
+    const jumped = (def.id === 'slam' || def.id === 'leapSlam') && hero.y - host.heightAt(hero.x, hero.z) > JUMP_CLEARS;
+    const braced = def.id === 'roar' && Math.hypot(host.heroVelocity.x, host.heroVelocity.z) < BRACE_SPEED;
+    if (inside && !jumped && !braced && this.hitHero(c, def, p)) return;
+    if (!jumped && !braced) this.judgeDodge(c, inside ? 0 : Math.max(0, Math.hypot(hero.x - p.x, hero.z - p.z) - def.reach));
+  }
+
+  /** The blow missed: was it a dodge at the last moment? */
+  private judgeDodge(c: Creature, gap: number): void {
+    if (this.host.heroDown || !isPerfectDodge(this.dodgedAt, this.host.now, gap)) return;
+    // One dodge, one reward, however many blows it slipped.
+    this.dodgedAt = -99;
+    this.host.perfectDodge?.(c);
   }
 
   private hitHero(c: Creature, def: AttackDef, from: THREE.Vector3, dirX?: number, dirZ?: number): boolean {
@@ -557,6 +652,7 @@ export class CreatureSystem {
   }
 
   private throwBoulder(c: Creature): void {
+    c.thrown++;
     const b = this.boulders.find((candidate) => !candidate.active);
     if (!b) return;
     b.active = true;
@@ -592,14 +688,15 @@ export class CreatureSystem {
       const c = b.owner;
       b.owner = null;
       if (!c) continue;
-      const def = c.def.attacks.boulder;
+      const def = c.def.attacks[c.phase > 0 && c.lastAttack === 'volley' ? 'volley' : 'boulder'];
       const hero = host.heroPosition;
       if (Math.abs(hero.y - b.toY) < 2.4 && inRing(b.toX, b.toZ, def.reach, hero.x, hero.z, HERO_RADIUS)) {
         const dx = hero.x - b.toX;
         const dz = hero.z - b.toZ;
         const d = Math.hypot(dx, dz);
-        this.hitHero(c, def, c.position, d > 0.1 ? dx / d : Math.sin(c.heading), d > 0.1 ? dz / d : Math.cos(c.heading));
-      }
+        const hit = this.hitHero(c, def, c.position, d > 0.1 ? dx / d : Math.sin(c.heading), d > 0.1 ? dz / d : Math.cos(c.heading));
+        if (!hit) this.judgeDodge(c, 0);
+      } else this.judgeDodge(c, Math.hypot(hero.x - b.toX, hero.z - b.toZ) - def.reach);
     }
   }
 
@@ -640,6 +737,7 @@ export class CreatureSystem {
       c.timer = 2;
       return;
     }
+    if (this.waitForBridge(c)) return;
     switch (c.kind) {
       case 'wolf':
         return this.thinkWolf(c);
@@ -1032,7 +1130,7 @@ export class CreatureSystem {
     const drift = Math.sign(lane) * Math.max(0, Math.abs(lane) - 4) * 0.5;
     const dx = host.pathCenterX(ahead) - host.pathCenterX(c.position.z) + drift;
     const d = Math.hypot(dx, 9);
-    this.go(c, dx / d, (c.side * 9) / d, c.def.run);
+    this.go(c, dx / d, (c.side * 9) / d, c.def.run * (c.driven ? DRIVEN : 1));
     if (c.position.z < host.minZ + 3) c.side = 1;
     if (c.position.z > host.maxZ - 12) c.side = -1;
     if (c.stateTime % 0.4 < dt) this.puff(c, c.position.x, c.position.z, 4, 0.9);
@@ -1047,6 +1145,7 @@ export class CreatureSystem {
         const s = across >= 0 ? 1 : -1;
         const hit = this.hitHero(c, def, c.position, fz * s * 0.85 + fx * 0.5, -fx * s * 0.85 + fz * 0.5);
         c.special = hit ? def.cooldown : 0.45;
+        if (!hit) this.judgeDodge(c, 0);
       }
     }
     if (c.stateTime >= c.stateSpan) {
@@ -1058,12 +1157,18 @@ export class CreatureSystem {
   }
 
   private thinkYeti(c: Creature): void {
-    const { swing, slam, boulder } = c.def.attacks;
+    const { swing, slam } = c.def.attacks;
     if (c.state === 'idle' || c.state === 'patrol') {
       if (this.wander(c, c.boss ? 2 : 6)) {
         this.notice(c);
         // Rises and roars before it comes.
-        c.setState('alert', c.boss ? 1.5 : 0.9);
+        const intro = c.boss && !this.introduced && this.host.bossMoment !== undefined;
+        c.setState('alert', intro ? INTRO_SECONDS + 0.4 : c.boss ? 1.5 : 0.9);
+        if (intro) {
+          this.introduced = true;
+          this.truceUntil = this.host.now + INTRO_SECONDS;
+          this.host.bossMoment?.('bossIntro', c, INTRO_SECONDS);
+        }
         if (c.boss) this.host.shake(0.3, c.position.x, c.position.z);
       }
       return;
@@ -1073,6 +1178,7 @@ export class CreatureSystem {
       if (c.stateTime >= c.stateSpan) {
         c.special = Math.max(c.special, 1.5);
         c.setState('chase');
+        this.open(c);
       }
       return;
     }
@@ -1080,17 +1186,22 @@ export class CreatureSystem {
     c.alerted = true;
     const facing = c.toHeroX * Math.sin(c.heading) + c.toHeroZ * Math.cos(c.heading);
     if (this.mayAttack(c)) {
-      if (c.distance < slam.maxRange && c.special <= 0) {
-        c.special = (c.enraged ? 5 : 8) * c.cadence;
+      if (this.open(c)) return;
+      if (c.boss) {
+        const id = chooseBossAttack({
+          phase: c.phase, distance: c.distance, facing, specialReady: c.special <= 0, closing: c.stateTime, previous: c.lastAttack, roll: c.rng.next(),
+        });
+        if (id) {
+          if (id === 'slam' || id === 'leapSlam' || id === 'roar') c.special = (c.enraged ? 4.5 : 6.5) * c.cadence;
+          this.beginAttack(c, c.def.attacks[id]);
+          return;
+        }
+      } else if (c.distance < slam.maxRange && c.special <= 0) {
+        c.special = 8 * c.cadence;
         this.beginAttack(c, slam);
         return;
-      }
-      if (c.distance < swing.maxRange && facing > 0.4) {
+      } else if (c.distance < swing.maxRange && facing > 0.4) {
         this.beginAttack(c, swing);
-        return;
-      }
-      if (c.boss && c.distance > boulder.minRange && c.distance < boulder.maxRange && facing > 0.8 && c.stateTime > 1.2) {
-        this.beginAttack(c, boulder);
         return;
       }
     }
@@ -1099,6 +1210,16 @@ export class CreatureSystem {
     const pace = bounding ? 2.5 : (c.boss ? 1.15 : 1) * (c.enraged ? 1.4 : 1);
     if (c.distance > 2.4) this.approach(c, c.def.run * pace);
     else c.faceHero = true;
+  }
+
+  /** Shows the attack a new phase brings, once, however the hero interrupted it before. */
+  private open(c: Creature): boolean {
+    if (!c.opener) return false;
+    const def = c.def.attacks[c.opener];
+    c.opener = '';
+    c.special = 4.5 * c.cadence;
+    this.beginAttack(c, def);
+    return true;
   }
 
   // ------------------------------------------------------------ movement
@@ -1120,6 +1241,7 @@ export class CreatureSystem {
   }
 
   private blocked(c: Creature, x: number, z: number): boolean {
+    if (this.host.onBridge?.(x, z)) return true;
     return c.kind !== 'wraith' && this.host.waterDepthAt(x, z) > MAX_WADE;
   }
 
