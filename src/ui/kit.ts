@@ -198,7 +198,7 @@ export function dialog(kit: Kit, title: string, className: string, onClose: () =
     'header',
     'sk-dialog-head',
     kit.heading('h2', title),
-    kit.button({ action: 'close', icon: 'close', aria: kit.t('ui.close'), className: 'sk-round', sound: 'uiBack', onTap: onClose }),
+    kit.button({ action: 'close', icon: 'close', aria: kit.t('ui.close'), className: 'sk-round', sound: 'uiClose', onTap: onClose }),
   );
   const panel = h('section', `sk-glass sk-dialog ${className}`, head, ...body);
   panel.setAttribute('role', 'dialog');

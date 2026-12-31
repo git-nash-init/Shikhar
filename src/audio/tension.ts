@@ -53,8 +53,8 @@ export function breathing(breathless: number, cold: number): Breath | null {
  * follow the wind-up and travel of each creature's quickest common attack.
  */
 export const IMPACT_DELAY: Record<CreatureKind, number> = {
-  crawler: 0.76,
-  wolf: 0.78,
+  crawler: 0.82,
+  wolf: 0.82,
   wraith: 0.9,
   leopard: 1.3,
   bear: 1.07,

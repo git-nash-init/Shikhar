@@ -127,13 +127,14 @@ export class CampScreen {
       kit.heading('h1', t('ui.camp.title')),
       this.speech(npc),
       chip,
-      kit.button({ action: 'settings', icon: 'gear', aria: t('ui.settings'), className: 'sk-round', onTap: () => this.settings.openSettings() }),
+      kit.button({ action: 'settings', icon: 'gear', aria: t('ui.settings'), className: 'sk-round', sound: 'uiOpen', onTap: () => this.settings.openSettings() }),
     );
 
     const dock = h('nav', 'sk-glass sk-dock');
     for (const [tab, iconName] of TABS) {
       const button = kit.button({
         action: `tab-${tab}`,
+        sound: 'uiTab',
         icon: iconName,
         label: t(`ui.tab.${tab}`),
         className: 'sk-tab',
@@ -338,6 +339,7 @@ export class CampScreen {
     for (const c of characters) {
       const button = kit.button({
         action: `climber-${c.id}`,
+        sound: 'uiTab',
         aria: kit.name(`char.${c.id}.name`, c.id),
         onTap: () => {
           if (this.climber === c.id) return;
@@ -406,6 +408,7 @@ export class CampScreen {
     } else {
       action = kit.button({
         action: 'climber-select',
+        sound: 'uiSelect',
         label: kit.t(c.selected ? 'ui.char.selected' : 'ui.char.select'),
         icon: c.selected ? 'check' : 'arrow',
         className: c.selected ? 'sk-hero is-settled' : 'sk-primary sk-hero',
@@ -500,6 +503,7 @@ export class CampScreen {
       const [n, total] = view === 'pages' ? [found, pages.length] : [met, CREATURES.length];
       const button = kit.button({
         action: `journal-${view}`,
+        sound: 'uiTab',
         icon: view === 'pages' ? 'book' : 'claw',
         label: kit.t(`ui.journal.${view}`),
         className: 'sk-side-tab',

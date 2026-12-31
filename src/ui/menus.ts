@@ -25,6 +25,7 @@ export function titleScreen(kit: Kit, settings: SettingsUi): HTMLElement {
       icon: 'gear',
       aria: kit.t('ui.settings'),
       className: 'sk-round sk-corner',
+      sound: 'uiOpen',
       onTap: () => settings.openSettings(),
     }),
     kit.button({
