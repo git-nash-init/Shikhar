@@ -113,7 +113,7 @@ describe('difficulty', () => {
     w.run(1 / 30);
     w.system.beginAttack(c, c.def.attacks.swing);
     w.runUntil(() => w.hits.length > 0, 3);
-    expect(w.hits[0].amount).toBe(Math.round(22 * 1.8));
+    expect(w.hits[0].amount).toBe(Math.round(c.def.attacks.swing.damage * 1.8));
   });
 });
 

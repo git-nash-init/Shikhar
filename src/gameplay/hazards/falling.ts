@@ -26,11 +26,16 @@ export class Rockfall extends Hazard {
   private time = 0;
   private trickle = 0;
   private struck = false;
+  private readonly reach: number;
+  /** Rocks off a wall further away come faster, and set off sooner. */
+  private readonly haste: number;
 
   constructor(world: HazardWorld, place: HazardPlacement) {
     super(world, place);
     const count = 3 + Math.round(place.difficulty * 3);
-    const sx = this.position.x + place.side * 23;
+    this.reach = place.reach ?? 23;
+    this.haste = 0.55 + (0.45 * this.reach) / 23;
+    const sx = this.position.x + place.side * this.reach;
     this.source = { x: sx, y: this.ground(sx, place.z), z: place.z };
     this.mesh = this.instanced(world.visuals.boulder, this.ctx.render.materials.rock(), count + this.pebbles + this.rubble);
     for (let i = 0; i < count; i++) {
@@ -57,7 +62,7 @@ export class Rockfall extends Hazard {
     const hero = this.ctx.player.position;
     if (this.phase === 'idle') {
       // Early enough that someone walking arrives with the rocks and someone alert does not.
-      if (!this.world.heroActive || this.place.z - hero.z > 15 || this.place.z - hero.z < -4 || Math.abs(hero.x - this.position.x) > 22) return;
+      if (!this.world.heroActive || this.place.z - hero.z > 15 * ((1.15 + (2.1 * this.reach) / 23 / this.haste) / 3.25) || this.place.z - hero.z < -4 || Math.abs(hero.x - this.position.x) > 22) return;
       this.warn(this.from.set(this.source.x, this.source.y, this.source.z));
       const { side } = this.place;
       for (let i = 0; i < this.boulders.length; i++) {
@@ -65,7 +70,7 @@ export class Rockfall extends Hazard {
         b.x = this.source.x + this.rng.range(-2, 2);
         b.z = this.source.z + this.rng.range(-3, 3);
         b.y = this.ground(b.x, b.z) + 1.5 + b.r;
-        b.vx = -side * this.rng.range(9.5, 12.5);
+        b.vx = -side * this.rng.range(9.5, 12.5) * this.haste;
         b.vz = this.rng.range(-1.6, 1.6);
         b.vy = this.rng.range(0, 3);
         const mark = this.position.x + this.rng.range(-3, 3);
@@ -93,7 +98,7 @@ export class Rockfall extends Hazard {
         hideInstance(this.mesh, count + i);
         continue;
       }
-      const x = this.source.x - this.place.side * t * (6 + (i % 3));
+      const x = this.source.x - this.place.side * t * (6 + (i % 3)) * this.haste;
       const z = this.source.z + ((i * 1.7) % 6) - 3;
       const hop = Math.abs(Math.sin(t * (7 + (i % 4)))) * 0.5 * (1.9 - t);
       this.q.setFromAxisAngle(this.axis.set(0, 0, 1), t * 11);
@@ -129,7 +134,7 @@ export class Rockfall extends Hazard {
       // Keeps its speed on the way to the trail, then tires on the far side.
       if ((b.x - this.position.x) * this.place.side < -4) b.vx *= Math.exp(-0.9 * dt);
       const travelled = (this.source.x - b.x) * this.place.side;
-      if (travelled > 40 || Math.abs(b.vx) < 2.5) {
+      if (travelled > this.reach + 17 || Math.abs(b.vx) < 2.5) {
         this.puff('rockDebris', b.x, b.y, b.z, 6);
         b.r = 0;
         hideInstance(this.mesh, i);

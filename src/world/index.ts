@@ -173,7 +173,7 @@ export function createWorld(ctx: GameContext): WorldApi {
     waters.name = 'water';
     const water = buildWater(ctx, field, waters);
     const ice = buildIce(ctx, field, waters);
-    const segments = ctx.render.tier === 'low' ? 110 : ctx.render.tier === 'medium' ? 170 : 240;
+    const segments = ctx.render.tier === 'low' ? 160 : ctx.render.tier === 'medium' ? 170 : 240;
     const backdrop = spec.flat ? null : buildBackdrop(spec.seed, library.backdrop, segments, spec.camp === true);
     root.add(ground.group, scenery.group, waters);
     if (backdrop) root.add(backdrop);

@@ -61,7 +61,8 @@ function chasmMaterial(): THREE.MeshStandardMaterial {
         float u = vCrack.x + ray.x * reach;
         float ribs = 0.5 + 0.28 * sin(u * 4.1 + sin(u * 1.7) * 2.0) + 0.22 * sin(u * 11.0 + deep * 3.0);
         float d = deep + (ribs - 0.5) * 0.22;
-        vec3 lip = mix(vColor.rgb, vec3(1.0), 0.62);
+        // Snow on the lip of an ice crack, bare earth on a gorge.
+        vec3 lip = mix(vColor.rgb * 1.15, mix(vColor.rgb, vec3(1.0), 0.62), step(vColor.r, vColor.b));
         vec3 wall = mix(lip, vColor.rgb * (0.75 + 0.5 * ribs), smoothstep(0.02, 0.34, d));
         diffuseColor.rgb = mix(wall, vColor.rgb * 0.035, smoothstep(0.28, 1.0, d));
       }`,

@@ -26,6 +26,8 @@ export interface TerrainProbe {
   surfaceAt(x: number, z: number): SurfaceKind;
   pathCenterX(z: number): number;
   getSpawnPoints(kind: SpawnKind, stageIndex: number, count: number): readonly Point[];
+  /** Pushes a point out of trees, rocks and walls. */
+  resolveCollision?(position: Point, radius: number): boolean;
 }
 
 export interface HazardPlacement {
@@ -44,6 +46,8 @@ export interface HazardPlacement {
   hidden: boolean;
   /** Sits on a bridge that the world built. */
   onFeature: boolean;
+  /** Rockfall: how far to the side the slope stands that the rocks come off. */
+  reach?: number;
   seed: number;
 }
 
@@ -260,6 +264,73 @@ function trailHeading(world: TerrainProbe, z: number): number {
   return Math.atan2(world.pathCenterX(z + 2) - world.pathCenterX(z - 2), 4);
 }
 
+/** Height difference across a circle. */
+function relief(world: TerrainProbe, x: number, z: number, radius: number): number {
+  let low = Infinity;
+  let high = -Infinity;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const h = world.heightAt(x + Math.cos(a) * radius, z + Math.sin(a) * radius);
+    low = Math.min(low, h);
+    high = Math.max(high, h);
+  }
+  return high - low;
+}
+
+/** How far along the trail an obstacle's own pieces reach. Boulders only roll through, so a rockfall needs little. */
+function footprint(h: HazardPlacement): number {
+  switch (h.kind) {
+    case 'crevasse':
+      return 4;
+    case 'rockfall':
+      return 2;
+    case 'icicles':
+      return 3;
+    case 'riverCurrent':
+      return 0;
+    default:
+      return h.size;
+  }
+}
+
+/**
+ * Keeps obstacles off what the world has built: nothing blocks a campfire or a
+ * gate, sits on a bridge or in a ford, or lies in water.
+ */
+export function clearOfWorld(world: TerrainProbe, h: HazardPlacement): boolean {
+  if (h.onFeature || h.kind === 'riverCurrent') return true;
+  const reach = footprint(h);
+  for (const f of world.features) {
+    const gap = Math.abs(f.position.z - h.z);
+    const room =
+      f.kind === 'campfire' ? f.radius + 2.5 : f.kind === 'gate' ? 3 : f.kind === 'bridge' ? f.radius + 2 : f.kind === 'river' ? f.radius : -1;
+    if (room >= 0 && gap < room + reach) return false;
+  }
+  for (const dz of [-reach, 0, reach]) if (world.waterDepthAt(h.x, h.z + dz) > 0.1) return false;
+  return true;
+}
+
+/** Moves a creature or an item out of trees, rocks, walls, deep water and off cliffs. */
+export function settle(world: TerrainProbe, x: number, z: number, radius: number): { x: number; z: number } {
+  const p = { x, y: 0, z };
+  for (let tries = 0; tries < 12; tries++) {
+    // Neighbouring trunks can hand a point back and forth, so push a few times.
+    let free = true;
+    for (let k = 0; k < 4; k++) {
+      p.y = world.heightAt(p.x, p.z);
+      const bx = p.x;
+      const bz = p.z;
+      world.resolveCollision?.(p, radius);
+      free = Math.abs(p.x - bx) + Math.abs(p.z - bz) < 0.02;
+      if (free) break;
+    }
+    if (free && world.waterDepthAt(p.x, p.z) < 0.4 && relief(world, p.x, p.z, 1) < 1.5) break;
+    p.x += (world.pathCenterX(p.z) - p.x) * 0.16;
+    p.z += tries % 2 ? 1.3 : -0.9;
+  }
+  return { x: p.x, z: p.z };
+}
+
 export function placeHazard(world: TerrainProbe, kind: HazardKind, stage: StageDef, z: number, rng: Rng): HazardPlacement | null {
   const base: HazardPlacement = {
     kind,
@@ -291,7 +362,7 @@ export function placeHazard(world: TerrainProbe, kind: HazardKind, stage: StageD
       return base;
     }
     case 'thinIce': {
-      const ice = snap(world, ['ice'], stage.index, z, 16, 0, 12);
+      const ice = snap(world, ['ice'], stage.index, z, 30, 0, 12);
       if (ice && world.surfaceAt(ice.x, ice.z) === 'ice') {
         base.x = ice.x;
         base.z = ice.z;
@@ -299,7 +370,8 @@ export function placeHazard(world: TerrainProbe, kind: HazardKind, stage: StageD
       }
       const offset = base.side * rng.range(1, 2.5);
       at(flattest(world, z, offset, 5), offset);
-      return base;
+      // Water does not freeze on a slope.
+      return relief(world, base.x, base.z, 5) < 0.9 ? base : null;
     }
     case 'spikeTrap': {
       const ruin = snap(world, ['ruin'], stage.index, z, 14, 0, 7);
@@ -319,7 +391,20 @@ export function placeHazard(world: TerrainProbe, kind: HazardKind, stage: StageD
     case 'ropeBridge':
       at(flattest(world, z, 0, 5), 0);
       return world.waterDepthAt(base.x, base.z) > 0.1 ? null : base;
-    case 'rockfall':
+    case 'rockfall': {
+      // The valley floor is wide and flat, so look for the nearer wall or cliff that rocks can come off.
+      const height = world.heightAt(base.x, z);
+      if (relief(world, base.x, z, 40) === 0) return base; // a flat test world
+      for (let d = 23; d <= 49; d += 2) {
+        for (const side of [base.side, -base.side] as (1 | -1)[]) {
+          if (world.heightAt(base.x + side * d, z) - height < 7) continue;
+          base.side = side;
+          base.reach = d;
+          return base;
+        }
+      }
+      return null;
+    }
     case 'avalanche': {
       // Comes down from the higher side.
       const left = world.heightAt(base.x - 24, z);
@@ -348,7 +433,7 @@ function placeEncounter(world: TerrainProbe, stage: StageDef, beat: Beat, kind: 
     const z = cz + Math.sin(angle) * spread;
     // Out of the river: step towards the trail until dry.
     for (let k = 0; k < 6 && world.waterDepthAt(x, z) > 0.4; k++) x += (world.pathCenterX(z) - x) * 0.3;
-    members.push({ x, z });
+    members.push(settle(world, x, z, kind === 'yak' || kind === 'bear' ? 1.1 : 0.7));
   }
   return { kind, stageIndex: stage.index, z: beat.z, difficulty: stage.difficulty, boss: false, setPiece: beat.setPiece, members };
 }
@@ -381,23 +466,52 @@ export function planHazards(plan: RunPlan, world: TerrainProbe): { hazards: Haza
     let setPieceDone = false;
     let previousCreature: CreatureKind | null = null;
 
-    // A bridge built by the world always becomes a rope-bridge obstacle.
+    // A bridge built by the world always becomes a rope-bridge obstacle, and a ford a current.
     const taken = new Set<Beat>();
-    for (const f of world.features) {
-      if (f.kind !== 'bridge' || f.stageIndex !== stage.index || f.position.z < CALM_OPENING) continue;
+    const claim = (z: number, kind: HazardKind): boolean => {
       let nearest: Beat | null = null;
       for (const b of hazardBeats) {
-        if (!taken.has(b) && !b.setPiece && (!nearest || Math.abs(b.z - f.position.z) < Math.abs(nearest.z - f.position.z))) nearest = b;
+        if (!taken.has(b) && !b.setPiece && (!nearest || Math.abs(b.z - z) < Math.abs(nearest.z - z))) nearest = b;
       }
-      if (!nearest) continue;
+      if (!nearest) return false;
       taken.add(nearest);
-      used.set('ropeBridge', (used.get('ropeBridge') ?? 0) + 1);
+      used.set(kind, (used.get(kind) ?? 0) + 1);
+      return true;
+    };
+    for (const f of world.features) {
+      if (f.kind !== 'bridge' || f.stageIndex !== stage.index || f.position.z < CALM_OPENING) continue;
+      if (!claim(f.position.z, 'ropeBridge')) continue;
       hazards.push({
         kind: 'ropeBridge', stageIndex: stage.index, difficulty: stage.difficulty, x: f.position.x, z: f.position.z,
         heading: f.heading ?? trailHeading(world, f.position.z), size: clamp(f.radius, 3, 14), side: 1, hidden: false,
         onFeature: true, seed: Math.floor(rng.next() * 0xffffffff),
       });
     }
+    for (const f of world.features) {
+      if (f.kind !== 'river' || f.stageIndex !== stage.index || f.position.z < CALM_OPENING) continue;
+      if (world.waterDepthAt(world.pathCenterX(f.position.z), f.position.z) < 0.25 || !claim(f.position.z, 'riverCurrent')) continue;
+      hazards.push({
+        kind: 'riverCurrent', stageIndex: stage.index, difficulty: stage.difficulty, x: world.pathCenterX(f.position.z), z: f.position.z,
+        heading: f.heading ?? trailHeading(world, f.position.z), size: clamp(f.radius + 2, 6, 11), side: 1, hidden: false,
+        onFeature: true, seed: Math.floor(rng.next() * 0xffffffff),
+      });
+    }
+    const free = (placed: HazardPlacement): boolean =>
+      clearOfWorld(world, placed) &&
+      !hazards.some((h) => h.stageIndex === stage.index && Math.abs(h.z - placed.z) < (h.kind === 'avalanche' || placed.kind === 'avalanche' ? h.size + placed.size : h.kind === 'ropeBridge' && placed.kind === 'ropeBridge' ? 60 : 12));
+    /** The beat's own spot, or the nearest free one a little before or after it. */
+    const placeNear = (kind: HazardKind, z: number): HazardPlacement | null => {
+      const reach = kind === 'avalanche' ? 40 : 26;
+      for (let off = 0; off <= reach; off += 5) {
+        for (const sign of off === 0 ? [1] : [1, -1]) {
+          const zz = z + sign * off;
+          if (zz < stage.zStart + (stage.index === 0 ? CALM_OPENING : 14) || zz > stage.zEnd - (last ? BOSS_ARENA : 18)) continue;
+          const placed = placeHazard(world, kind, stage, zz, rng);
+          if (placed && free(placed)) return placed;
+        }
+      }
+      return null;
+    };
 
     for (const beat of beats) {
       if (beat.type === 'encounter') {
@@ -414,7 +528,7 @@ export function planHazards(plan: RunPlan, world: TerrainProbe): { hazards: Haza
       const rejected = new Set<HazardKind>();
       let placed: HazardPlacement | null = null;
       if (beat.setPiece && stage.biome === 'glacier') {
-        placed = placeHazard(world, 'avalanche', stage, beat.z, rng);
+        placed = placeNear('avalanche', beat.z);
         setPieceDone = true;
       }
       for (let attempt = 0; attempt < 8 && !placed; attempt++) {
@@ -423,12 +537,10 @@ export function planHazards(plan: RunPlan, world: TerrainProbe): { hazards: Haza
           weightedPick(weights, rng, (k) => rejected.has(k) || k === previous || (used.get(k) ?? 0) >= cap || (k === 'avalanche' && !(setPieceDone && stage.difficulty > 0.5 && (used.get(k) ?? 0) < 2))) ??
           weightedPick(weights, rng, (k) => rejected.has(k) || k === 'avalanche') ??
           'rockfall';
-        placed = placeHazard(world, kind, stage, beat.z, rng);
+        placed = placeNear(kind, beat.z);
         if (!placed) rejected.add(kind);
       }
       if (!placed) continue;
-      const clash = hazards.some((h) => h.stageIndex === stage.index && Math.abs(h.z - placed.z) < (h.kind === 'avalanche' || placed.kind === 'avalanche' ? h.size + placed.size : 12));
-      if (clash) continue;
       hazards.push(placed);
       used.set(placed.kind, (used.get(placed.kind) ?? 0) + 1);
       previousHazard = placed.kind;
@@ -445,7 +557,7 @@ export function planHazards(plan: RunPlan, world: TerrainProbe): { hazards: Haza
         difficulty: firstRoute ? stage.difficulty * 0.4 : stage.difficulty,
         boss: true,
         setPiece: true,
-        members: [{ x: world.pathCenterX(z) + (rng.chance(0.5) ? 4 : -4), z }],
+        members: [settle(world, world.pathCenterX(z) + (rng.chance(0.5) ? 4 : -4), z, 1.4)],
       });
     }
   }
@@ -474,7 +586,8 @@ export function planItems(plan: RunPlan, world: TerrainProbe, hazards: readonly 
       px = world.pathCenterX(pz) + (px - world.pathCenterX(pz)) * 0.85;
     }
     pz = clamp(pz, stage.zStart + 10, stage.zEnd - 6);
-    items.push({ kind, stageIndex: stage.index, x: px, z: pz, amount });
+    const spot = settle(world, px, pz, 0.6);
+    items.push({ kind, stageIndex: stage.index, x: spot.x, z: spot.z, amount });
   };
 
   for (const stage of plan.stages) {
@@ -551,8 +664,9 @@ export function planLayout(plan: RunPlan, world: TerrainProbe, opts: { hasJourna
     const guard = encounters.find((e) => e.stageIndex === item.stageIndex && e.kind === 'guardian' && e.setPiece);
     if (!guard) continue;
     const m = guard.members[0];
-    item.x = m.x + clamp(world.pathCenterX(m.z) - m.x, -3, 3);
-    item.z = m.z - 1.5;
+    const spot = settle(world, m.x + clamp(world.pathCenterX(m.z) - m.x, -3, 3), m.z - 1.5, 0.6);
+    item.x = spot.x;
+    item.z = spot.z;
   }
   return { hazards, encounters, items };
 }

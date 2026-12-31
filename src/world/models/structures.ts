@@ -313,8 +313,14 @@ export function stairs(seed: number, treads: readonly Tread[], ground: (x: numbe
     while (x < 2.6) {
       const w = Math.min(rng.range(1.1, 2.1), 2.7 - x);
       if (w > 0.35 && !rng.chance(0.07)) {
-        stone.at(tread.x, tread.y, tread.z, tread.yaw).paint(STONES[rng.int(0, 3)], rng.range(0.86, 1.04));
-        stone.box(x + w / 2, -0.42 + rng.range(-0.02, 0.02), 0, w - 0.03, 0.47, 0.86, rng, 0.025);
+        // Every stone lies on its own bit of slope, so none digs its end into the hillside.
+        const cos = Math.cos(tread.yaw);
+        const sin = Math.sin(tread.yaw);
+        const y0 = ground(tread.x + cos * x, tread.z - sin * x);
+        const y1 = ground(tread.x + cos * (x + w), tread.z - sin * (x + w));
+        const mid = x + w / 2;
+        stone.at(tread.x + cos * mid, (y0 + y1) / 2 + 0.05, tread.z - sin * mid, tread.yaw, 1, 0, Math.atan2(y1 - y0, w)).paint(STONES[rng.int(0, 3)], rng.range(0.86, 1.04));
+        stone.box(0, -0.42 + rng.range(-0.02, 0.02), 0, w - 0.03, 0.47, 0.86, rng, 0.025);
       }
       x += w;
     }
@@ -360,9 +366,12 @@ export function stairs(seed: number, treads: readonly Tread[], ground: (x: numbe
 }
 
 /** Plank-and-rope footbridge. Local origin at the first end, +Z along the deck. */
-export function ropeBridge(bridge: Bridge, seed: number): Kit {
+/** The planks are a kit of their own: the rope-bridge obstacle takes them over and lets them fall. */
+export function ropeBridge(bridge: Bridge, seed: number): { frame: Kit; planks: Kit } {
   const kit = new Kit();
+  const deckKit = new Kit();
   const rng = new Rng(seed);
+  const boards = deckKit.use('wood');
   const wood = kit.use('wood');
   const rope = kit.use('painted');
   const L = bridge.length;
@@ -373,8 +382,8 @@ export function ropeBridge(bridge: Bridge, seed: number): Kit {
   for (let i = 0; i < planks; i++) {
     const t = (i + 0.5) / planks;
     const slope = Math.atan((deck(t + 0.02) - deck(t - 0.02)) / (0.04 * L));
-    wood.at(rng.range(-0.05, 0.05), deck(t) - 0.09, t * L, rng.range(-0.025, 0.025), 1, -slope, rng.range(-0.012, 0.012));
-    wood.paint([0x7a5a3c, 0x6b4d33, 0x86684a][i % 3], rng.range(0.82, 1.08)).box(0, 0, 0, w * 2 + rng.range(-0.12, 0.12), 0.085, 0.3, rng, 0.012, true);
+    boards.at(rng.range(-0.05, 0.05), deck(t) - 0.09, t * L, rng.range(-0.025, 0.025), 1, -slope, rng.range(-0.012, 0.012));
+    boards.paint([0x7a5a3c, 0x6b4d33, 0x86684a][i % 3], rng.range(0.82, 1.08)).box(0, 0, 0, w * 2 + rng.range(-0.12, 0.12), 0.085, 0.3, rng, 0.012, true);
   }
   const hand = (t: number) => rise * t + 1.35 - 0.55 * 4 * t * (1 - t);
   rope.at(0, 0, 0);
@@ -398,7 +407,7 @@ export function ropeBridge(bridge: Bridge, seed: number): Kit {
       rope.at(0, 0, 0).paint(0xa38c62).tube([x, y + 1.35, z], [x + side * 0.5, y - 0.1, z + (end ? 2.4 : -2.4)], 0.035, 0.035, 3);
     }
   }
-  return kit;
+  return { frame: kit, planks: deckKit };
 }
 
 /** Ring of stones and charred logs. Flames are drawn by the scenery module. */

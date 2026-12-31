@@ -57,6 +57,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
   let freezeDebt = 0;
   let drownDebt = 0;
   let oilLeft = 0;
+  let drownHits = 0;
   let stoneCarry = 0;
   let flareReady = 0;
   let teaReady = 0;
@@ -200,10 +201,16 @@ export function createGameplay(ctx: GameContext): GameplayApi {
     ctx.events.emit('item:used', { kind: 'lantern' });
   };
 
+  /** The campfire within reach that has not been rested at yet, or -1. */
+  const restingPlace = (): number => {
+    const fire = nearFire(2.5);
+    return fire >= 0 && !usedFires.has(fire) && ctx.world.features[fire].kind === 'campfire' ? fire : -1;
+  };
+
   /** Resting at a campfire: once per fire, a deep breath of warmth and a little health. */
   const useInteract = () => {
-    const fire = nearFire(2.5);
-    if (fire < 0 || usedFires.has(fire) || ctx.world.features[fire].kind !== 'campfire') return;
+    const fire = restingPlace();
+    if (fire < 0) return;
     usedFires.add(fire);
     ctx.vitals.warmth = Math.min(ctx.vitals.maxWarmth, ctx.vitals.warmth + 35);
     api.healPlayer(10);
@@ -346,9 +353,14 @@ export function createGameplay(ctx: GameContext): GameplayApi {
         if (drownDebt >= 1) {
           drownDebt = 0;
           applyDamage(VITALS.deepWaterDamage, still ? 'drowning' : 'riverCurrent');
+          // The current is stronger than anyone wading against it: after a few blows it throws them out.
+          if (++drownHits >= VITALS.deepWaterBlows && run && !run.down) {
+            drownHits = 0;
+            startPull(safe, 1.2);
+          }
         }
       }
-    } else drownDebt = 0;
+    } else drownDebt = drownHits = 0;
 
     if (nearFire(3) >= 0) v.warmth = Math.min(v.maxWarmth, v.warmth + VITALS.campfireWarmth * dt);
     else if (!ctx.debug.god) {
@@ -408,6 +420,15 @@ export function createGameplay(ctx: GameContext): GameplayApi {
     }
   };
 
+  /** The yeti of the pass keeps the shrine for as long as it stands near it. */
+  const guarded = (): boolean => {
+    if (ctx.debug.god || !shrine.known) return false;
+    for (const c of ctx.creatures.list()) {
+      if (c.boss && Math.hypot(c.position.x - shrine.x, c.position.z - shrine.z) < 34) return true;
+    }
+    return false;
+  };
+
   const updateProgress = (dt: number) => {
     if (!run) return;
     const { plan } = run;
@@ -432,7 +453,8 @@ export function createGameplay(ctx: GameContext): GameplayApi {
     const reached = shrine.known
       ? Math.hypot(p.x - shrine.x, p.z - shrine.z) <= shrine.radius || p.z >= plan.length - 1.5
       : p.z >= plan.length - 10;
-    if (!summitSent && reached) {
+    if (!summitSent && reached && guarded()) toast('toast.guarded', 5);
+    else if (!summitSent && reached) {
       summitSent = true;
       run.distance = plan.length;
       shieldUntil = Infinity;
@@ -448,6 +470,9 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       return run;
     },
     meta,
+    get interactHint() {
+      return hazardWorld.heroActive && restingPlace() >= 0 ? 'interact.rest' : null;
+    },
     createRunPlan(routeId, opts) {
       const daily = opts?.daily === true;
       const seed = daily ? dailySeed(dayKeyUtc()) : (opts?.seed ?? hash32(Date.now() | 0, Math.floor(Math.random() * 0x7fffffff)));
@@ -469,7 +494,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       ropeUsed = false;
       coldWarned = false;
       mercyUntil = shieldUntil = flareReady = teaReady = toastQuiet = 0;
-      freezeDebt = drownDebt = stamina.delay = stoneCarry = 0;
+      freezeDebt = drownDebt = drownHits = stamina.delay = stoneCarry = 0;
       weatherCheck = 6;
       safeTimer = 0;
       oilLeft = effects.oil * TOOLS.oilSeconds;
