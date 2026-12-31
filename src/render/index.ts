@@ -79,6 +79,8 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
   const dynamicResolution = params.has('dynres') ? params.get('dynres') === '1' : !ctx.debug.enabled;
   let lastFrameAt = 0;
   let contextLost = false;
+  /** Set on entering a run: build the shaders of things that are still hidden (flare, lantern, markers). */
+  let warmUp = false;
 
   let blurTarget = 0;
   let blur = 0;
@@ -223,6 +225,7 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       // A run or the camp starts in its own light instead of drifting there.
       ctx.events.on('state:changed', ({ from, to }) => {
         if (from !== 'paused' && (to === 'run' || to === 'camp' || to === 'menu')) env.snap();
+        if (from !== 'paused' && to === 'run') warmUp = true;
       });
       ctx.events.on('run:started', () => env.snap());
       if (params.get('rendertest')) {
@@ -317,6 +320,10 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
 
       water.beginCollect();
       renderer.setRenderTarget(target);
+      if (warmUp) {
+        warmUp = false;
+        renderer.compile(scene, camera);
+      }
       renderer.clear();
       renderer.render(scene, camera);
       water.endCollect();
