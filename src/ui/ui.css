@@ -213,6 +213,7 @@
 .sk-detail-body > * { flex: none; }
 .sk-detail h2 { font-size: 18px; }
 .sk-detail > .sk-btn { flex: none; width: 100%; }
+.sk-detail > .sk-lock { flex: none; font-size: 13px; }
 .sk-biomes { display: flex; flex-wrap: wrap; gap: 4px; }
 .sk-biome { padding: 2px 10px; border-radius: 10px; font-size: 12px; background: #3d5a42; }
 .sk-biome.is-forest { background: #27473a; }
@@ -327,6 +328,10 @@
 /* ------------------------------------------------ toasts */
 .sk-toasts { position: absolute; left: 50%; bottom: calc(72px + var(--sab)); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; width: max-content; max-width: min(340px, 56vw); }
 .sk-toast { padding: 7px 14px; border-radius: 12px; background: var(--slate); border: 1px solid var(--rule); text-align: center; font-size: 13px; animation: sk-rise 180ms ease both; }
+/* In a run the bottom middle is the hero and the tools: toasts sit under the boss bar instead. */
+.sk[data-state='run'] .sk-toasts { top: calc(90px + var(--sat)); bottom: auto; }
+.sk[data-state='run']:has(.sk-banner.is-on) .sk-toasts { top: calc(27% + 88px); }
+.sk[data-state='run'] .sk-tutorial.is-on ~ .sk-toasts { top: auto; bottom: calc(72px + var(--sab)); }
 .sk:not([data-state='run']) .sk-toasts { bottom: calc(10px + var(--sab)); max-width: min(460px, 90vw); }
 
 /* ------------------------------------------------ HUD */
@@ -361,10 +366,13 @@
 .sk-biome-name { font-size: 12px; font-weight: 600; padding: 0 10px; border-radius: 9px; background: rgba(12, 18, 26, 0.68); white-space: nowrap; }
 
 .sk-hud-right { position: absolute; top: calc(8px + var(--sat)); right: calc(10px + var(--sar)); display: flex; align-items: center; gap: 10px; }
+.sk-rope { display: none; padding-inline: 10px; }
+.sk-rope.is-on { display: flex; }
 .sk-pause-btn { background: rgba(12, 18, 26, 0.7); }
 
 .sk-boss { position: absolute; left: 50%; top: calc(50px + var(--sat)); transform: translateX(-50%); width: clamp(180px, 34vw, 340px); display: none; flex-direction: column; align-items: center; gap: 3px; text-shadow: 0 1px 4px #000; }
 .sk-boss.is-on { display: flex; }
+.sk-boss b { padding: 0 10px; border-radius: 9px; background: rgba(12, 18, 26, 0.72); }
 .sk-boss .sk-bar { width: 100%; height: 9px; border-color: var(--gold); }
 .sk-boss .sk-bar i { background: #b23420; }
 
@@ -383,8 +391,8 @@
 .sk-hazard { position: absolute; left: 0; top: 0; width: 0; height: 0; display: none; }
 .sk-hazard.is-on { display: block; }
 .sk-hazard > * { position: absolute; left: 0; transform: translateX(-50%); }
-.sk-hazard .sk-ic { top: -18px; color: #ffd257; filter: drop-shadow(0 0 3px #000); animation: sk-pulse 0.5s ease-in-out infinite; }
-.sk-hazard .sk-icon { width: 34px; height: 34px; stroke-width: 2.2; }
+.sk-hazard .sk-ic { top: -22px; padding: 4px; border-radius: 50%; background: rgba(12, 18, 26, 0.72); color: #ffd257; animation: sk-pulse 0.5s ease-in-out infinite; }
+.sk-hazard .sk-icon { width: 30px; height: 30px; stroke-width: 2.2; }
 .sk-hazard > span:last-child { top: 18px; font-size: 12px; font-weight: 700; white-space: nowrap; padding: 0 8px; border-radius: 8px; background: rgba(12, 18, 26, 0.78); }
 
 .sk-frost { position: absolute; inset: 0; opacity: 0; transition: opacity 400ms ease; background: radial-gradient(ellipse at center, transparent 45%, rgba(170, 215, 250, 0.45) 78%, rgba(225, 242, 255, 0.85) 100%); }
@@ -437,7 +445,8 @@
 .sk-dodge { right: 110px; bottom: 14px; }
 .sk-jump { right: 96px; bottom: 86px; }
 .sk-sprint { right: 18px; bottom: 114px; }
-.sk-interact { width: 48px; height: 48px; right: 94px; bottom: 160px; }
+.sk-interact { width: 48px; height: 48px; right: 94px; bottom: 160px; display: none; }
+.sk-interact.is-available { display: flex; }
 .sk-interact .sk-icon { width: 22px; height: 22px; }
 .sk-tools { position: absolute; left: 50%; bottom: calc(10px + var(--sab)); transform: translateX(-50%); display: flex; gap: 10px; }
 .sk-tool { position: relative; width: 52px; height: 52px; border-radius: 14px; }
@@ -455,7 +464,9 @@
 /* ------------------------------------------------ tutorial */
 .sk-tutorial { display: none; }
 .sk[data-state='run'] .sk-tutorial.is-on { display: block; }
-.sk-coach { position: absolute; left: 50%; top: calc(34px + var(--sat)); transform: translateX(-50%); width: min(360px, 46vw); display: flex; flex-direction: column; gap: 0; padding: 5px 12px 2px; font-size: 13px; border-radius: 14px; background: rgba(240, 232, 213, 0.96); color: var(--ink); border: 1px solid var(--gold); text-align: center; animation: sk-in 200ms ease both; }
+.sk-coach { position: absolute; left: 50%; top: calc(46px + var(--sat)); transform: translateX(-50%); width: min(360px, 46vw); display: flex; flex-direction: column; gap: 0; padding: 5px 12px 2px; font-size: 13px; border-radius: 14px; background: rgba(240, 232, 213, 0.96); color: var(--ink); border: 1px solid var(--gold); text-align: center; animation: sk-in 200ms ease both; }
+/* The boss bar keeps its place: the card drops below it. */
+.sk-hud:has(.sk-boss.is-on) ~ .sk-tutorial .sk-coach { top: calc(92px + var(--sat)); }
 .sk-coach small { color: var(--ink-soft); }
 .sk-coach p { font-weight: 600; }
 .sk-coach ul { list-style: none; text-align: left; font-size: 13px; display: flex; flex-direction: column; gap: 3px; }

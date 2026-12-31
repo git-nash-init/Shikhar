@@ -12,6 +12,7 @@ import { createDetailTexture } from './detailTextures';
 import { DynamicResolution } from './dynamicResolution';
 import { EnvironmentModel } from './environment';
 import { createMaterialSystem } from './materials';
+import { MirrorGovernor } from './mirrorGovernor';
 import { ParticleSystem } from './particles';
 import { PostChain, type PostSettings } from './post';
 import { G, globals, installShaderPatches } from './shared';
@@ -78,6 +79,8 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
   const dynamicResolution = params.has('dynres') ? params.get('dynres') === '1' : !ctx.debug.enabled;
   let lastFrameAt = 0;
   let contextLost = false;
+  /** Set on entering a run: build the shaders of things that are still hidden (flare, lantern, markers). */
+  let warmUp = false;
 
   let blurTarget = 0;
   let blur = 0;
@@ -97,7 +100,7 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
 
   // Frame totals, and what the mirror pass cost, for the reflection governor.
   const stats: RenderStats = { drawCalls: 0, triangles: 0, geometries: 0, textures: 0, pixelRatio: 1, tier };
-  let reach = 1;
+  const governor = new MirrorGovernor();
 
   const applySize = () => {
     canvasRatio = Math.min(window.devicePixelRatio || 1, PERF_BUDGET[tier].pixelRatioMax);
@@ -120,6 +123,7 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
     post.configure(config);
     if (config.reflectionScale === 0) water.releaseTarget();
     resolution.reset();
+    governor.reset();
     applySize();
   };
 
@@ -221,6 +225,7 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       // A run or the camp starts in its own light instead of drifting there.
       ctx.events.on('state:changed', ({ from, to }) => {
         if (from !== 'paused' && (to === 'run' || to === 'camp' || to === 'menu')) env.snap();
+        if (from !== 'paused' && to === 'run') warmUp = true;
       });
       ctx.events.on('run:started', () => env.snap());
       if (params.get('rendertest')) {
@@ -294,8 +299,9 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       } else scene.environment = null;
 
       const target = post.target!;
-      const beforeMirror = renderer.info.render.calls;
-      if (running('planarReflection') && !resolution.overloaded && water.wantsMirror) {
+      const beforeCalls = renderer.info.render.calls;
+      const beforeTriangles = renderer.info.render.triangles;
+      if (running('planarReflection') && !resolution.overloaded && !governor.resting && water.wantsMirror) {
         const scale = config.reflectionScale;
         water.renderMirror(
           renderer,
@@ -303,16 +309,21 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
           camera,
           Math.max(1, Math.round(target.width * scale)),
           Math.max(1, Math.round(target.height * scale)),
-          Math.max(40, config.reflectionFar * reach),
+          Math.max(40, config.reflectionFar * governor.reach),
           bufferType,
           dt,
           mirrorHidden,
         );
       } else water.disableMirror();
-      const mirrorCalls = renderer.info.render.calls - beforeMirror;
+      const mirrorCalls = renderer.info.render.calls - beforeCalls;
+      const mirrorTriangles = renderer.info.render.triangles - beforeTriangles;
 
       water.beginCollect();
       renderer.setRenderTarget(target);
+      if (warmUp) {
+        warmUp = false;
+        renderer.compile(scene, camera);
+      }
       renderer.clear();
       renderer.render(scene, camera);
       water.endCollect();
@@ -333,11 +344,7 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       stats.triangles = info.render.triangles;
       stats.geometries = info.memory.geometries;
       stats.textures = info.memory.textures;
-      // The mirror is the one pass that can shrink without being noticed: keep the frame inside its budget.
-      const budget = PERF_BUDGET[tier];
-      const over = stats.drawCalls > budget.drawCalls * 0.95 || stats.triangles > budget.triangles * 0.95;
-      const room = stats.drawCalls < budget.drawCalls * 0.8 && stats.triangles < budget.triangles * 0.8;
-      if (mirrorCalls > 0) reach = THREE.MathUtils.clamp(reach * (over ? 0.85 : room ? 1.02 : 1), 0.2, 1);
+      governor.update(dt, stats, mirrorCalls, mirrorTriangles, PERF_BUDGET[tier]);
     },
     getStats() {
       return { ...stats, pixelRatio: canvasRatio * resolution.scale, tier };

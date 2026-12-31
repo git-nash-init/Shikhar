@@ -104,8 +104,8 @@ const S: Record<string, [string, string]> = {
   'ui.reset.done': ['Progress has been reset.', 'प्रगति मिटा दी गई।'],
 
   'ui.privacy.body': [
-    'Shikhar plays offline. Your progress and settings stay on this device. The Android app shows ads through Google AdMob and takes payments through Google Play; those services may collect device and advertising identifiers under Google’s privacy policy. You can change your ad consent in Privacy options.',
-    'शिखर बिना इंटरनेट के चलता है। आपकी प्रगति और सेटिंग्स इसी डिवाइस पर रहती हैं। Android ऐप Google AdMob से विज्ञापन दिखाता है और Google Play से भुगतान लेता है; ये सेवाएँ Google की गोपनीयता नीति के तहत डिवाइस और विज्ञापन पहचानकर्ता इकट्ठा कर सकती हैं। विज्ञापन की सहमति आप गोपनीयता विकल्प में बदल सकते हैं।',
+    'Shikhar has no accounts and collects no personal information itself. Your progress and settings stay on this device; reset them here or uninstall to delete them. The game plays offline. In the Android app, ads (only after a run has ended, or a revive you choose) come from Google AdMob, which may collect your advertising ID, IP address and approximate location, device and app details, and how you use the ads, under Google’s privacy policy. Where the law requires it you are asked for consent first; change it in Privacy options. Google Play handles the Remove ads purchase; the game never receives your payment details.',
+    'शिखर में कोई खाता नहीं है और यह खुद कोई निजी जानकारी इकट्ठा नहीं करता। आपकी प्रगति और सेटिंग्स इसी डिवाइस पर रहती हैं; इन्हें यहीं से मिटाएँ या ऐप हटा दें। खेल बिना इंटरनेट के चलता है। Android ऐप में विज्ञापन (केवल अभियान खत्म होने के बाद, या आपके चुनने पर दोबारा उठने के लिए) Google AdMob से आते हैं, जो Google की गोपनीयता नीति के तहत आपकी विज्ञापन ID, IP पता और अनुमानित स्थान, डिवाइस और ऐप की जानकारी, तथा विज्ञापनों के साथ आपका व्यवहार इकट्ठा कर सकता है। जहाँ कानून ज़रूरी करता है, वहाँ पहले आपकी सहमति ली जाती है; इसे गोपनीयता विकल्प में बदलें। विज्ञापन हटाने की खरीद Google Play संभालता है; भुगतान की जानकारी खेल तक कभी नहीं पहुँचती।',
   ],
   'ui.credits.body': [
     'Shikhar is an original game. The mountains, the people and their stories are fictional. Everything you see and hear is generated in code, with the Three.js library (MIT licence).',
@@ -118,6 +118,7 @@ const S: Record<string, [string, string]> = {
   'ui.hud.health': ['Health', 'सेहत'],
   'ui.hud.warmth': ['Warmth', 'गर्मी'],
   'ui.hud.stamina': ['Stamina', 'दम'],
+  'ui.hud.rope': ['Carrying a rope: it saves you from one deadly fall', 'रस्सी साथ है: एक जानलेवा गिरावट से बचाएगी'],
   'ui.hud.stage': ['Stage {n} of {total}', 'चरण {n} / {total}'],
   'ui.hud.pause': ['Pause', 'रोकें'],
   'ui.hud.progress': ['Route progress', 'रास्ते की प्रगति'],
@@ -184,6 +185,13 @@ const S: Record<string, [string, string]> = {
   'ui.tut.attack': ['Tap the ice axe to strike.', 'वार करने के लिए बर्फ़-कुल्हाड़ी दबाएँ।'],
   'ui.tut.dodge': ['Tap Dodge to roll clear of a blow.', 'वार से बचने के लिए बचें बटन दबाएँ।'],
   'ui.tut.tea': ['Drink tea to warm up.', 'गर्मी के लिए चाय पिएँ।'],
+  'ui.tut.moveK': ['Walk with W A S D.', 'W A S D से चलें।'],
+  'ui.tut.lookK': ['Drag with the mouse to look around.', 'चारों ओर देखने के लिए माउस से खींचें।'],
+  'ui.tut.sprintK': ['Hold Shift while walking to run.', 'दौड़ने के लिए चलते हुए Shift दबाए रखें।'],
+  'ui.tut.jumpK': ['Press Space to jump.', 'कूदने के लिए Space दबाएँ।'],
+  'ui.tut.attackK': ['Press J to strike with the ice axe.', 'बर्फ़-कुल्हाड़ी से वार के लिए J दबाएँ।'],
+  'ui.tut.dodgeK': ['Press K to roll clear of a blow.', 'वार से बचने के लिए K दबाएँ।'],
+  'ui.tut.teaK': ['Press 2 to drink tea and warm up.', 'गर्मी के लिए 2 दबाकर चाय पिएँ।'],
   'ui.tut.health': ['Health: at zero the expedition ends.', 'सेहत: शून्य होते ही अभियान खत्म।'],
   'ui.tut.warmth': ['Warmth: cold drains it; fire and tea restore it.', 'गर्मी: ठंड घटाती है; आग और चाय लौटाती हैं।'],
   'ui.tut.stamina': ['Stamina: running spends it; rest returns it.', 'दम: दौड़ने से घटता है; आराम से लौटता है।'],

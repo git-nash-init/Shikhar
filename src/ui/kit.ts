@@ -60,7 +60,9 @@ export class Kit {
     if (options.label) button.append(h('span', 'sk-btn-label', options.label));
     if (options.aria) button.setAttribute('aria-label', options.aria);
     button.disabled = options.disabled === true;
-    button.addEventListener('click', () => {
+    button.addEventListener('click', (event) => {
+      // A mouse click must not leave focus behind, or Space (jump) would press it again.
+      if (event.detail > 0) button.blur();
       const sound = options.sound === undefined ? 'uiTap' : options.sound;
       if (sound) this.play(sound);
       this.haptic();

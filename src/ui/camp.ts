@@ -215,9 +215,11 @@ export class CampScreen {
         isDaily ? null : h('div', '', h('small', '', kit.t('ui.route.summits')), h('b', '', kit.num(route.summits))),
       ),
     );
+    // The way to open it is pinned above the button: on small phones the details scroll.
+    let lock: HTMLElement | null = null;
     if (locked) {
       const reason = route.lockKey && kit.ctx.i18n.has(route.lockKey) ? kit.t(route.lockKey) : kit.t('ui.locked.route');
-      info.append(h('p', 'sk-lock', iconEl('lock'), h('span', '', reason)));
+      lock = h('p', 'sk-lock', iconEl('lock'), h('span', '', reason));
     }
     const go = kit.button({
       action: 'set-out',
@@ -226,7 +228,7 @@ export class CampScreen {
       disabled: locked,
       onTap: () => void kit.ctx.flow.startRun(route.id, { daily: isDaily }),
     });
-    return h('div', 'sk-split', list, h('div', 'sk-detail', info, go));
+    return h('div', 'sk-split', list, h('div', 'sk-detail', info, lock, go));
   }
 
   private climbers(): HTMLElement {
@@ -263,9 +265,10 @@ export class CampScreen {
     );
     const stones = kit.ctx.save.data.stones;
     let action: HTMLElement;
+    let need: HTMLElement | null = null;
     if (!selected.unlocked) {
       const short = selected.cost - stones;
-      if (short > 0) info.append(h('p', 'sk-lock', kit.t('ui.needStones', { n: kit.num(short) })));
+      if (short > 0) need = h('p', 'sk-lock', kit.t('ui.needStones', { n: kit.num(short) }));
       action = kit.button({
         action: 'climber-unlock',
         label: kit.t('ui.char.unlock', { cost: kit.num(selected.cost) }),
@@ -286,7 +289,7 @@ export class CampScreen {
         },
       });
     }
-    return h('div', 'sk-split', list, h('div', 'sk-detail', info, action));
+    return h('div', 'sk-split', list, h('div', 'sk-detail', info, need, action));
   }
 
   private gear(): HTMLElement {

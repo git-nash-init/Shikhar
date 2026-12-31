@@ -46,7 +46,9 @@ describe('sound tables', () => {
 
   it('gives a heavier landing a louder thud', () => {
     expect(landVolume(10)).toBeGreaterThan(landVolume(3));
-    expect(landVolume(0.9)).toBeGreaterThan(landVolume(0.1));
+    expect(landVolume(7)).toBeGreaterThan(landVolume(3));
+    expect(landVolume(1)).toBe(0.3);
+    expect(landVolume(14)).toBe(1);
     expect(landVolume(1000)).toBe(1);
     expect(landVolume(NaN)).toBeGreaterThan(0);
   });

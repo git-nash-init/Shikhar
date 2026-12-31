@@ -66,14 +66,11 @@ export function hurtInterval(source: DamageSource): number {
   return source === 'cold' || source === 'exhaustion' || source === 'drowning' ? 4 : source === 'riverCurrent' ? 1.5 : 0.25;
 }
 
-/**
- * Loudness of a landing from 'player:land'. The contract does not give the unit:
- * values up to 1 are read as a 0..1 weight, larger ones as fall speed in m/s.
- */
+/** Loudness of a landing from 'player:land', whose impact is the fall speed in m/s. */
 export function landVolume(impact: number): number {
   if (!Number.isFinite(impact)) return 0.6;
-  const weight = Math.abs(impact) <= 1 ? Math.abs(impact) : Math.abs(impact) / 12;
-  return 0.3 + 0.7 * Math.min(1, weight);
+  // A step down is about 3 m/s, a full jump 7, a fall that hurts 14 and more.
+  return 0.3 + 0.7 * Math.max(0, Math.min(1, (Math.abs(impact) - 2) / 12));
 }
 
 /** Shortest gap between two event-driven plays of a long sound. */

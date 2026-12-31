@@ -10,6 +10,9 @@ import {
   percent,
   prettifyId,
   projectThreat,
+  flashesOnDamage,
+  hitAngle,
+  wantsThreatMarker,
 } from '../../src/ui/logic';
 import { UI_STRINGS } from '../../src/ui/strings';
 
@@ -148,5 +151,29 @@ describe('strings', () => {
       expect(UI_STRINGS.hi[key].length).toBeGreaterThan(0);
       expect(slots(UI_STRINGS.hi[key])).toEqual(slots(UI_STRINGS.en[key]));
     }
+  });
+});
+
+describe('combat feedback', () => {
+  it('points the hit glow from the hero, not from the camera', () => {
+    // Camera space: the hero is 6 m ahead of the camera; the attacker sits between them.
+    expect(hitAngle(0, -4, 0, -6)).toBeCloseTo(Math.PI / 2); // behind = down
+    expect(hitAngle(0, -9, 0, -6)).toBeCloseTo(-Math.PI / 2); // ahead = up
+    expect(hitAngle(3, -6, 0, -6)).toBeCloseTo(0); // right
+  });
+
+  it('does not strobe for cold ticks', () => {
+    expect(flashesOnDamage('cold', 2)).toBe(false);
+    expect(flashesOnDamage('wolf', 8)).toBe(true);
+    expect(flashesOnDamage('wolf', 0.1)).toBe(false);
+  });
+
+  it('marks what is off screen, and only a stalking leopard on screen', () => {
+    expect(wantsThreatMarker('wolf', true, false, false)).toBe(true);
+    expect(wantsThreatMarker('wolf', false, false, false)).toBe(false);
+    expect(wantsThreatMarker('wolf', false, true, false)).toBe(true);
+    expect(wantsThreatMarker('wolf', true, true, true)).toBe(false);
+    expect(wantsThreatMarker('yak', false, true, true)).toBe(false);
+    expect(wantsThreatMarker('leopard', false, true, true)).toBe(true);
   });
 });

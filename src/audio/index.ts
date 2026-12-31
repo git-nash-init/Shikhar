@@ -37,6 +37,8 @@ export function createAudio(ctx: GameContext): AudioApi {
   const threat: Threat = { boss: false, near: false };
   const placement: Placement = { gain: 1, pan: 0, distance: 0 };
   const targets = emptyAmbience();
+  /** Sounds actually started, by id; read by automated checks through the debug hook. */
+  const plays: Partial<Record<AnySfxId, number>> = {};
   const world: AmbienceInput = { weather: 'clear', intensity: 0, windSpeed: 0, biome: 'camp', water: 0, fire: 0, timeOfDay: 12 };
 
   const nowSeconds = () => performance.now() / 1000;
@@ -120,6 +122,7 @@ export function createAudio(ctx: GameContext): AudioApi {
       if (gain < 0.01) return;
     }
     if (!dedupe.accept(id, nowSeconds())) return;
+    plays[id] = (plays[id] ?? 0) + 1;
     try {
       mixer.play(id, gain, pitch, pan);
     } catch (error) {
@@ -144,7 +147,9 @@ export function createAudio(ctx: GameContext): AudioApi {
       events.on('player:dodge', () => play('dodge')),
       events.on('player:attack', () => play('axeSwing')),
       events.on('creature:hit', ({ position }) => play('axeHit', 1, 1, position)),
-      events.on('player:damaged', ({ source }) => {
+      events.on('player:damaged', ({ source, healthAfter }) => {
+        // The blow that downs the hero has its own sound.
+        if (healthAfter <= 0) return;
         const gap = hurtInterval(source);
         if (cooldown.accept(gap > 1 ? 'hurt:slow' : 'hurt', nowSeconds(), gap)) play('hurt', gap > 1 ? 0.45 : 1);
       }),
@@ -284,7 +289,9 @@ export function createAudio(ctx: GameContext): AudioApi {
             time: ac?.currentTime ?? 0,
             music: music?.state ?? 'silent',
             voices: mixer?.pool.voices.length ?? 0,
+            gains: mixer ? [mixer.music.gain.value, mixer.sfx?.gain.value] : null,
           }),
+          plays,
         };
       }
     },
