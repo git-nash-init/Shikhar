@@ -72,6 +72,7 @@ export interface SkyMoment {
 export class SkyPhotos {
   readonly a = slot();
   readonly b = slot();
+  private readonly slots = [this.a, this.b];
   /** 0 shows A, 1 shows B. */
   readonly mix: THREE.IUniform<number> = { value: 0 };
   readonly light: SkyLight = { weight: 0, mean: [1, 1, 1], horizon: [1, 1, 1] };
@@ -83,6 +84,8 @@ export class SkyPhotos {
   private fade = 0;
   private width = 0;
   private ticket = 0;
+  /** Decoded and waiting for a frame of its own to be uploaded in. */
+  private readonly arrived: SkyName[] = [];
   private first = true;
   private readonly from: [number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0];
 
@@ -98,6 +101,7 @@ export class SkyPhotos {
     for (const texture of this.loaded.values()) release(texture);
     this.loaded.clear();
     this.pending.clear();
+    this.arrived.length = 0;
     this.failed.clear();
     for (const s of [this.a, this.b]) {
       s.name = null;
@@ -111,6 +115,15 @@ export class SkyPhotos {
 
   /** True when nothing is loading for the sky that is wanted now, and no fade is running. */
   settled = false;
+
+  /** Uploads one picture that has arrived, before anything shows it. True when it did. */
+  upload(renderer: THREE.WebGLRenderer): boolean {
+    const name = this.arrived.shift();
+    const texture = name && this.loaded.get(name);
+    if (!texture) return false;
+    renderer.initTexture(texture);
+    return true;
+  }
 
   private request(name: SkyName): void {
     if (this.loaded.has(name) || this.pending.has(name) || this.failed.has(name) || !this.width) return;
@@ -131,6 +144,7 @@ export class SkyPhotos {
       texture.wrapS = THREE.RepeatWrapping;
       texture.name = `render.sky.${name}`;
       this.loaded.set(name, texture);
+      this.arrived.push(name);
     });
   }
 
@@ -141,7 +155,7 @@ export class SkyPhotos {
     const { a, b } = this;
     let changed = false;
     const target = b.name ?? a.name;
-    if (wanted !== target && this.loaded.has(wanted) && (this.fade === 0 || snap)) {
+    if (wanted !== target && this.loaded.has(wanted) && !this.arrived.includes(wanted) && (this.fade === 0 || snap)) {
       changed = true;
       if (snap || this.first) {
         this.show(a, wanted);
@@ -205,15 +219,15 @@ export class SkyPhotos {
     const { from } = this;
     from.fill(0);
     let weight = 0;
-    for (const s of [this.a, this.b]) {
+    for (const s of this.slots) {
       const share = s === this.a ? 1 - mix.value : mix.value;
       if (!s.name || !s.texture.value || share <= 0) continue;
       const sky = SKY.get(s.name)!;
       const t = s.tint.value;
-      const rgb = [t.r, t.g, t.b];
       for (let c = 0; c < 3; c++) {
-        from[c] += sky.mean[c] * rgb[c] * share * moment.level;
-        from[c + 3] += sky.horizon[c] * rgb[c] * share * moment.level;
+        const tinted = (c === 0 ? t.r : c === 1 ? t.g : t.b) * share * moment.level;
+        from[c] += sky.mean[c] * tinted;
+        from[c + 3] += sky.horizon[c] * tinted;
       }
       weight += share;
     }

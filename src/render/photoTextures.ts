@@ -63,6 +63,7 @@ void main() {
 interface LoadedLayer {
   index: number;
   images: ImageBitmap[];
+  textures: THREE.Texture[];
 }
 
 const FILES = ['diff', 'nor', 'arh'] as const;
@@ -72,29 +73,30 @@ export function assetUrl(path: string): string {
   return `${base}assets/${path}`;
 }
 
-/** Decodes a picture off the main thread. Null when it is missing or broken. */
-export async function loadBitmap(path: string, maxWidth: number): Promise<ImageBitmap | null> {
+/** Decodes a picture off the main thread at the given width. Null when it is missing or broken. */
+export async function loadBitmap(path: string, width: number): Promise<ImageBitmap | null> {
   try {
     if (typeof createImageBitmap !== 'function') return null;
     const response = await fetch(assetUrl(path));
     if (!response.ok) return null;
     const blob = await response.blob();
     // three cannot flip a bitmap while uploading it, so it has to come out of the decoder bottom row first.
-    const options: ImageBitmapOptions = { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' };
-    const full = await createImageBitmap(blob, options);
-    if (full.width <= maxWidth) return full;
-    const small = await createImageBitmap(full, {
+    // Scaling is part of the same call, which keeps it off the main thread too.
+    return await createImageBitmap(blob, {
+      imageOrientation: 'flipY',
       premultiplyAlpha: 'none',
       colorSpaceConversion: 'none',
-      resizeWidth: maxWidth,
-      resizeHeight: Math.max(1, Math.round((full.height * maxWidth) / full.width)),
+      resizeWidth: width,
       resizeQuality: 'medium',
     });
-    full.close();
-    return small;
   } catch {
     return null;
   }
+}
+
+function release(layer: LoadedLayer): void {
+  for (const texture of layer.textures) texture.dispose();
+  for (const image of layer.images) image.close();
 }
 
 export function bitmapTexture(image: ImageBitmap, mipmaps: boolean): THREE.Texture {
@@ -121,6 +123,8 @@ export class PhotoTextures {
   private sizes = { color: 0, data: 0 };
   private anisotropy = 1;
   private standInsDue = false;
+  /** Surfaces drawn since the smaller copies were last made. */
+  private stale = 0;
   private readonly ready: LoadedLayer[] = [];
   /** Changes with every (re)load so late files of an earlier tier are dropped. */
   private ticket = 0;
@@ -191,7 +195,7 @@ export class PhotoTextures {
   reload(): void {
     this.standInsDue = true;
     this.loaded = 0;
-    for (const layer of this.ready) for (const image of layer.images) image.close();
+    for (const layer of this.ready) release(layer);
     this.ready.length = 0;
     const ticket = ++this.ticket;
     void this.fetchAll(ticket);
@@ -209,12 +213,12 @@ export class PhotoTextures {
         console.warn(`[render] surface scan "${name}" did not load; keeping the generated one`);
         continue;
       }
-      this.ready.push({ index, images: good });
+      this.ready.push({ index, images: good, textures: [] });
     }
   }
 
-  /** Call once per frame outside any other pass. */
-  update(renderer: THREE.WebGLRenderer): void {
+  /** Call once per frame outside any other pass. `gently` while the game is being played. */
+  update(renderer: THREE.WebGLRenderer, gently = false): void {
     if (!this.colorTarget || !this.dataTarget) return;
     if (this.standInsDue) {
       this.standInsDue = false;
@@ -228,18 +232,28 @@ export class PhotoTextures {
       this.version++;
       return;
     }
-    const next = this.ready.shift();
+    const next = this.ready[0];
     if (!next) return;
-    const textures = next.images.map((image) => bitmapTexture(image, true));
+    // One file per frame while playing; behind a menu or a loading screen a whole surface.
+    while (next.textures.length < FILES.length) {
+      const texture = bitmapTexture(next.images[next.textures.length], false);
+      renderer.initTexture(texture);
+      next.textures.push(texture);
+      if (gently) return;
+    }
+    this.ready.shift();
     const u = this.triangle.material.uniforms;
     u.uLayer.value = -1;
-    u.tDiff.value = textures[0];
-    u.tNor.value = textures[1];
-    u.tArh.value = textures[2];
-    this.pack(renderer, next.index, true);
+    u.tDiff.value = next.textures[0];
+    u.tNor.value = next.textures[1];
+    u.tArh.value = next.textures[2];
+    // Smaller copies are made for all surfaces at once: do it when a few have gathered.
+    this.stale++;
+    const refresh = !this.ready.length || this.stale >= 4;
+    if (refresh) this.stale = 0;
+    this.pack(renderer, next.index, refresh);
     u.tDiff.value = u.tNor.value = u.tArh.value = null;
-    for (const texture of textures) texture.dispose();
-    for (const image of next.images) image.close();
+    release(next);
     this.loaded++;
     this.version++;
   }
@@ -275,7 +289,7 @@ export class PhotoTextures {
 
   dispose(): void {
     this.ticket++;
-    for (const layer of this.ready) for (const image of layer.images) image.close();
+    for (const layer of this.ready) release(layer);
     this.ready.length = 0;
     this.releaseTargets();
     this.triangle.geometry.dispose();

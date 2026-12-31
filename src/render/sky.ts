@@ -7,6 +7,7 @@ import { SKY_HEIGHT, SKY_WIDTH } from './atmosphere';
 import { detailIndex } from './detailTextures';
 import type { EnvironmentModel } from './environment';
 import type { SkyPhotos } from './skyPhotos';
+import type { TierConfig } from './tiers';
 import { FOG_FUNCTIONS_GLSL, GLOBALS_GLSL, globals } from './shared';
 
 const SKY_VERTEX = /* glsl */ `
@@ -211,7 +212,8 @@ void main() {
 	#endif
 	color = mix( color, haze, clamp( exp( - max( d.y, 0.0 ) * uSkyA.z ) * mix( 0.62, 1.0, uSkyB.y ), 0.0, 1.0 ) );
 	// Seen from inside a mist bank the sky only clears high up.
-	color = mix( color, haze, uSkyB.z * ( 1.0 - smoothstep( 0.3, 0.95, d.y ) ) );
+	// Mist lies in the valley: above it there is still a sky.
+	color = mix( color, haze, uSkyB.z * 0.85 * ( 1.0 - smoothstep( 0.03, 0.42, d.y ) ) );
 	#ifdef ENV_PASS
 		// Light bounced from the ground.
 		vec3 bounce = uGround * ( uSunColor * max( uSk[2].y, 0.0 ) * RECIPROCAL_PI + uFill );
@@ -224,8 +226,7 @@ void main() {
 }
 `;
 
-/** Face size of the baked environment and number of its roughness levels. */
-const ENV_SIZE = 128;
+/** Number of roughness levels of the baked environment. */
 const ENV_LEVELS = 5;
 
 const FILTER_FRAGMENT = /* glsl */ `
@@ -233,7 +234,6 @@ const FILTER_FRAGMENT = /* glsl */ `
 varying vec3 vWorldDirection;
 uniform samplerCube tSource;
 uniform float uRoughness;
-#define TAPS 40
 void main() {
 	vec3 n = normalize( vWorldDirection );
 	if ( uRoughness < 0.01 ) {
@@ -257,7 +257,7 @@ void main() {
 			float s = 2.0 * alpha * sqrt( x * ( 1.0 - x ) ) * q;
 			vec3 l = n * ndl + ( t * cos( phi ) + b * sin( phi ) ) * s;
 			// Read the source level whose texels match the area this sample stands for.
-			float lod = log2( ${ENV_SIZE}.0 ) + 0.5 * log2( 6.0 / ( float( TAPS ) * a2 ) ) + log2( a2 * q ) + 0.5;
+			float lod = log2( ENV_SIZE ) + 0.5 * log2( 6.0 / ( float( TAPS ) * a2 ) ) + log2( a2 * q ) + 0.5;
 			sum += textureLod( tSource, l, max( lod, 0.0 ) ).rgb * ndl;
 			weight += ndl;
 		}
@@ -287,6 +287,10 @@ export class SkySystem {
   private readonly current = [0, 0, 0, 0, 0, 0, 0];
   private sinceBake = 0;
   bakes = 0;
+  /** Falloff of the haze with height and how much of the range it hides; the low tier's light needs them. */
+  hazeFalloff = 10;
+  veil = 0.3;
+  private env = { size: 128, taps: 40, every: 0.7 };
 
   constructor(
     detail: THREE.IUniform<THREE.DataArrayTexture>,
@@ -337,6 +341,7 @@ export class SkySystem {
       ...common,
       name: 'render.envFilter',
       depthTest: false,
+      defines: { TAPS: 40, ENV_SIZE: '128.0' },
       uniforms: { tSource: { value: null }, uRoughness: { value: 0 } },
       vertexShader: 'varying vec3 vWorldDirection;\nvoid main() { vWorldDirection = position; gl_Position = projectionMatrix * viewMatrix * vec4( position, 1.0 ); }',
       fragmentShader: FILTER_FRAGMENT,
@@ -350,6 +355,18 @@ export class SkySystem {
     this.box = new THREE.Mesh(geometry, this.envMaterial);
     this.box.frustumCulled = false;
     this.cubeCamera = new THREE.CubeCamera(0.5, 50, null as unknown as THREE.WebGLCubeRenderTarget);
+  }
+
+  configure(env: TierConfig['env']): void {
+    if (env.size !== this.env.size) {
+      this.source?.dispose();
+      this.target?.dispose();
+      this.source = this.target = null;
+      this.invalidate();
+    }
+    this.env = env;
+    Object.assign(this.filterMaterial.defines, { TAPS: env.taps, ENV_SIZE: `${env.size}.0` });
+    this.filterMaterial.needsUpdate = true;
   }
 
   get environment(): THREE.Texture | null {
@@ -375,8 +392,10 @@ export class SkySystem {
     (u.uGround.value as THREE.Color).setRGB(env.ground[0], env.ground[1], env.ground[2]);
     const overcast = Math.max(0, (env.cloudiness - 0.4) / 0.6);
     // The range fades out as visibility drops below a few hundred metres.
-    const veil = THREE.MathUtils.clamp(1.12 - env.visibility / 520, 0.22, 1);
-    (u.uSkyA.value as THREE.Vector4).set(env.cloudiness, env.night, THREE.MathUtils.lerp(26, 0.7, Math.sqrt(Math.max((veil - 0.22) / 0.78, overcast * 0.5))), this.drift);
+    const veil = THREE.MathUtils.clamp(1.12 - env.visibility / 520, 0.22, THREE.MathUtils.lerp(1, 0.58, env.mist * (1 - env.blizzard)));
+    this.veil = veil;
+    this.hazeFalloff = THREE.MathUtils.lerp(26, 0.7, Math.sqrt(Math.max((veil - 0.22) / 0.78, overcast * 0.5)));
+    (u.uSkyA.value as THREE.Vector4).set(env.cloudiness, env.night, this.hazeFalloff, this.drift);
     (u.uSkyB.value as THREE.Vector4).set(overcast, veil, Math.min(1, env.mist * 1.1), 0);
   }
 
@@ -402,7 +421,8 @@ export class SkySystem {
       let change = 0;
       for (let i = 0; i < this.current.length; i++) change += Math.abs(this.current[i] - this.baked[i]);
       const first = this.baked[0] > 1e8;
-      if (!first && (change < 0.45 || this.sinceBake < 0.7)) return;
+      // Small drifts can wait their turn; a different sky (night after day, a new picture) cannot.
+      if (!first && (change < 0.45 || this.sinceBake < Math.min(this.env.every, 1 / change))) return;
       for (let i = 0; i < this.current.length; i++) this.baked[i] = this.current[i];
       this.sinceBake = 0;
       this.bakes++;
@@ -417,7 +437,8 @@ export class SkySystem {
   }
 
   private allocate(): void {
-    this.source = new THREE.WebGLCubeRenderTarget(ENV_SIZE, {
+    const { size } = this.env;
+    this.source = new THREE.WebGLCubeRenderTarget(size, {
       type: this.type,
       minFilter: THREE.LinearMipmapLinearFilter,
       generateMipmaps: true,
@@ -425,7 +446,7 @@ export class SkySystem {
       colorSpace: THREE.LinearSRGBColorSpace,
     });
     this.source.texture.name = 'render.envSource';
-    this.target = new THREE.WebGLCubeRenderTarget(ENV_SIZE, {
+    this.target = new THREE.WebGLCubeRenderTarget(size, {
       type: this.type,
       minFilter: THREE.LinearMipmapLinearFilter,
       generateMipmaps: false,
@@ -435,7 +456,7 @@ export class SkySystem {
     const texture = this.target.texture as THREE.CubeTexture & { isPMREMTexture?: boolean; mipmaps: { width: number; height: number }[] };
     texture.name = 'render.env';
     // Same layout as three's own PMREM: level l holds roughness 1 - sqrt(1 - l / max).
-    for (let level = 0; level < ENV_LEVELS; level++) texture.mipmaps.push({ width: ENV_SIZE >> level, height: ENV_SIZE >> level });
+    for (let level = 0; level < ENV_LEVELS; level++) texture.mipmaps.push({ width: size >> level, height: size >> level });
     texture.isPMREMTexture = true;
     this.filterMaterial.uniforms.tSource.value = this.source.texture;
   }
@@ -457,10 +478,11 @@ export class SkySystem {
       this.filterMaterial.uniforms.uRoughness.value = 1 - Math.sqrt(1 - level / (ENV_LEVELS - 1));
       camera.renderTarget = this.target!;
       camera.activeMipmapLevel = level;
-      const size = ENV_SIZE >> level;
+      const full = this.env.size;
+      const size = full >> level;
       this.target!.viewport.set(0, 0, size, size);
       camera.update(renderer, this.box as unknown as THREE.Scene);
-      this.target!.viewport.set(0, 0, ENV_SIZE, ENV_SIZE);
+      this.target!.viewport.set(0, 0, full, full);
     }
     renderer.autoClear = autoClear;
     renderer.shadowMap.autoUpdate = autoUpdate;
