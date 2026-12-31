@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { SKY_HEIGHT, SKY_WIDTH } from './atmosphere';
 import { detailIndex } from './detailTextures';
 import type { EnvironmentModel } from './environment';
+import type { SkyPhotos } from './skyPhotos';
 import { FOG_FUNCTIONS_GLSL, GLOBALS_GLSL, globals } from './shared';
 
 const SKY_VERTEX = /* glsl */ `
@@ -40,6 +41,34 @@ uniform vec3 uGround;
 uniform vec4 uSkyA;
 // overcast, range visibility, unused, unused
 uniform vec4 uSkyB;
+// Sky pictures: offset, elevation bend, brightness, present
+uniform sampler2D tPhotoA;
+uniform sampler2D tPhotoB;
+uniform vec4 uPhotoA;
+uniform vec4 uPhotoB;
+uniform vec3 uTintA;
+uniform vec3 uTintB;
+uniform float uPhotoMix;
+
+vec3 photo( sampler2D tPhoto, vec4 place, vec3 tint, vec3 d ) {
+	float high = asin( clamp( d.y, 0.0, 1.0 ) ) * ( 2.0 * RECIPROCAL_PI );
+	vec2 uv = vec2( atan( d.x, - d.z ) * ( 0.5 * RECIPROCAL_PI ) + place.x, pow( max( high, 1e-4 ), place.y ) );
+	#ifdef ENV_PASS
+		// The map being filled is far coarser than the picture: average a few spots.
+		vec3 c = vec3( 0.0 );
+		for ( int i = 0; i < 4; i ++ ) {
+			vec3 e = textureLod( tPhoto, uv + ( vec2( float( i & 1 ), float( i >> 1 ) ) - 0.5 ) * vec2( 0.0022, 0.009 ), 0.0 ).rgb;
+			e *= e;
+			// The sun is the key light's job; here it would be counted twice.
+			c += min( 2.0 * e / max( 1.0 - e, 0.004 ), vec3( 6.0 ) ) * 0.25;
+		}
+	#else
+		vec3 e = textureLod( tPhoto, uv, 0.0 ).rgb;
+		e *= e;
+		vec3 c = 2.0 * e / max( 1.0 - e, 0.004 );
+	#endif
+	return c * tint * place.z;
+}
 
 float hash31( vec3 p ) { p = fract( p * 0.1031 ); p += dot( p, p.zyx + 31.32 ); return fract( ( p.x + p.y ) * p.z ); }
 
@@ -78,8 +107,7 @@ float farRange( vec3 d, float scale, float base, float height, float offset, out
 	return cover;
 }
 
-void main() {
-	vec3 d = normalize( vRay );
+vec3 computedSky( vec3 d ) {
 	float cloudiness = uSkyA.x;
 	float night = uSkyA.y;
 	float mie;
@@ -137,6 +165,33 @@ void main() {
 			+ uSunColor * lit * ( 0.13 + silver * 0.55 * ( 1.0 - density * 0.6 ) );
 		cloud = mix( cloud, uFog * 0.96, uSkyB.x * 0.65 );
 		color = mix( color, cloud, density * deck * 0.94 );
+	}
+	return color;
+}
+
+void main() {
+	vec3 d = normalize( vRay );
+	vec3 color;
+	float shown = mix( uPhotoA.w, uPhotoB.w, uPhotoMix );
+	if ( shown > 0.999 ) color = vec3( 0.0 );
+	else color = computedSky( d );
+	if ( shown > 0.0 ) {
+		vec3 a = color;
+		vec3 b = color;
+		if ( uPhotoA.w > 0.5 && uPhotoMix < 1.0 ) a = photo( tPhotoA, uPhotoA, uTintA, d );
+		if ( uPhotoB.w > 0.5 && uPhotoMix > 0.0 ) b = photo( tPhotoB, uPhotoB, uTintB, d );
+		vec3 picture = mix( a, b, uPhotoMix );
+		#ifndef ENV_PASS
+			// The sun of the picture can sit behind a cloud or a few degrees off; its glow marks the real spot.
+			float toSun = max( dot( d, uSunDir ), 0.0 );
+			picture += uGlow * ( pow( toSun, 70.0 ) * 0.16 + pow( toSun, 900.0 ) * 0.9 ) * ( 1.0 - uSkyB.x ) * ( 1.0 - uSkyA.y ) * shown;
+			if ( uSkyA.y > 0.01 ) {
+				float moon = dot( d, uMoonDir );
+				picture += vec3( 0.75, 0.85, 1.0 ) * uSkyA.y * shown * ( 1.0 - uSkyB.x )
+					* ( smoothstep( 0.99945, 0.9996, moon ) * 2.2 + pow( max( moon, 0.0 ), 120.0 ) * 0.08 );
+			}
+		#endif
+		color = picture;
 	}
 
 	vec3 haze = skFogColor( uFog, d );
@@ -222,14 +277,15 @@ export class SkySystem {
   private drift = 0;
 
   private bakeStep = -1;
-  private readonly baked = [1e9, 0, 0, 0, 0, 0];
-  private readonly current = [0, 0, 0, 0, 0, 0];
+  private readonly baked = [1e9, 0, 0, 0, 0, 0, 0];
+  private readonly current = [0, 0, 0, 0, 0, 0, 0];
   private sinceBake = 0;
   bakes = 0;
 
   constructor(
     detail: THREE.IUniform<THREE.DataArrayTexture>,
     private readonly type: THREE.TextureDataType,
+    photos: SkyPhotos,
   ) {
     this.half = new Uint16Array(SKY_WIDTH * SKY_HEIGHT * 4);
     this.texture = new THREE.DataTexture(this.half, SKY_WIDTH, SKY_HEIGHT, THREE.RGBAFormat, THREE.HalfFloatType);
@@ -250,6 +306,13 @@ export class SkySystem {
       uGround: { value: new THREE.Color() },
       uSkyA: { value: new THREE.Vector4() },
       uSkyB: { value: new THREE.Vector4(0, 0, 0, 1) },
+      tPhotoA: photos.a.texture,
+      tPhotoB: photos.b.texture,
+      uPhotoA: photos.a.place,
+      uPhotoB: photos.b.place,
+      uTintA: photos.a.tint,
+      uTintB: photos.b.tint,
+      uPhotoMix: photos.mix,
     };
     this.envUniforms = { ...this.uniforms };
     const common = { depthWrite: false, side: THREE.BackSide, fog: false, toneMapped: false };
@@ -323,11 +386,13 @@ export class SkySystem {
    * spread over several frames, one roughness level each; the first bake runs
    * at once.
    */
-  bake(renderer: THREE.WebGLRenderer, env: EnvironmentModel, dt: number): void {
+  bake(renderer: THREE.WebGLRenderer, env: EnvironmentModel, dt: number, photos: SkyPhotos): void {
     this.sinceBake += dt;
     if (!this.source || !this.target) this.allocate();
     if (this.bakeStep < 0) {
       env.signature(this.current);
+      // A new picture is a new light: count shown pictures and the fade between them.
+      this.current[6] = photos.revision * 9 + photos.mix.value * 5;
       let change = 0;
       for (let i = 0; i < this.current.length; i++) change += Math.abs(this.current[i] - this.baked[i]);
       const first = this.baked[0] > 1e8;

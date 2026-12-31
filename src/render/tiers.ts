@@ -25,6 +25,14 @@ export interface TierConfig {
   burstParticles: number;
   ambientParticles: number;
   anisotropy: number;
+  /** Scanned surfaces: pixels per side of the colour and of the normal/roughness/occlusion arrays. */
+  photo: { color: number; data: number; anisotropy: number };
+  /** Width of a sky picture in pixels. */
+  skyWidth: number;
+  /** Steps of the march through the shadow map that draws sunbeams; 0 disables it. */
+  beamSteps: number;
+  /** Glow around fire, sun glints and bright snow: a small blurred copy of the brightest parts. */
+  bloom: boolean;
   /** One detail fetch per surface instead of two blended projections. */
   cheapMaterials: boolean;
 }
@@ -42,6 +50,10 @@ export const TIERS: Record<QualityTier, TierConfig> = {
     burstParticles: 384,
     ambientParticles: 320,
     anisotropy: 1,
+    photo: { color: 512, data: 256, anisotropy: 2 },
+    skyWidth: 2048,
+    beamSteps: 0,
+    bloom: false,
     cheapMaterials: true,
   },
   medium: {
@@ -56,6 +68,10 @@ export const TIERS: Record<QualityTier, TierConfig> = {
     burstParticles: 768,
     ambientParticles: 800,
     anisotropy: 2,
+    photo: { color: 512, data: 512, anisotropy: 4 },
+    skyWidth: 2048,
+    beamSteps: 8,
+    bloom: true,
     cheapMaterials: false,
   },
   high: {
@@ -70,6 +86,10 @@ export const TIERS: Record<QualityTier, TierConfig> = {
     burstParticles: 1536,
     ambientParticles: 1600,
     anisotropy: 4,
+    photo: { color: 1024, data: 512, anisotropy: 8 },
+    skyWidth: 4096,
+    beamSteps: 14,
+    bloom: true,
     cheapMaterials: false,
   },
 };

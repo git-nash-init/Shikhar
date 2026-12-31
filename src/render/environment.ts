@@ -43,6 +43,29 @@ const HAZE: Record<BiomeId, number> = { camp: 0.6, valley: 0.6, forest: 1.15, ru
 const SKY_GAIN = 17;
 const SUN_GAIN = 4.3;
 
+/** Average brightness of the sky picture against the sine of the sun's elevation. */
+const SKY_LEVELS: readonly (readonly [number, number])[] = [
+  [-0.3, 0.03],
+  [-0.14, 0.045],
+  [-0.05, 0.1],
+  [0.03, 0.2],
+  [0.12, 0.31],
+  [0.3, 0.38],
+  [0.8, 0.42],
+];
+
+/** Interpolates the table in ratios, as eyes judge brightness. */
+export function skyLevelAt(elevation: number): number {
+  const table = SKY_LEVELS;
+  if (elevation <= table[0][0]) return table[0][1];
+  for (let i = 1; i < table.length; i++) {
+    if (elevation > table[i][0]) continue;
+    const t = (elevation - table[i - 1][0]) / (table[i][0] - table[i - 1][0]);
+    return Math.exp(lerp(Math.log(table[i - 1][1]), Math.log(table[i][1]), t));
+  }
+  return table[table.length - 1][1];
+}
+
 export class EnvironmentModel {
   // Smoothed inputs.
   hour = 9;
@@ -68,6 +91,18 @@ export class EnvironmentModel {
   readonly glowColor = [1, 1, 1];
   readonly fogColor = [0.6, 0.7, 0.8];
   readonly skyTint = [0.4, 0.5, 0.7];
+  /** The same two for the computed sky alone; `blendSky` mixes in the picture. */
+  private readonly computedFog = [0.6, 0.7, 0.8];
+  private readonly computedTint = [0.4, 0.5, 0.7];
+  /** Average brightness of the sky picture. */
+  skyLevel = 0.4;
+  /** Sine of the sun's elevation. */
+  elevation = 0.5;
+  overcast = 0;
+  /** How much cloud hides the blue: mist lies in the valley and leaves the sky above it. */
+  cover = 0;
+  /** True once after a jump in time or place: skies and exposure should not fade. */
+  jumped = true;
   readonly ground = [0.13, 0.17, 0.07];
   readonly lift = [0, 0, 0];
   readonly gamma = [1, 1, 1];
@@ -111,6 +146,7 @@ export class EnvironmentModel {
     t.intensity = clamp(env.weather.intensity, 0, 1);
     if (this.snapNext) {
       this.snapNext = false;
+      this.jumped = true;
       this.advance(1e6);
     }
   }
@@ -153,6 +189,7 @@ export class EnvironmentModel {
     const elevation = sunElevationSin(hour);
     const key = keyLightAt(hour, this.keyDirection);
     this.day = key.day;
+    this.elevation = elevation;
     this.night = smoothstep(0.02, -0.18, elevation);
 
     if (Math.abs(hour - this.skyHour) > 0.02) {
@@ -171,6 +208,12 @@ export class EnvironmentModel {
     this.blizzard = blizzard;
     this.cloudiness = clamp(0.32 + mist * 0.5 + snow * 0.5 + blizzard * 0.68, 0, 1);
     const overcast = smoothstep(0.35, 1, this.cloudiness);
+    this.overcast = overcast;
+    this.cover = clamp(snow + blizzard + mist * 0.3, 0, 1);
+    // Mist is thin enough for the sun to come through; snow cloud is not.
+    const dimmed = clamp(overcast - mist * 0.5, 0, 1);
+    // Cloud lit from above is brighter than blue sky by day and darker at night.
+    this.skyLevel = skyLevelAt(elevation) * lerp(1, lerp(1.35, 0.8, this.night), this.cover);
     this.glacier = biomeMix[4];
     const lush = biomeMix[0] + biomeMix[1] + biomeMix[2] * 0.8 + biomeMix[3] * 0.7;
     this.motes = lush * (1 - this.snowfall) * lerp(1, 0.35, mist);
@@ -182,7 +225,7 @@ export class EnvironmentModel {
     for (let i = 0; i < 3; i++) c[i] = Math.pow(c[i] / peak, 0.85);
     const lowSun = 1 - smoothstep(0.05, 0.4, elevation);
     if (key.day > 0.5) {
-      this.keyIntensity = SUN_GAIN * lerp(1, 0.78, lowSun) * key.strength * lerp(1, 0.16, overcast);
+      this.keyIntensity = SUN_GAIN * lerp(1, 0.78, lowSun) * key.strength * lerp(1, 0.13, dimmed);
     } else {
       c[0] = 0.55;
       c[1] = 0.72;
@@ -191,8 +234,8 @@ export class EnvironmentModel {
     }
 
     // Fog follows the sky just above the horizon, away from the sun.
-    const h = sampleSky(this.sky, 0.03, 2.2, this.fogColor);
-    const z = sampleSky(this.sky, 0.55, 1.6, this.skyTint);
+    const h = sampleSky(this.sky, 0.03, 2.2, this.computedFog);
+    const z = sampleSky(this.sky, 0.55, 1.6, this.computedTint);
     const grey = (h[0] + h[1] + h[2]) / 3;
     const white = overcast * 0.75;
     for (let i = 0; i < 3; i++) {
@@ -201,7 +244,7 @@ export class EnvironmentModel {
       z[i] = lerp(z[i], grey * 0.7 * cool, white);
     }
     const glow = this.glowColor;
-    const glowGain = lerp(1.5, 0.35, overcast) * key.strength * (key.day > 0.5 ? 1 : 0.12);
+    const glowGain = lerp(1.5, 0.3, dimmed) * key.strength * (key.day > 0.5 ? 1 : 0.12);
     for (let i = 0; i < 3; i++) glow[i] = c[i] * glowGain;
 
     for (let i = 0; i < 3; i++) {
@@ -233,11 +276,21 @@ export class EnvironmentModel {
     this.lift[2] += this.night * 0.012 + evening * 0.006;
     this.saturation *= lerp(1, 0.86, this.night) * lerp(1, 0.9, overcast);
     this.exposure = lerp(1.0, 1.7, this.night) * lerp(1, 1.28, evening) * lerp(1, 1.12, overcast);
-    this.shafts *= lerp(1, 0.4, overcast) * (1 + mist * 0.7) * (1 + evening * 0.35) * key.strength;
+    this.shafts *= lerp(1, 0.3, dimmed) * (1 + mist * 0.7) * (1 + evening * 0.35) * key.strength;
 
     this.fogFar = this.visibility * 1.1;
     this.fogNear = this.visibility * lerp(0.12, 0.02, clamp(mist + blizzard + snow * 0.6, 0, 1));
     this.heightFog = 0.0011 + mist * 0.012 + blizzard * 0.004 + biomeMix[2] * 0.0016;
+  }
+
+  /** Final fog and fill colours: the picture that is up, in proportion, over the computed sky. */
+  blendSky(light: { weight: number; mean: readonly number[]; horizon: readonly number[] }): void {
+    const { weight } = light;
+    for (let c = 0; c < 3; c++) {
+      const haze = lerp(light.horizon[c], light.mean[c], this.cover * 0.65);
+      this.fogColor[c] = lerp(this.computedFog[c], haze, weight);
+      this.skyTint[c] = lerp(this.computedTint[c], light.mean[c], weight);
+    }
   }
 
   /** Scales raw scattering to scene units, compresses the horizon and adds a night floor. */

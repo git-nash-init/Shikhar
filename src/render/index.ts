@@ -15,9 +15,11 @@ import { createMaterialSystem } from './materials';
 import { MirrorGovernor } from './mirrorGovernor';
 import { ParticleSystem } from './particles';
 import { PostChain, type PostSettings } from './post';
+import { PhotoTextures } from './photoTextures';
 import { G, globals, installShaderPatches } from './shared';
 import { KeyLightSystem } from './shadows';
 import { SkySystem } from './sky';
+import { SkyPhotos } from './skyPhotos';
 import { moonDirectionAt } from './sun';
 import { LAYER_MODES, TIERS } from './tiers';
 import { WaterSystem } from './water';
@@ -50,9 +52,11 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
 
   const detail: THREE.IUniform<THREE.DataArrayTexture> = { value: createDetailTexture() };
   const env = new EnvironmentModel();
-  const materials = createMaterialSystem(detail);
+  const scans = new PhotoTextures(detail);
+  const skyPhotos = new SkyPhotos();
+  const materials = createMaterialSystem(detail, scans);
   const keyLight = new KeyLightSystem(scene);
-  const sky = new SkySystem(detail, bufferType);
+  const sky = new SkySystem(detail, bufferType, skyPhotos);
   const particles = new ParticleSystem(detail, TIERS.high.burstParticles, TIERS.high.ambientParticles);
   const post = new PostChain(bufferType);
   const water = new WaterSystem(materials, (x, z) => ctx.world?.heightAt(x, z) ?? Number.NaN);
@@ -68,6 +72,7 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
   const sunDirection = new THREE.Vector3(0.4, 0.8, 0.3).normalize();
   const moonDirection = new THREE.Vector3(0, 1, 0);
   const moonRaw = { x: 0, y: 1, z: 0 };
+  const skyMoment = { elevation: 0, overcast: 0, night: 0, level: 0.4, sun: env.skySun, moon: moonRaw };
 
   let width = Math.max(1, window.innerWidth);
   let height = Math.max(1, window.innerHeight);
@@ -120,6 +125,11 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
     particles.setCapacity(config.burstParticles, config.ambientParticles);
     detail.value.anisotropy = Math.min(config.anisotropy, renderer.capabilities.getMaxAnisotropy());
     detail.value.needsUpdate = true;
+    // `procedural=1` keeps the generated surfaces and sky, to compare or to test the fallback.
+    if (params.get('procedural') !== '1') {
+      scans.configure(config.photo, renderer.capabilities.getMaxAnisotropy());
+      skyPhotos.configure(config.skyWidth);
+    } else scans.configure({ ...config.photo, color: 256, data: 256 }, 1);
     post.configure(config);
     if (config.reflectionScale === 0) water.releaseTarget();
     resolution.reset();
@@ -134,6 +144,8 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
   const onContextRestored = () => {
     contextLost = false;
     // Render-target contents are gone: bake the sky again. three re-uploads everything else.
+    scans.reload();
+    skyPhotos.reset();
     sky.invalidate();
     env.dirty = true;
     lastFrameAt = 0;
@@ -181,7 +193,7 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
     const skyOn = running('hdriSky');
     sky.mesh.visible = skyOn;
     ambient.visible = !skyOn;
-    scene.environmentIntensity = 1.5;
+    scene.environmentIntensity = THREE.MathUtils.lerp(1.5, 1.15, skyPhotos.light.weight);
     if (skyOn) {
       scene.background = null;
       fog.color.setRGB(env.fogColor[0] * lightScale, env.fogColor[1] * lightScale, env.fogColor[2] * lightScale);
@@ -276,10 +288,19 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
         lastFrameAt = now;
       } else lastFrameAt = 0;
 
+      scans.update(renderer);
       renderer.info.reset();
       time = (time + dt) % 3600;
       testScene?.apply(dt);
       env.advance(dt);
+      skyMoment.elevation = env.elevation;
+      skyMoment.overcast = env.cover;
+      skyMoment.night = env.night;
+      skyMoment.level = env.skyLevel;
+      skyPhotos.update(skyMoment, dt, env.jumped);
+      // A jump ends when its sky is up, so a picture that is still loading also appears at once.
+      if (skyPhotos.settled) env.jumped = false;
+      env.blendSky(skyPhotos.light);
       blur = THREE.MathUtils.damp(blur, blurTarget, 6, dt);
       applyShake(dt);
       camera.updateMatrixWorld();
@@ -294,7 +315,7 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       sky.update(env, moonDirection, dt);
       particles.update(env, dt, running('particles'));
       if (running('hdriSky')) {
-        sky.bake(renderer, env, dt);
+        sky.bake(renderer, env, dt, skyPhotos);
         scene.environment = sky.environment;
       } else scene.environment = null;
 
@@ -355,6 +376,8 @@ export function createRender(ctx: GameContext, canvas: HTMLCanvasElement): Rende
       water.dispose();
       particles.dispose();
       sky.dispose();
+      skyPhotos.dispose();
+      scans.dispose();
       keyLight.dispose();
       post.dispose();
       materials.dispose();

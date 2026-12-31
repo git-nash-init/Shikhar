@@ -11,7 +11,9 @@
 import * as THREE from 'three';
 import type { MaterialLibrary } from '../core/types';
 import { GLOBALS_GLSL, globals } from './shared';
-import { detailIndex, type DetailLayer } from './detailTextures';
+import { detailIndex } from './detailTextures';
+import { PHOTO_SURFACES } from './photoAssets';
+import { photoIndex, type PhotoName, type PhotoTextures } from './photoTextures';
 
 export interface MaterialSystem {
   library: MaterialLibrary;
@@ -67,6 +69,10 @@ varying vec4 vSurface;
 
 const VERTEX_MAIN = /* glsl */ `
 	vObjPos = transformed;
+	#ifdef USE_INSTANCING
+		// In metres, whatever the size of the copy.
+		vObjPos *= length( instanceMatrix[ 1 ].xyz );
+	#endif
 	vObjNormal = objectNormal;
 	// Missing attributes read as (0,0,0,1): treat black as "no tint", and w = 1 as unoccluded.
 	vTint = color.rgb;
@@ -129,6 +135,105 @@ vec3 skBendNormal( vec3 viewPos, vec3 n, vec3 grad, vec3 objPos ) {
 	float det = dot( sx, r1 );
 	vec3 g = sign( det ) * ( dh.x * r1 + dh.y * r2 );
 	return normalize( abs( det ) * n - g + n * 1e-9 );
+}
+
+
+// ------------------------------------------------- scanned surfaces
+uniform highp sampler2DArray tScanColor;
+uniform highp sampler2DArray tScanData;
+const vec3 SK_MEAN[ ${PHOTO_SURFACES.length} ] = vec3[ ${PHOTO_SURFACES.length} ]( ${PHOTO_SURFACES.map((s) => `vec3( ${s.mean.map((v) => v.toFixed(4)).join(', ')} )`).join(', ')} );
+
+struct SkScan {
+	vec3 color; // linear
+	float height;
+	vec3 grad; // slope of the height field, object space
+	float rough;
+	float ao;
+};
+
+vec3 skDecode( vec3 c ) { return c * ( c * ( c * 0.305306011 + 0.682171111 ) + 0.012522878 ); }
+
+// OpenGL normal to slope. Bounded: compressed normals can tip over the horizon.
+vec2 skScanSlope( vec2 n ) {
+	n = n * 2.0 - 1.0;
+	return - n / sqrt( max( 1.0 - dot( n, n ), 0.12 ) );
+}
+
+void skRead( float layer, vec2 uv, vec2 dx, vec2 dy, out vec4 c, out vec4 d ) {
+	c = textureGrad( tScanColor, vec3( uv, layer ), dx, dy );
+	c.rgb = skDecode( c.rgb );
+	d = textureGrad( tScanData, vec3( uv, layer ), dx, dy );
+}
+
+// Seen from above, for ground. dx and dy are the screen derivatives of p.
+SkScan skGround( float layer, vec2 p, vec2 dx, vec2 dy, float scale, float turn ) {
+	vec4 c, d;
+	skRead( layer, p * scale, dx * scale, dy * scale, c, d );
+	SkScan s;
+	vec2 slope = skScanSlope( d.rg );
+	#ifndef SK_CHEAP
+		// A turned copy at another size takes over in patches, so no repeat lines up.
+		if ( turn > 0.01 ) {
+			vec4 c2, d2;
+			mat2 r = mat2( 0.8, -0.6, 0.6, 0.8 );
+			skRead( layer, r * p * scale * 0.71 + 0.37, r * dx * scale * 0.71, r * dy * scale * 0.71, c2, d2 );
+			// Heights decide at the seam: the higher grain wins.
+			float pick = smoothstep( 0.0, 0.3, turn * 1.3 - 0.15 + ( c2.a - c.a ) * 0.35 );
+			c = mix( c, c2, pick );
+			d.ba = mix( d.ba, d2.ba, pick );
+			slope = mix( slope, skScanSlope( d2.rg ) * r, pick );
+		}
+	#endif
+	s.color = c.rgb;
+	s.height = c.a;
+	s.grad = vec3( slope.x, 0.0, slope.y );
+	s.rough = d.b;
+	s.ao = d.a;
+	return s;
+}
+
+// Projected along the main axis of n, and the runner-up unless SK_CHEAP.
+SkScan skProjectScan( float layer, vec3 p, vec3 n ) {
+	vec3 a = abs( n );
+	bool ax = a.x >= a.y && a.x >= a.z;
+	bool ay = ! ax && a.y >= a.z;
+	vec3 dx = dFdx( p );
+	vec3 dy = dFdy( p );
+	vec4 c, d;
+	skRead( layer, ax ? p.zy : ( ay ? p.xz : p.xy ), ax ? dx.zy : ( ay ? dx.xz : dx.xy ), ax ? dy.zy : ( ay ? dy.xz : dy.xy ), c, d );
+	vec2 s = skScanSlope( d.rg );
+	SkScan o;
+	o.color = c.rgb;
+	o.height = c.a;
+	o.rough = d.b;
+	o.ao = d.a;
+	o.grad = ax ? vec3( 0.0, s.y, s.x ) : ( ay ? vec3( s.x, 0.0, s.y ) : vec3( s.x, s.y, 0.0 ) );
+	#ifndef SK_CHEAP
+		bool bx = ! ax && ( ay ? a.x >= a.z : a.x >= a.y );
+		bool by = ! ay && ! bx && ( ax ? a.y >= a.z : true );
+		float first = ax ? a.x : ( ay ? a.y : a.z );
+		float second = bx ? a.x : ( by ? a.y : a.z );
+		float w = clamp( ( second - 0.62 * first ) / max( first * 0.38, 1e-3 ), 0.0, 1.0 ) * 0.5;
+		if ( w > 0.01 ) {
+			vec4 c2, d2;
+			skRead( layer, ( bx ? p.zy : ( by ? p.xz : p.xy ) ) + 0.37, bx ? dx.zy : ( by ? dx.xz : dx.xy ), bx ? dy.zy : ( by ? dy.xz : dy.xy ), c2, d2 );
+			vec2 s2 = skScanSlope( d2.rg );
+			w = clamp( w + ( c2.a - c.a ) * w, 0.0, 1.0 );
+			o.color = mix( o.color, c2.rgb, w );
+			o.height = mix( o.height, c2.a, w );
+			o.rough = mix( o.rough, d2.b, w );
+			o.ao = mix( o.ao, d2.a, w );
+			o.grad = mix( o.grad, bx ? vec3( 0.0, s2.y, s2.x ) : ( by ? vec3( s2.x, 0.0, s2.y ) : vec3( s2.x, s2.y, 0.0 ) ), w );
+		}
+	#endif
+	return o;
+}
+
+// Pulls a scan towards the colour the world asked for, keeping its own contrast and hue play.
+vec3 skTowards( vec3 scan, int layer, vec3 wanted, float amount ) {
+	vec3 mean = SK_MEAN[ layer ];
+	vec3 detail = mix( mean, scan, skNoiseAmt );
+	return detail * mix( vec3( 1.0 ), clamp( wanted / mean, 0.15, 4.0 ), amount );
 }
 
 float skHash( vec2 p ) { p = fract( p * vec2( 0.1031, 0.1030 ) ); p += dot( p, p.yx + 33.33 ); return fract( ( p.x + p.y ) * p.y ); }
@@ -214,13 +319,7 @@ const SNOW_LIGHTING = /* glsl */ `
 	}
 `;
 
-/** Simple surface: one tile modulating a base colour. */
-const PROP = (layer: DetailLayer, scale: string, albedo: string, rough: string) => /* glsl */ `
-	diffuseColor.rgb *= skTint;
-	vec4 t = skProject( ${detailIndex(layer)}.0, vObjPos * ${scale}, skN, skGrad );
-	diffuseColor.rgb *= mix( vec3( 1.0 ), ${albedo}, skNoiseAmt );
-	skRough = ${rough};
-`;
+const scale = (name: PhotoName) => (1 / PHOTO_SURFACES[photoIndex(name)].metres).toFixed(4);
 
 export const TERRAIN: SurfaceProgram = {
   key: 'terrain',
@@ -230,95 +329,189 @@ export const TERRAIN: SurfaceProgram = {
   `,
   surface: /* glsl */ `
 	vec3 p = vObjPos;
-	float upness = skN.y;
+	vec2 dx = dFdx( p.xz );
+	vec2 dy = dFdy( p.xz );
+	float dist = vViewPosition.z;
 	float snow = clamp( vSurface.x, 0.0, 1.0 );
 	float rock = clamp( vSurface.y, 0.0, 1.0 );
 	float wet = clamp( vSurface.z, 0.0, 1.0 );
-	float cliff = 1.0 - smoothstep( 0.52, 0.74, upness );
+	float cliff = 1.0 - smoothstep( 0.52, 0.74, skN.y );
 	rock = max( rock, cliff * ( 1.0 - snow * 0.6 ) );
 
-	vec4 broad = skTex( ${detailIndex('ground')}.0, p.xz * 0.021 );
-	vec4 soil = skTex( ${detailIndex('ground')}.0, p.xz * 0.42 );
-	#ifndef SK_CHEAP
-		// A second, turned copy at another size hides the repeat.
-		vec4 soil2 = skTex( ${detailIndex('ground')}.0, vec2( p.x * 0.8 + p.z * 0.6, p.z * 0.8 - p.x * 0.6 ) * 0.27 );
-		vec2 turned = skSlope( soil2 );
-		vec2 back = vec2( turned.x * 0.8 - turned.y * 0.6, turned.x * 0.6 + turned.y * 0.8 );
-		float pick = smoothstep( 0.35, 0.65, broad.a );
-		soil = mix( soil, vec4( back * 0.5 + 0.5, soil2.ba ), pick );
-	#endif
-	vec3 rockGrad;
-	vec4 stone = skProject( ${detailIndex('rock')}.0, p * 0.17, skN, rockGrad );
+	vec4 broad = textureGrad( tDetail, vec3( p.xz * 0.021, ${detailIndex('ground')}.0 ), dx * 0.021, dy * 0.021 );
+	vec3 base = skHasTint ? vTint : mix( vec3( 0.12, 0.17, 0.06 ), vec3( 0.2, 0.185, 0.165 ), rock );
+	// The vertex colour already has the snow in it: take it out to see what lies below.
+	vec3 under = max( ( base - snow * vec3( 0.82, 0.87, 0.93 ) ) / ( 1.02 - snow ), vec3( 0.015 ) );
+	under = mix( under, vec3( 0.2, 0.18, 0.16 ), smoothstep( 0.6, 0.95, snow ) );
 
-	// Height-based blending gives broken edges instead of cross-fades.
-	float rockMask = smoothstep( 0.35, 0.65, rock + ( stone.a - soil.a ) * 0.45 * skNoiseAmt );
-	float snowMask = 0.0;
-	vec4 drift = vec4( 0.5 );
-	if ( snow > 0.01 ) {
-		drift = skTex( ${detailIndex('snow')}.0, p.xz * 0.13 );
-		float ledge = mix( soil.a, stone.a, rockMask );
-		snowMask = smoothstep( 0.3, 0.6, snow + ( ledge - 0.5 ) * 0.5 * skNoiseAmt - cliff * 0.35 );
+	// What the ground is made of, read from the colour the world painted: green is turf,
+	// brown is earth (dark brown: needles), grey is shingle.
+	float peak = max( under.r, max( under.g, under.b ) );
+	float chroma = 1.0 - min( under.r, min( under.g, under.b ) ) / peak;
+	float green = under.g / max( under.r, 1e-3 );
+	float wTurf = smoothstep( 0.76, 0.99, green ) * smoothstep( 0.4, 0.6, chroma );
+	float wStones = max( 1.0 - smoothstep( 0.34, 0.6, chroma ), wet * 0.8 ) ;
+	wTurf *= 1.0 - wStones;
+	float earth = max( 1.0 - wTurf - wStones, 0.0 );
+	float wNeedles = earth * ( 1.0 - smoothstep( 0.1, 0.16, dot( under, vec3( 0.3, 0.6, 0.1 ) ) ) );
+	float wTrail = earth - wNeedles;
+
+	float turn = smoothstep( 0.42, 0.58, broad.a ) * ( 1.0 - smoothstep( 60.0, 90.0, dist ) );
+	// Tiles grow with distance: up close grains, far away patches.
+	float size = dist < 26.0 ? 1.0 : ( dist < 95.0 ? 0.42 : 0.16 );
+	float seam = min( abs( dist - 26.0 ) / 6.0, abs( dist - 95.0 ) / 20.0 );
+
+	vec3 soilCol = vec3( 0.0 );
+	vec3 soilGrad = vec3( 0.0 );
+	float soilRough = 0.0;
+	float soilAo = 0.0;
+	float soilHigh = 0.0;
+	float total = 0.0;
+	#define SK_SOIL( weight, layer, scale, amount ) \
+		if ( weight > 0.03 && rock < 0.97 && snow < 0.98 ) { \
+			SkScan s = skGround( float( layer ), p.xz, dx, dy, scale * size, turn ); \
+			float w = weight * weight * ( s.height + 0.12 ); \
+			soilCol += skTowards( s.color, layer, under, amount ) * w; \
+			soilGrad += s.grad * w; soilRough += s.rough * w; soilAo += s.ao * w; soilHigh += s.height * w; total += w; \
+		}
+	SK_SOIL( wTurf, ${photoIndex('meadow')}, ${scale('meadow')}, 0.74 )
+	SK_SOIL( wNeedles, ${photoIndex('forest')}, ${scale('forest')}, 0.45 )
+	SK_SOIL( wTrail, ${photoIndex('trail')}, ${scale('trail')}, 0.5 )
+	SK_SOIL( wStones, ${photoIndex('pebbles')}, ${scale('pebbles')}, 0.45 )
+	if ( total > 0.0 ) {
+		float k = 1.0 / total;
+		soilCol *= k; soilGrad *= k; soilRough *= k; soilAo *= k; soilHigh *= k;
+	} else { soilCol = under; soilRough = 0.9; soilAo = 1.0; soilHigh = 0.5; }
+	// Sun-bleached and lush patches many metres across.
+	float macro = 0.74 + broad.a * 0.52;
+	soilCol *= mix( vec3( 1.0 ), macro * mix( vec3( 1.0 ), vec3( 1.2, 1.04, 0.78 ), smoothstep( 0.5, 0.72, broad.b ) * 0.6 ), skNoiseAmt );
+
+	float rockMask = 0.0;
+	SkScan face;
+	face.color = under; face.grad = vec3( 0.0 ); face.rough = 0.9; face.ao = 1.0; face.height = 0.5;
+	if ( rock > 0.02 ) {
+		// Cliffs carry the same fractures at two sizes: whole faces far away, cracks up close.
+		float wide = smoothstep( 34.0, 60.0, dist );
+		if ( wide < 0.99 ) face = skProjectScan( ${photoIndex('cliff')}.0, p * ${scale('cliff')}, skN );
+		if ( wide > 0.01 ) {
+			SkScan far = skProjectScan( ${photoIndex('cliff')}.0, p.yzx * ${(Number(scale('cliff')) * 0.27).toFixed(4)}, skN.yzx );
+			far.grad = far.grad.zxy;
+			face.color = mix( face.color, far.color, wide );
+			face.grad = mix( face.grad, far.grad, wide );
+			face.rough = mix( face.rough, far.rough, wide );
+			face.ao = mix( face.ao, far.ao, wide );
+			face.height = mix( face.height, far.height, wide );
+		}
+		// Earth and turf stay in the hollows of the rock.
+		rockMask = smoothstep( 0.36, 0.62, rock + ( face.height - soilHigh ) * 0.42 * skNoiseAmt );
 	}
+	vec3 rockBase = mix( under, vec3( dot( under, vec3( 0.333 ) ) ) * vec3( 1.03, 1.0, 0.96 ), 0.5 );
+	vec3 rockCol = skTowards( face.color, ${photoIndex('cliff')}, rockBase, 0.72 ) * mix( 1.0, 0.8 + broad.a * 0.4, skNoiseAmt );
 
-	vec3 base = skHasTint ? vTint : mix( vec3( 0.12, 0.17, 0.06 ), vec3( 0.2, 0.185, 0.165 ), rockMask );
-	float macro = 0.72 + broad.a * 0.56;
-	vec3 soilCol = base * mix( 1.0, macro * ( 0.45 + soil.a * 1.1 ), skNoiseAmt );
-	// Dry, yellowed patches.
-	soilCol = mix( soilCol, soilCol * vec3( 1.28, 1.08, 0.74 ), smoothstep( 0.5, 0.72, broad.b ) * 0.6 * skNoiseAmt );
-	vec3 rockBase = mix( base, vec3( dot( base, vec3( 0.333 ) ) ) * vec3( 1.04, 1.0, 0.95 ), 0.55 );
-	vec3 rockCol = rockBase * mix( 1.0, ( 0.4 + stone.a * 1.15 ) * ( 0.8 + broad.a * 0.4 ), skNoiseAmt );
-	vec3 snowCol = mix( base, vec3( 0.76, 0.81, 0.87 ), 0.85 ) * mix( 1.0, 0.9 + drift.a * 0.18, skNoiseAmt );
+	float snowMask = 0.0;
+	SkScan drift;
+	drift.color = vec3( 0.4 ); drift.grad = vec3( 0.0 ); drift.rough = 0.8; drift.ao = 1.0; drift.height = 0.5;
+	float packed = 0.0;
+	if ( snow > 0.01 ) {
+		// Trodden snow is bluer in the vertex colour.
+		packed = 1.0 - smoothstep( 0.72, 0.84, base.r / max( base.b, 1e-3 ) );
+		packed = packed > 0.5 ? 1.0 : 0.0;
+		drift = skGround( packed > 0.5 ? ${photoIndex('packed')}.0 : ${photoIndex('snow')}.0, p.xz, dx, dy, ( packed > 0.5 ? ${scale('packed')} : ${scale('snow')} ) * size, turn );
+		float ledge = mix( soilHigh, face.height, rockMask );
+		snowMask = smoothstep( 0.3, 0.55, snow + ( 0.5 - ledge ) * 0.55 * skNoiseAmt - cliff * 0.3 );
+	}
+	vec3 snowMean = packed > 0.5 ? SK_MEAN[ ${photoIndex('packed')} ] : SK_MEAN[ ${photoIndex('snow')} ];
+	vec3 snowCol = mix( base, vec3( 0.79, 0.83, 0.88 ), 0.7 ) * mix( vec3( 1.0 ), mix( vec3( 1.0 ), drift.color / snowMean, 0.5 ) * ( 0.93 + broad.a * 0.12 ), skNoiseAmt );
+
 	diffuseColor.rgb *= mix( mix( soilCol, rockCol, rockMask ), snowCol, snowMask );
+	// Long wind ripples under the scanned grain.
+	vec2 ripple = skSlope( textureGrad( tDetail, vec3( p.xz * 0.13, ${detailIndex('snow')}.0 ), dx * 0.13, dy * 0.13 ) );
+	skGrad = mix( soilGrad * 0.85, face.grad * 1.05, rockMask );
+	skGrad = mix( skGrad, drift.grad * 0.6 - vec3( ripple.x, 0.0, ripple.y ) * 0.55 + skGrad * 0.1, snowMask );
+	float dry = mix( mix( soilRough, face.rough, rockMask ), 0.35 + drift.rough * 0.45, snowMask );
+	skAo *= mix( 1.0, mix( mix( soilAo, face.ao, rockMask ), mix( 1.0, drift.ao, 0.5 ), snowMask ), skAoAmt * 0.9 );
 
-	vec2 soilSlope = skSlope( soil );
-	vec2 driftSlope = skSlope( drift );
-	skGrad = mix( vec3( soilSlope.x, 0.0, soilSlope.y ) * 0.42, rockGrad * 1.15, rockMask );
-	skGrad = mix( skGrad, vec3( driftSlope.x, 0.0, driftSlope.y ) * 1.5 + skGrad * 0.12, snowMask );
-
-	float dry = mix( 0.8 + soil.b * 0.25, 0.62 + stone.b * 0.5, rockMask );
-	dry = mix( dry, 0.45 + drift.b * 0.45, snowMask );
 	// Wet banks: water fills the hollows first, darkens the ground and shines.
-	float film = smoothstep( 0.1, 0.75, wet * 1.25 - ( mix( soil.a, stone.a, rockMask ) - 0.5 ) * 0.5 ) * ( 1.0 - snowMask );
-	skRough = mix( dry, 0.1, film );
-	diffuseColor.rgb *= 1.0 - 0.5 * film * skRoughAmt;
-	skGrad *= 1.0 - 0.72 * film;
+	float film = smoothstep( 0.1, 0.75, wet * 1.25 - ( mix( soilHigh, face.height, rockMask ) - 0.5 ) * 0.6 ) * ( 1.0 - snowMask );
+	skRough = mix( dry, 0.14, film * 0.9 );
+	diffuseColor.rgb *= 1.0 - 0.55 * film * skRoughAmt;
+	skGrad *= 1.0 - 0.45 * film;
 	skSnow = snowMask;
 
-	// Far away the tiles only add noise.
-	float far = smoothstep( 50.0, 170.0, vViewPosition.z );
-	skGrad *= 1.0 - far * 0.65;
+	// Far away, and where the tile changes size, the relief only adds noise.
+	skGrad *= ( 1.0 - smoothstep( 60.0, 200.0, dist ) * 0.6 ) * mix( 1.0, smoothstep( 0.0, 1.0, seam ), 1.0 - max( rockMask, 0.0 ) );
   `,
   fragmentPars: SSS_PARS,
   lighting: SNOW_LIGHTING,
 };
 
+/** A scan wrapped around a prop. `wanted` is the colour the mix is pulled to. */
+const WRAP = (name: PhotoName, opts: { amount: number; relief: number; stretch?: string; extra?: string }) => /* glsl */ `
+	SkScan s = skProjectScan( ${photoIndex(name)}.0, vObjPos * ${opts.stretch ?? scale(name)}, skN );
+	diffuseColor.rgb = skTowards( s.color, ${photoIndex(name)}, diffuseColor.rgb * skTint, ${opts.amount.toFixed(3)} );
+	skRough = s.rough;
+	skGrad = s.grad * ${opts.relief.toFixed(3)};
+	skAo *= mix( 1.0, s.ao, skAoAmt * 0.9 );
+	${opts.extra ?? ''}
+`;
+
 const ROCK: SurfaceProgram = {
   key: 'rock',
-  surface: PROP('rock', '0.32', 'vec3( 0.42 + t.a * 1.12 )', '0.55 + t.b * 0.6'),
+  surface: WRAP('boulder', {
+    amount: 0.55,
+    relief: 1.25,
+    // Lichen and old damp on what faces the sky.
+    extra: /* glsl */ `
+	vec4 patches = skTex( ${detailIndex('ground')}.0, vObjPos.xz * 0.31 + vObjPos.y * 0.17 );
+	float lichen = smoothstep( 0.52, 0.66, patches.a ) * smoothstep( 0.1, 0.75, skN.y ) * skNoiseAmt;
+	diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 0.62, 0.66, 0.5 ), lichen * 0.75 );`,
+  }),
 };
 const STONE: SurfaceProgram = {
   key: 'stone',
-  surface: PROP('stone', '0.3', 'vec3( 0.42 + t.a * 1.05 ) * mix( vec3( 0.92, 1.0, 0.86 ), vec3( 1.05, 1.0, 0.94 ), t.b )', '0.55 + t.b * 0.55'),
+  surface: WRAP('masonry', { amount: 0.4, relief: 1.1 }) + 'skRough = mix( skRough, 1.0, 0.45 );',
 };
-const BARK: SurfaceProgram = {
-  key: 'bark',
-  surface: PROP('bark', 'vec3( 0.8, 0.45, 0.8 )', 'vec3( 0.3 + t.a * 1.35 )', '0.62 + t.b * 0.5'),
-};
-const WOOD: SurfaceProgram = {
-  key: 'wood',
-  surface: PROP('wood', '0.5', 'vec3( 0.42 + t.a * 1.2 )', '0.5 + t.b * 0.6'),
-};
+const BARK: SurfaceProgram = { key: 'bark', surface: WRAP('bark', { amount: 0.5, relief: 1.2 }) };
+const WOOD: SurfaceProgram = { key: 'wood', surface: WRAP('planks', { amount: 0.5, relief: 1.0 }) + 'skRough = mix( skRough, 1.0, 0.25 );' };
 const SNOW: SurfaceProgram = {
   key: 'snow',
-  surface: PROP('snow', '0.2', 'vec3( 0.92 + t.a * 0.15 )', '0.42 + t.b * 0.45') + 'skSnow = 1.0; skGrad *= 1.3;',
+  surface: /* glsl */ `
+	SkScan s = skProjectScan( ${photoIndex('snow')}.0, vObjPos * ${scale('snow')}, skN );
+	diffuseColor.rgb *= skTint * mix( vec3( 1.0 ), mix( vec3( 1.0 ), s.color / SK_MEAN[ ${photoIndex('snow')} ], 0.5 ), skNoiseAmt );
+	skRough = 0.35 + s.rough * 0.45;
+	skGrad = s.grad * 0.7;
+	skAo *= mix( 1.0, s.ao, skAoAmt * 0.5 );
+	skSnow = 1.0;
+  `,
   fragmentPars: SSS_PARS,
   lighting: SNOW_LIGHTING,
 };
 const ICE: SurfaceProgram = {
   key: 'ice',
-  surface:
-    PROP('ice', '0.16', 'mix( vec3( 0.55, 0.78, 0.95 ), vec3( 1.25, 1.12, 1.05 ), smoothstep( 0.45, 0.95, t.a ) )', '0.05 + t.b * 0.42') +
-    'skGrad *= 0.7;',
+  surface: /* glsl */ `
+	SkScan s = skProjectScan( ${photoIndex('boulder')}.0, vObjPos * 0.21, skN );
+	vec3 g2;
+	vec4 swell = skProject( ${detailIndex('ice')}.0, vObjPos * 0.16, skN, g2 );
+	// The crack pattern again, deeper in: it slides against the surface as the view moves.
+	float ndv = clamp( dot( normalize( vNormal ), normalize( vViewPosition ) ), 0.15, 1.0 );
+	#ifndef SK_CHEAP
+		vec3 inward = ( vec4( - normalize( vViewPosition ), 0.0 ) * viewMatrix ).xyz;
+		SkScan deep = skProjectScan( ${photoIndex('boulder')}.0, ( vObjPos + inward * 0.55 / ndv ) * 0.13 + 0.4, skN );
+		float veins = smoothstep( 0.55, 0.2, deep.height );
+	#else
+		float veins = 0.0;
+	#endif
+	float cracks = smoothstep( 0.42, 0.16, s.height );
+	float white = smoothstep( 0.6, 0.95, swell.a );
+	// Thick clear ice drinks the red; air bubbles and cracks scatter it back white.
+	vec3 body = mix( vec3( 0.13, 0.36, 0.47 ), vec3( 0.34, 0.58, 0.66 ), swell.a );
+	body = mix( body, vec3( 0.55, 0.75, 0.82 ), veins * 0.5 );
+	body = mix( body, vec3( 0.78, 0.87, 0.92 ), clamp( cracks * 0.75 + white * 0.6, 0.0, 1.0 ) );
+	diffuseColor.rgb = mix( diffuseColor.rgb, body, mix( 0.35, 1.0, skNoiseAmt ) ) * skTint;
+	skRough = mix( 0.09, 0.55, clamp( cracks * 0.8 + white * 0.8 + ( s.rough - 0.85 ), 0.0, 1.0 ) );
+	skGrad = s.grad * 0.35 - g2 * 0.35;
+	skAo *= mix( 1.0, s.ao, skAoAmt * 0.4 );
+  `,
   fragmentPars: SSS_PARS,
   // Light entering the ice glows blue on the far side.
   lighting: /* glsl */ `
@@ -326,8 +519,8 @@ const ICE: SurfaceProgram = {
 		vec3 L = skKeyDir();
 		float back = pow( max( dot( geometryViewDir, - normalize( L + geometryNormal * 0.6 ) ), 0.0 ), 3.0 );
 		float wrap = max( ( dot( geometryNormal, L ) + 0.6 ) / 1.6, 0.0 );
-		reflectedLight.directDiffuse += skSssAmt * skKeyColor() * RECIPROCAL_PI * mix( 0.35, 1.0, SK_KEY_SHADE )
-			* vec3( 0.10, 0.42, 0.62 ) * ( back * 1.1 + wrap * 0.22 );
+		reflectedLight.directDiffuse += skSssAmt * ( skKeyColor() * RECIPROCAL_PI * mix( 0.35, 1.0, SK_KEY_SHADE )
+			* vec3( 0.05, 0.3, 0.46 ) * ( back * 1.5 + wrap * 0.3 ) + uSk[6].rgb * vec3( 0.02, 0.12, 0.18 ) );
 	}
   `,
 };
@@ -396,7 +589,7 @@ const CLOTH: SurfaceProgram = {
   lighting: TRANSMISSION('1.35'),
 };
 
-export function createMaterialSystem(detail: THREE.IUniform<THREE.DataArrayTexture>): MaterialSystem {
+export function createMaterialSystem(detail: THREE.IUniform<THREE.DataArrayTexture>, scans: Pick<PhotoTextures, 'color' | 'data'>): MaterialSystem {
   const cache = new Map<string, THREE.Material>();
   const extended: THREE.MeshStandardMaterial[] = [];
   let cheap = false;
@@ -412,6 +605,8 @@ export function createMaterialSystem(detail: THREE.IUniform<THREE.DataArrayTextu
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uSk = { value: globals };
       shader.uniforms.tDetail = detail;
+      shader.uniforms.tScanColor = scans.color;
+      shader.uniforms.tScanData = scans.data;
       if (program.uniforms) Object.assign(shader.uniforms, program.uniforms);
       let vertex = shader.vertexShader.replace('#include <common>', `#include <common>\n${VERTEX_PARS}\n${program.vertexPars ?? ''}`);
       if (program.defines?.SK_SWAY) {
