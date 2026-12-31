@@ -16,6 +16,8 @@ export interface Settings {
   /** Camera look sensitivity multiplier, 0.4 .. 2. */
   sensitivity: number;
   leftHanded: boolean;
+  /** Turns off slow motion, hit-stop, screen shake and large interface motion. */
+  reduceMotion: boolean;
 }
 
 export interface SaveData {
@@ -82,6 +84,7 @@ export function defaultSave(): SaveData {
       invertY: false,
       sensitivity: 1,
       leftHanded: false,
+      reduceMotion: false,
     },
     tutorialDone: false,
     adsRemoved: false,
@@ -126,7 +129,7 @@ export function migrateSave(raw: unknown): SaveData {
     settings[key] = Math.min(1, Math.max(0, num(settings[key], defaults[key])));
   }
   settings.sensitivity = Math.min(3, Math.max(0.2, num(settings.sensitivity, defaults.sensitivity)));
-  for (const key of ['haptics', 'invertY', 'leftHanded'] as const) {
+  for (const key of ['haptics', 'invertY', 'leftHanded', 'reduceMotion'] as const) {
     if (typeof settings[key] !== 'boolean') settings[key] = defaults[key];
   }
   if (!out.unlockedCharacters.includes('tara')) out.unlockedCharacters.unshift('tara');

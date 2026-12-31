@@ -3,7 +3,8 @@ import { h, iconEl } from './dom';
 import { dialog, type Kit, type Modals } from './kit';
 import type { SettingsUi } from './settings';
 
-export const VERSION = '0.1.0';
+declare const __APP_VERSION__: string;
+export const VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev';
 
 export function titleScreen(kit: Kit, settings: SettingsUi): HTMLElement {
   return h(

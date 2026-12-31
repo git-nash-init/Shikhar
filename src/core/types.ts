@@ -251,6 +251,47 @@ export interface GameEvents {
   'settings:changed': Record<string, never>;
   'ads:removed': Record<string, never>;
   'ui:toast': { key: string; params?: Record<string, string | number> };
+  /** The hero avoided a hit at the last moment (a dodge through a wind-up, a rock that just missed). */
+  'thrill:nearMiss': { source: DamageSource; position?: THREE.Vector3 };
+  /**
+   * A short directed moment: the camera leaves the hero to show `target`, the interface
+   * letterboxes and input is ignored for `seconds` of real time. The camera owner plays it.
+   */
+  'thrill:cinematic': {
+    kind: 'bossIntro' | 'bossDown' | 'summit' | 'setPiece';
+    target?: THREE.Vector3;
+    seconds: number;
+    /** i18n key of a title to show, e.g. the boss's name. */
+    titleKey?: string;
+  };
+  /** A scripted danger the hero must outrun or survive has begun or ended. */
+  'setPiece:started': { kind: SetPieceKind; position?: THREE.Vector3 };
+  'setPiece:ended': { kind: SetPieceKind; survived: boolean };
+}
+
+export type SetPieceKind = 'avalancheChase' | 'stampede' | 'bridgeCollapse' | 'rockslide' | 'blizzardFront' | 'iceBreakup';
+
+/** Faces a figure can make. Rigs blend between them; unknown ones fall back to 'neutral'. */
+export type ExpressionId =
+  | 'neutral'
+  | 'focused'
+  | 'strained'
+  | 'hurt'
+  | 'afraid'
+  | 'cold'
+  | 'exhausted'
+  | 'joy'
+  | 'angry'
+  | 'calm';
+
+/** Time control for impact and drama. Acts on play time only. */
+export interface FeelApi {
+  /** Current multiplier of play time: 0 during a hit-stop, below 1 in slow motion, else 1. */
+  readonly timeScale: number;
+  /** Freezes play for a moment (clamped to 0.18 s). Use on heavy hits landing either way. */
+  hitStop(seconds: number): void;
+  /** Slows play to `scale` (0.2..1) for `seconds` of real time (clamped to 2.5 s). */
+  slowMo(scale: number, seconds: number): void;
 }
 
 // ---------------------------------------------------------------- module APIs
@@ -336,6 +377,12 @@ export interface RenderApi extends Module {
   setMotionBlur(amount: number): void;
   /** Short screen-space kick for impacts, 0..1. */
   addCameraShake(amount: number): void;
+  /**
+   * Full-screen mood, 0..1 each, set every frame by whoever owns the state:
+   * 'lowHealth' (red-edged vignette, pulse), 'cold' (frost creeping in from the edges),
+   * 'slowMo' (slight desaturation and edge blur), 'danger' (darkened edges during set pieces).
+   */
+  setScreenEffect?(kind: 'lowHealth' | 'cold' | 'slowMo' | 'danger', amount: number): void;
   resize(width: number, height: number): void;
   render(dt: number): void;
   getStats(): RenderStats;
@@ -390,6 +437,10 @@ export interface CharacterRig {
   play(animation: RigAnimation): void;
   update(dt: number): void;
   dispose(): void;
+  /** Sets the face. `weight` 0..1 blends from neutral. Optional: older rigs have no face. */
+  setExpression?(id: ExpressionId, weight?: number): void;
+  /** Turns the eyes and head towards a world point; null looks straight ahead. */
+  setGaze?(point: THREE.Vector3 | null): void;
 }
 
 export interface PlayerApi extends Module {
@@ -410,9 +461,19 @@ export interface PlayerApi extends Module {
   playHurt(): void;
   playDeath(): void;
   revive(): void;
-  /** Camera mode: 'follow' behind the hero, 'orbit' slow turn around a point (camp, menu). */
-  setCameraMode(mode: 'follow' | 'orbit', target?: THREE.Vector3): void;
+  /**
+   * Camera mode: 'follow' behind the hero, 'orbit' slow turn around a point (camp, menu),
+   * 'showcase' a close, slowly drifting portrait framing of the selected climber at camp,
+   * placed in the right half of the screen so a panel can sit on the left.
+   */
+  setCameraMode(mode: 'follow' | 'orbit' | 'showcase', target?: THREE.Vector3): void;
   createRig(id: CharacterId | NpcId): CharacterRig;
+  /**
+   * A head-and-shoulders picture of a climber or camp character, rendered from the real
+   * figure, as an image address usable in <img src>. Cached per id and expression.
+   * Returns null when it cannot be made (no renderer yet).
+   */
+  getPortrait?(id: CharacterId | NpcId, opts?: { size?: number; expression?: ExpressionId }): string | null;
 }
 
 export interface CreatureInfo {
@@ -627,6 +688,8 @@ export interface GameContext {
   readonly clock: GameClock;
   /** Owned and written by gameplay; read by anyone. */
   readonly vitals: Vitals;
+  /** Hit-stop and slow motion. Owned by the core loop. */
+  readonly feel: FeelApi;
   flow: FlowApi;
   render: RenderApi;
   world: WorldApi;

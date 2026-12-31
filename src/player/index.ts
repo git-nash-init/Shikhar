@@ -589,7 +589,8 @@ export function createPlayer(ctx: GameContext): PlayerApi {
       control = true;
     },
     setCameraMode(mode, target) {
-      camera.setMode(mode, target);
+      // 'showcase' falls back to the camp orbit until the portrait framing exists.
+      camera.setMode(mode === 'showcase' ? 'orbit' : mode, target);
     },
     createRig(id: CharacterId | NpcId): CharacterRig {
       const detail = detailFor(ctx, false);

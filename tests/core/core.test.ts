@@ -124,3 +124,42 @@ describe('events, i18n, input', () => {
     expect(input.consume('pause')).toBe(true);
   });
 });
+
+import { Feel } from '../../src/core/feel';
+
+describe('feel: hit-stop and slow motion', () => {
+  it('freezes play time during a hit-stop, then resumes', () => {
+    const feel = new Feel();
+    feel.hitStop(0.05);
+    expect(feel.timeScale).toBe(0);
+    expect(feel.step(0.03)).toBe(0);
+    expect(feel.step(0.03)).toBe(0);
+    expect(feel.step(0.03)).toBeCloseTo(0.03);
+  });
+
+  it('clamps the length of a hit-stop and of slow motion', () => {
+    const feel = new Feel();
+    feel.hitStop(5);
+    let frozen = 0;
+    while (feel.timeScale === 0 && frozen < 10) frozen += (feel.step(0.02), 0.02);
+    expect(frozen).toBeLessThan(0.25);
+    feel.slowMo(0.01, 60);
+    expect(feel.timeScale).toBe(0.2);
+    let slow = 0;
+    while (feel.timeScale < 1 && slow < 10) slow += (feel.step(0.1), 0.1);
+    expect(slow).toBeLessThan(2.7);
+  });
+
+  it('does nothing when motion is reduced, and reset ends effects at once', () => {
+    const feel = new Feel();
+    feel.reduced = true;
+    feel.hitStop(0.1);
+    feel.slowMo(0.3, 1);
+    expect(feel.step(0.02)).toBeCloseTo(0.02);
+    feel.reduced = false;
+    feel.slowMo(0.3, 1);
+    expect(feel.step(0.1)).toBeCloseTo(0.03);
+    feel.reset();
+    expect(feel.timeScale).toBe(1);
+  });
+});

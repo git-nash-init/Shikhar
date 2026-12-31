@@ -6,6 +6,7 @@ import { I18n } from './core/i18n';
 import { parseDebugOptions } from './core/debug';
 import { detectTier } from './core/quality';
 import { Flow } from './core/flow';
+import { Feel } from './core/feel';
 import { startScrollReporter } from './core/scrollReporter';
 import { REALISM_LAYERS, type GameContext, type GameEvents, type Module } from './core/types';
 import { createRender } from './render';
@@ -38,7 +39,10 @@ async function boot(): Promise<void> {
   const input = new InputState();
   input.attachDesktop(canvas);
 
+  const feel = new Feel();
+  feel.reduced = save.data.settings.reduceMotion;
   const ctx = {
+    feel,
     events: new EventBus<GameEvents>(),
     input,
     save,
@@ -46,7 +50,7 @@ async function boot(): Promise<void> {
     debug,
     clock: { now: 0, frame: 0 },
     vitals: { health: 100, maxHealth: 100, warmth: 100, maxWarmth: 100, stamina: 100, maxStamina: 100 },
-  } as GameContext;
+  } as unknown as GameContext;
 
   // Factories only store the context. Modules talk to each other from init() onwards.
   ctx.content = createContent(ctx);
@@ -95,6 +99,7 @@ async function boot(): Promise<void> {
 
   ctx.events.on('settings:changed', () => {
     i18n.language = save.data.settings.language;
+    feel.reduced = save.data.settings.reduceMotion;
     const quality = save.data.settings.quality;
     if (!debug.quality && quality !== 'auto') ctx.render.setQuality(quality);
     ctx.audio.applySettings();
@@ -141,12 +146,15 @@ async function boot(): Promise<void> {
     const state = flow.state;
     const simulating = state === 'run' || state === 'runOver';
     const idleScene = state === 'menu' || state === 'camp';
+    // Hit-stop and slow motion act on play time only; they end with the run.
+    if (state !== 'run') feel.reset();
+    const playDt = simulating ? feel.step(dt) : dt;
     if (simulating) {
-      ctx.clock.now += dt;
-      step('gameplay', () => ctx.gameplay.update?.(dt));
-      step('creatures', () => ctx.creatures.update?.(dt));
-      step('player', () => ctx.player.update?.(dt));
-      step('world', () => ctx.world.update(dt, ctx.player.position));
+      ctx.clock.now += playDt;
+      step('gameplay', () => ctx.gameplay.update?.(playDt));
+      step('creatures', () => ctx.creatures.update?.(playDt));
+      step('player', () => ctx.player.update?.(playDt));
+      step('world', () => ctx.world.update(playDt, ctx.player.position));
       if (state === 'run') {
         playSecondsPending += dt;
         if (playSecondsPending >= 10) {
@@ -164,7 +172,7 @@ async function boot(): Promise<void> {
     step('audio', () => ctx.audio.update?.(dt));
     step('ui', () => ctx.ui.update?.(dt));
     step('monetization', () => ctx.monetization.update?.(dt));
-    step('render', () => ctx.render.render(state === 'paused' || state === 'boot' ? 0 : dt));
+    step('render', () => ctx.render.render(state === 'paused' || state === 'boot' ? 0 : playDt));
   };
   requestAnimationFrame(frame);
 
