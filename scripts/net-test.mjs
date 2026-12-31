@@ -5,6 +5,9 @@
  *
  *   node scripts/net-test.mjs            about 40 seconds
  *   node scripts/net-test.mjs --slow     also lets the answer lie around for 40 s before it is "scanned"
+ *   ... --no-network                     expects to be run where Chromium finds no network address
+ *                                        (Linux, as root: see docs/MULTIPLAYER.md): the room code must fall
+ *                                        back to the relay and local mode must say so
  *
  * No special browser flags are needed.
  */
@@ -20,6 +23,8 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = mkdtempSync(join(tmpdir(), 'shikhar-net-'));
 const slow = process.argv.includes('--slow');
+const noNetwork = process.argv.includes('--no-network');
+const route = noNetwork ? 'relay' : 'direct';
 
 const checks = [];
 const check = (name, good, detail = '') => {
@@ -110,7 +115,7 @@ try {
     await guest.evaluate(() => net.party.send('strike', { targets: [5], damage: 12, dir: 0 }));
     await host.waitForFunction(() => log.events.some((e) => e.type === 'strike' && e.data.targets[0] === 5 && e.from === 1), null, { timeout: 3000 });
     check(`${title}: the guest's blow reaches the host`, true);
-    check(`${title}: directly connected`, seen.stats.route === 'direct', `round trip ${seen.stats.rtt.toFixed(1)} ms, ${Math.round(seen.stats.bytesInPerSecond)} B/s in, ${Math.round(seen.stats.bytesOutPerSecond)} B/s out, drawn ${Math.round(seen.stats.delay)} ms late`);
+    check(`${title}: connected the expected way`, seen.stats.route === route, `${seen.stats.route}, round trip ${seen.stats.rtt.toFixed(1)} ms, ${Math.round(seen.stats.bytesInPerSecond)} B/s in, ${Math.round(seen.stats.bytesOutPerSecond)} B/s out, drawn ${Math.round(seen.stats.delay)} ms late`);
     await host.evaluate(() => net.party.endRun('summit', { elapsed: 60, distance: 400, stageReached: 1 }));
     await guest.waitForFunction(() => log.results[0]?.end === 'summit', null, { timeout: 3000 });
     check(`${title}: the result arrives`, true);
@@ -128,13 +133,20 @@ try {
     const from = Date.now();
     const names = await guest.evaluate(async (c) => (await net.join(c, { mode: 'dev', name: 'Binod', climber: 'dorje' })).state.members.map((m) => m.name).join(), code);
     check('room code: joined', names === 'Asha,Binod', `${Date.now() - from} ms`);
-    await guest.waitForFunction(() => net.party.stats.route === 'direct', null, { timeout: 8000 });
+    await guest.waitForFunction((r) => net.party.stats.route === r, route, { timeout: 8000 });
     await play(host, guest, 'room code');
     await context.close();
   }
 
   // ---- by hand
-  {
+  if (noNetwork) {
+    const { context, pages: [host, guest] } = await open();
+    await host.evaluate(() => net.host({ mode: 'local', name: 'Asha', climber: 'tara', routeId: 'route1' }).then(() => 0));
+    const invite = await host.evaluate(async () => (await net.createLocalInvite()).text);
+    const said = await guest.evaluate((text) => net.joinLocal(text, { name: 'Binod', climber: 'dorje' }).then(() => 'joined', (e) => e.code), invite);
+    check('local: says that there is no network to meet on', said === 'noLocalNetwork', said);
+    await context.close();
+  } else {
     const { context, pages: [host, guest] } = await open();
     await host.evaluate(() => net.host({ mode: 'local', name: 'Asha', climber: 'tara', routeId: 'route1' }).then(() => 0));
     const invite = await host.evaluate(async () => (window.invite = await net.createLocalInvite()).text);
