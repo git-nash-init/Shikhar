@@ -19,9 +19,9 @@ const MAKERS: Record<SetPieceKind, new (world: PieceWorld, plan: SetPiecePlan) =
   iceBreakup: IceBreakup,
   blizzardFront: BlizzardFront,
 };
-/** Built this far ahead of the hero, and taken away this far behind. */
-const BUILD_AHEAD = 130;
-const DROP_BEHIND = 60;
+/** Shown from this far ahead of the hero to this far behind, per tier. */
+const SHOW_AHEAD = { low: 70, medium: 100, high: 130 } as const;
+const DROP_BEHIND = 40;
 /** Anyone further from the trail than this has walked round it. */
 const LANE = 24;
 
@@ -34,9 +34,11 @@ export class SetPieces {
   readonly root = new THREE.Group();
   /** The one that is running. */
   current: SetPiece | null = null;
-  private queue: SetPiecePlan[] = [];
+  /** All of the run's pieces, built while loading, in the order in which the hero meets them. */
+  private queue: SetPiece[] = [];
   private ready: SetPiece | null = null;
   private readonly past: SetPiece[] = [];
+  private readonly done: SetPiece[] = [];
   private readonly at = new THREE.Vector3();
 
   constructor(private readonly world: PieceWorld, private readonly hooks: SetPieceHooks) {
@@ -45,7 +47,12 @@ export class SetPieces {
   }
 
   begin(plans: readonly SetPiecePlan[]): void {
-    this.queue = [...plans];
+    for (const plan of plans) {
+      const piece = new MAKERS[plan.kind](this.world, plan);
+      this.root.add(piece.group);
+      piece.build();
+      this.queue.push(piece);
+    }
   }
 
   get danger(): number {
@@ -61,7 +68,9 @@ export class SetPieces {
     for (let i = this.past.length - 1; i >= 0; i--) {
       this.past[i].idle(dt);
       if (hero.z - this.past[i].plan.end < DROP_BEHIND) continue;
-      this.past[i].dispose();
+      // Hidden, not freed: freeing is work too, and the end of the run does it.
+      this.past[i].group.visible = false;
+      this.done.push(this.past[i]);
       this.past.splice(i, 1);
     }
     if (this.current) {
@@ -76,13 +85,15 @@ export class SetPieces {
     }
     if (!this.ready) {
       const next = this.queue[0];
-      if (!next || next.z - hero.z > BUILD_AHEAD) return;
+      if (!next || next.plan.z - hero.z > (SHOW_AHEAD[this.world.ctx.render.tier] ?? SHOW_AHEAD.medium)) return;
       this.queue.shift();
       // Already behind the hero (a debug jump): never spring it from there.
-      if (hero.z > next.end - 4) return;
-      this.ready = new MAKERS[next.kind](this.world, next);
-      this.root.add(this.ready.group);
-      this.ready.build();
+      if (hero.z > next.plan.end - 4) {
+        this.done.push(next);
+        return;
+      }
+      this.ready = next;
+      next.group.visible = true;
       return;
     }
     const piece = this.ready;
@@ -117,9 +128,10 @@ export class SetPieces {
 
   clear(): void {
     if (this.current) this.finish(this.current, false);
-    for (const piece of [this.ready, ...this.past]) piece?.dispose();
+    for (const piece of [this.ready, ...this.past, ...this.done, ...this.queue]) piece?.dispose();
     this.ready = null;
     this.past.length = 0;
+    this.done.length = 0;
     this.queue = [];
   }
 }

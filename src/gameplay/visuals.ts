@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Rng } from '../core/rng';
+import { GROUND_MARK_GLSL } from './groundMark';
 
 /**
  * Lifts a surface by `metres` in the depth test only, so something draped on the
@@ -72,6 +73,13 @@ function chasmMaterial(): THREE.MeshStandardMaterial {
         wall = mix(rock, wall, ice);
         diffuseColor.rgb = mix(wall, vColor.rgb * 0.035, smoothstep(0.28, 1.0, d));
       }`,
+      )
+      // Air lies over a gorge, not in it: haze must not lift its depths to the colour of the sky.
+      .replace(
+        '#include <fog_fragment>',
+        `vec3 clearDepth = gl_FragColor.rgb;
+      #include <fog_fragment>
+      gl_FragColor.rgb = mix( gl_FragColor.rgb, clearDepth, 0.6 * ( 1.0 - step( vColor.r, vColor.b ) ) );`,
       );
   };
   material.customProgramCacheKey = () => 'shikhar-chasm';
@@ -79,36 +87,97 @@ function chasmMaterial(): THREE.MeshStandardMaterial {
 }
 
 /**
- * A mark on the ground where something is about to land: a fine rim, and a second
- * ring that closes in on the spot as the moment comes. Pale gold marks a place to
- * run to. The instance colour carries progress (r) and kind (g).
+ * A mark on the ground where something is about to land (see `groundMark.ts`). A soft pool of warm
+ * light marks a place to run to instead. The instance colour carries progress, kind and radius.
  */
 function markMaterial(): THREE.MeshBasicMaterial {
-  const material = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false });
+  const material = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vMark;')
-      .replace('#include <project_vertex>', `vMark = position.xz * 2.0;\n${biasChunk(0.09)}`);
+      .replace('#include <project_vertex>', `vMark = position.xz * 2.0;\n${biasChunk(0.12)}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vMark;')
+      .replace('#include <common>', `#include <common>\nvarying vec2 vMark;\n${GROUND_MARK_GLSL}`)
       .replace(
         '#include <color_fragment>',
         `{
-        float d = length(vMark);
         float p = vColor.r;
-        float safe = vColor.g;
-        float rim = exp(-pow((d - 0.93) / 0.022, 2.0));
-        float at = mix(0.93 * (1.0 - p), 0.93 * fract(p * 2.0), safe);
-        float closing = exp(-pow((d - at) / 0.035, 2.0));
-        float haze = smoothstep(0.1, 0.95, d) * (1.0 - smoothstep(0.93, 0.96, d));
-        float a = rim * 0.75 + closing * mix(0.65, 0.35 * (1.0 - at), safe) + haze * (0.14 + 0.2 * p) * (1.0 - safe);
-        vec3 warm = mix(vec3(1.0, 0.5, 0.13), vec3(1.0, 0.13, 0.05), p);
-        diffuseColor.rgb = mix(warm, vec3(1.0, 0.86, 0.5), safe) * 1.25;
-        diffuseColor.a = clamp(a, 0.0, 0.9) * smoothstep(0.0, 0.08, p) * (1.0 - smoothstep(0.94, 1.0, p));
+        float ends = smoothstep( 0.0, 0.08, p ) * ( 1.0 - smoothstep( 0.95, 1.0, p ) );
+        if ( vColor.g > 0.5 ) {
+          float d = length( vMark );
+          float beat = 0.75 + 0.25 * sin( p * 12.566 );
+          diffuseColor = vec4( 1.0, 0.8, 0.46, exp( - d * d * 3.2 ) * ( 1.0 - smoothstep( 0.8, 1.0, d ) ) * 0.5 * beat * ends );
+        } else {
+          diffuseColor = groundMark( vMark * vColor.b * 1.1, vColor.b, p );
+          diffuseColor.a *= ends;
+        }
       }`,
       );
   };
-  material.customProgramCacheKey = () => 'shikhar-mark';
+  material.customProgramCacheKey = () => 'shikhar-ground-mark';
+  return material;
+}
+
+const snowed = new WeakMap<THREE.Material, THREE.Material>();
+/** The rock of the world with snow lying on whatever faces the sky, for props that stand in the snow. */
+export function snowyRock(rock: THREE.Material): THREE.Material {
+  let material = snowed.get(rock);
+  if (material) return material;
+  material = rock.clone();
+  material.onBeforeCompile = (shader, renderer) => {
+    rock.onBeforeCompile(shader, renderer);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${GROUND_MARK_GLSL}`)
+      .replace(
+        '#include <opaque_fragment>',
+        `{
+        vec3 up = ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz;
+        vec3 there = vViewPosition * mat3( viewMatrix );
+        float uneven = gmNoise( ( cameraPosition - there ).xz * 2.4 );
+        float lies = smoothstep( 0.36, 0.56, dot( normalize( vNormal ), up ) + ( uneven - 0.5 ) * 0.35 );
+        // As bright as the light that falls on the rock, on something three times as pale.
+        outgoingLight = mix( outgoingLight, outgoingLight / max( diffuseColor.rgb, vec3( 0.06 ) ) * vec3( 0.8, 0.85, 0.92 ), lies );
+      }
+      #include <opaque_fragment>`,
+      );
+  };
+  material.customProgramCacheKey = () => `${rock.customProgramCacheKey()}|snowed`;
+  snowed.set(rock, material);
+  return material;
+}
+
+/** Lake ice: frost flowers, old cracks frozen over, and a rim that frays into the snow. `uv.x` runs 0..1 to the rim. */
+function lakeIceMaterial(): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.16, metalness: 0.05, side: THREE.DoubleSide });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float rim;\nvarying vec3 vIce;')
+      .replace('#include <project_vertex>', `vIce = vec3( position.xz, rim );\n${biasChunk(0.18)}`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vIce;\nfloat iceFrost;\n${GROUND_MARK_GLSL}`)
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+      {
+        float broad = gmNoise( vIce.xy * 0.75 + 3.0 );
+        float fine = gmNoise( vIce.xy * 3.1 );
+        if ( vIce.z > 0.8 + 0.24 * fine ) discard;
+        // Two sets of long crooked cracks, a bright line over a dark one.
+        vec2 bent = vIce.xy + vec2( broad, fine ) * 1.1;
+        float c1 = abs( gmNoise( bent * vec2( 0.9, 0.45 ) ) - 0.5 );
+        float c2 = abs( gmNoise( bent.yx * vec2( 1.1, 0.5 ) + 17.0 ) - 0.5 );
+        // They run for a while and heal over; unbroken they would read as lines on a map.
+        float open = smoothstep( 0.45, 0.7, gmNoise( vIce.xy * 0.55 + 40.0 ) );
+        float crack = ( 1.0 - smoothstep( 0.004, 0.02, min( c1, c2 ) ) ) * open;
+        float under = ( 1.0 - smoothstep( 0.01, 0.1, min( c1, c2 ) ) ) * open;
+        iceFrost = max( smoothstep( 0.45, 0.95, broad * 0.7 + fine * 0.35 ) * 0.6, smoothstep( 0.62, 0.95, vIce.z + 0.25 * ( fine - 0.5 ) ) );
+        diffuseColor.rgb *= 0.78 + 0.35 * fine - 0.3 * under;
+        diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.86, 0.92, 0.97 ), max( iceFrost, crack * 0.65 ) );
+      }`,
+      )
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix( roughnessFactor, 0.9, iceFrost );');
+  };
+  material.customProgramCacheKey = () => 'shikhar-lake-ice';
   return material;
 }
 
@@ -208,6 +277,37 @@ export function cragGeometry(seed: number, detail: number): THREE.BufferGeometry
   return geometry;
 }
 
+/**
+ * A slab of bedrock thrust up out of the slope: split into three leaning blades with snow-cut
+ * ledges, about unit size. What the hero crouches behind when the slope comes down.
+ */
+function shelterGeometry(seed: number, detail: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const blades = [
+    { x: -0.42, y: 0.12, z: 0.02, w: 0.7, h: 0.98, d: 0.62, lean: 0.24, turn: 0.3, detail },
+    { x: 0.3, y: 0.0, z: 0.1, w: 0.74, h: 0.74, d: 0.72, lean: -0.3, turn: -0.5, detail: detail - 1 },
+    { x: 0.02, y: -0.22, z: -0.42, w: 0.7, h: 0.55, d: 0.5, lean: 0.1, turn: 1.3, detail: detail - 1 },
+  ];
+  blades.forEach((b, i) => {
+    const g = cragGeometry(seed + i * 7, Math.max(1, b.detail - 1));
+    // Pointed towards the top, so the outline breaks up instead of closing in a dome.
+    const p = g.attributes.position as THREE.BufferAttribute;
+    for (let k = 0; k < p.count; k++) {
+      const y = p.getY(k);
+      const pinch = y > 0 ? 1 - 0.24 * y : 1;
+      p.setXYZ(k, p.getX(k) * pinch, y, p.getZ(k) * pinch);
+    }
+    g.scale(b.w, b.h, b.d);
+    g.rotateZ(b.lean);
+    g.rotateY(b.turn);
+    g.translate(b.x, b.y, b.z);
+    parts.push(g);
+  });
+  const merged = mergeParts(parts);
+  merged.computeVertexNormals();
+  return merged;
+}
+
 /** A billow of blown snow or dust: ragged edge, soft shadow underneath. */
 function billowTexture(): THREE.DataTexture {
   const size = 128;
@@ -282,7 +382,10 @@ export function hideInstance(mesh: THREE.InstancedMesh, index: number): void {
  */
 export class Visuals {
   readonly boulder = cragGeometry(11, 2);
-  readonly crag = cragGeometry(31, 5);
+  /** The same rock with fewer faces, for tumbling debris, rubble and phones. */
+  readonly pebble = cragGeometry(11, 1);
+  readonly crag = shelterGeometry(31, 4);
+  readonly cragPlain = shelterGeometry(31, 3);
   readonly edgeStone = cragGeometry(17, 1);
   readonly snowLump = lumpGeometry(23, 1, 0.2, true);
   readonly icicle: THREE.BufferGeometry;
@@ -299,6 +402,7 @@ export class Visuals {
   readonly painted = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.05, side: THREE.DoubleSide });
   readonly ground = biasDepth(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }), 0.19);
   readonly cover = biasDepth(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }), 0.22);
+  readonly lakeIce = lakeIceMaterial();
   readonly glaze = biasDepth(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.12, metalness: 0.1, side: THREE.DoubleSide }), 0.18);
   readonly crackLines = biasDepth(new THREE.MeshBasicMaterial({ color: 0xf4fbff, side: THREE.DoubleSide }), 0.24);
   readonly plankWood = biasDepth(new THREE.MeshStandardMaterial({ color: 0x8a6238, roughness: 0.88 }), 0.3);
@@ -308,7 +412,7 @@ export class Visuals {
   /** Snow driven past in a whiteout. */
   readonly whiteout = new THREE.MeshBasicMaterial({ map: this.billow, color: 0xdfe8f2, transparent: true, opacity: 0.8, depthWrite: false, fog: false });
   readonly foam = biasDepth(
-    new THREE.MeshBasicMaterial({ color: 0xeaf7ff, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }), 0.2);
+    new THREE.MeshBasicMaterial({ map: this.glow, color: 0xdcebf2, transparent: true, opacity: 0.34, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }), 0.2);
   readonly warn = markMaterial();
   readonly halo = new THREE.MeshBasicMaterial({
     map: this.glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
@@ -334,17 +438,15 @@ export class Visuals {
     ring.rotateX(-Math.PI / 2);
     this.ring = ring;
 
-    // A tapered flow line lying on the water, pointing along +Z.
-    const streak = new THREE.BufferGeometry();
-    streak.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, -0.5, 0.09, 0, 0.1, -0.09, 0, 0.1, 0, 0, 0.5], 3));
-    streak.setIndex([0, 2, 1, 1, 2, 3]);
-    streak.computeVertexNormals();
+    // A soft patch of foam lying on the water, drawn out along +Z.
+    const streak = new THREE.PlaneGeometry(1, 1);
+    streak.rotateX(-Math.PI / 2);
     this.streak = streak;
   }
 
   dispose(): void {
-    for (const g of [this.boulder, this.snowLump, this.crag, this.edgeStone, this.icicle, this.spikes, this.plank, this.plate, this.quad, this.ring, this.streak]) g.dispose();
-    for (const m of [this.painted, this.ground, this.cover, this.glaze, this.crackLines, this.plankWood, this.chasm, this.powder, this.whiteout, this.foam, this.warn, this.halo]) m.dispose();
+    for (const g of [this.boulder, this.pebble, this.snowLump, this.crag, this.cragPlain, this.edgeStone, this.icicle, this.spikes, this.plank, this.plate, this.quad, this.ring, this.streak]) g.dispose();
+    for (const m of [this.painted, this.ground, this.cover, this.lakeIce, this.glaze, this.crackLines, this.plankWood, this.chasm, this.powder, this.whiteout, this.foam, this.warn, this.halo]) m.dispose();
     this.glow.dispose();
     this.billow.dispose();
   }
@@ -385,22 +487,22 @@ export class WarningMarks {
 
   update(dt: number): void {
     if (this.active === 0) return;
-    this.active = 0;
+    let n = 0;
     for (let i = 0; i < this.capacity; i++) {
       const s = this.slots[i];
-      if (s.left > 0) s.left -= dt;
-      if (s.left <= 0) {
-        hideInstance(this.mesh, i);
-        continue;
-      }
-      this.active++;
-      const t = 1 - s.left / s.life;
+      if (s.left <= 0) continue;
+      s.left -= dt;
+      if (s.left <= 0) continue;
       const r = s.r * 2.2;
-      this.mesh.setColorAt(i, this.tint.setRGB(t, s.safe ? 1 : 0, 0));
+      this.mesh.setColorAt(n, this.tint.setRGB(1 - s.left / s.life, s.safe ? 1 : 0, s.r, THREE.LinearSRGBColorSpace));
       this.matrix.compose(this.at.set(s.x, s.y + 0.08, s.z), this.turn.identity(), this.scale.set(r, 1, r));
-      this.mesh.setMatrixAt(i, this.matrix);
+      this.mesh.setMatrixAt(n, this.matrix);
+      n++;
     }
-    this.mesh.visible = this.active > 0;
+    this.active = n;
+    this.mesh.count = n;
+    this.mesh.visible = n > 0;
+    if (n === 0) return;
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }

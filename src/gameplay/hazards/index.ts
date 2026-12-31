@@ -18,9 +18,10 @@ const MAKERS: Record<HazardKind, new (world: HazardWorld, place: HazardPlacement
 };
 
 /** How far ahead of the hero obstacles are drawn, per tier. */
-const VIEW = { low: 62, medium: 80, high: 100 } as const;
-const BEHIND = 26;
-const SIMULATE = 46;
+const VIEW = { low: 46, medium: 70, high: 95 } as const;
+const BEHIND = { low: 14, medium: 20, high: 26 } as const;
+/** Beyond this an obstacle sleeps, unless it is in the middle of something. */
+const SIMULATE = 30;
 
 /** Builds the run's obstacles while loading; draws and updates only those near the hero. */
 export class HazardField {
@@ -42,12 +43,16 @@ export class HazardField {
 
   update(dt: number): void {
     const z = this.world.ctx.player.position.z;
-    const view = VIEW[this.world.ctx.render.tier] ?? VIEW.medium;
-    for (const hazard of this.list) {
+    const { tier } = this.world.ctx.render;
+    const view = VIEW[tier] ?? VIEW.medium;
+    const behind = BEHIND[tier] ?? BEHIND.medium;
+    for (let i = 0; i < this.list.length; i++) {
+      const hazard = this.list[i];
       const ahead = hazard.position.z - z;
       const reach = hazard.place.size;
-      hazard.show(ahead < view + reach && ahead > -BEHIND - reach);
-      if (Math.abs(ahead) < SIMULATE + reach) hazard.update(dt);
+      hazard.show(ahead < view + reach && ahead > -behind - reach);
+      const busy = hazard.phase === 'warning' || hazard.phase === 'active';
+      if (Math.abs(ahead) < (busy ? SIMULATE + 20 : SIMULATE) + reach) hazard.update(dt);
     }
   }
 

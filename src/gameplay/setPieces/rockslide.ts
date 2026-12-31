@@ -51,7 +51,8 @@ export class Rockslide extends SetPiece {
     for (const lane of this.lanes) {
       if (this.time < lane.next) continue;
       lane.next += ROCKSLIDE.period;
-      const rock = this.rocks.find((r) => !r.on);
+      let rock: Rock | null = null;
+      for (const candidate of this.rocks) if (!candidate.on && !rock) rock = candidate;
       if (!rock) continue;
       rock.on = true;
       rock.near = rock.hit = false;

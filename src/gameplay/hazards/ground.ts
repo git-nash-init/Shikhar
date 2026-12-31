@@ -113,11 +113,22 @@ class Crack {
   /** A raised, broken rim on both sides. */
   rim(width: number, lift: number, inner: number, outer: number): THREE.BufferGeometry {
     const b = new QuadBuilder();
+    // Broken, not laid: every stretch stands a little higher or lower, wider or narrower, darker or lighter.
+    const wide = this.along.map(() => width * this.h.rng.range(0.45, 1.3));
+    const wide2 = this.along.map(() => width * this.h.rng.range(0.45, 1.3));
+    const high = this.along.map(() => lift * this.h.rng.range(0.2, 1.5));
+    const shade = (c: number, k: number) => colour.set(c).multiplyScalar(k).getHex();
     for (let i = 0; i < this.n; i++) {
-      const [l0, r0, r1, l1] = this.lips(i, lift, 0);
-      const [ol0, or0, or1, ol1] = this.lips(i, -0.02, width);
-      b.quad(l0, l1, ol1, ol0, inner, inner, outer, outer);
-      b.quad(r0, r1, or1, or0, inner, inner, outer, outer);
+      const j = i + 1;
+      const { along: a, offset: o, half: h } = this;
+      const l0 = this.at(a[i], o[i] - h[i], high[i]), l1 = this.at(a[j], o[j] - h[j], high[j]);
+      const r0 = this.at(a[i], o[i] + h[i], high[j]), r1 = this.at(a[j], o[j] + h[j], high[(j + 1) % high.length]);
+      const ol0 = this.at(a[i], o[i] - h[i] - wide[i], -0.03), ol1 = this.at(a[j], o[j] - h[j] - wide[j], -0.03);
+      const or0 = this.at(a[i], o[i] + h[i] + wide2[i], -0.03), or1 = this.at(a[j], o[j] + h[j] + wide2[j], -0.03);
+      const k = this.h.rng.range(0.82, 1);
+      const q = this.h.rng.range(0.82, 1);
+      b.quad(l0, l1, ol1, ol0, shade(inner, k), shade(inner, k), shade(outer, k), shade(outer, k));
+      b.quad(r0, r1, or1, or0, shade(inner, q), shade(inner, q), shade(outer, q), shade(outer, q));
     }
     return b.build();
   }
@@ -158,10 +169,13 @@ export class Crevasse extends Hazard {
     super(world, place);
     const v = world.visuals;
     this.crack = new Crack(this, place.size * 2, this.rng.range(2.1, 2.7), 0.28, false);
-    addMesh(this.group, this.own(this.crack.opening(0x2f86b8)), v.chasm, 1);
-    addMesh(this.group, this.own(this.crack.rim(0.55, 0.13, 0xf4f9ff, 0xdde8f2)), v.ground, 3);
+    // In the ruins and the valley the ground itself has split: bare earth and paving, not snow.
+    const biome = this.ctx.world.biomeAt(place.x, place.z);
+    const icy = biome === 'glacier';
+    addMesh(this.group, this.own(this.crack.opening(icy ? 0x2f86b8 : 0x6e6456)), v.chasm, 1);
+    addMesh(this.group, this.own(this.crack.rim(0.5, 0.09, icy ? 0xe6eef6 : 0x8d8577, icy ? 0xc6d6e4 : 0x6f685c)), v.ground, 3);
     this.covered = place.hidden;
-    if (place.hidden) this.coverMesh = addMesh(this.group, this.own(this.crack.cover(0.09, 0xeef4fa, 0xbfd3e4)), v.cover, 4);
+    if (place.hidden) this.coverMesh = addMesh(this.group, this.own(this.crack.cover(0.09, icy ? 0xe2ebf4 : 0x968d7e, icy ? 0xb4cadd : 0x6b6357)), v.cover, 4);
   }
 
   update(dt: number): void {
@@ -217,12 +231,17 @@ export class ThinIce extends Hazard {
   private readonly holeAt = new THREE.Vector3();
   private progress = 0;
   private stage = 0;
+  private static readonly m = new THREE.Matrix4();
+  private static readonly q = new THREE.Quaternion();
+  private static readonly s = new THREE.Vector3();
+  private static readonly p = new THREE.Vector3();
+  private static readonly e = new THREE.Euler();
 
   constructor(world: HazardWorld, place: HazardPlacement) {
     super(world, place);
     const v = world.visuals;
     this.radius = place.size;
-    addMesh(this.group, this.own(this.patch()), v.glaze, 1);
+    addMesh(this.group, this.own(this.patch()), v.lakeIce, 1);
 
     // Radial cracks with branches, ordered from the middle outwards so a draw range grows them.
     const b = new QuadBuilder();
@@ -265,11 +284,12 @@ export class ThinIce extends Hazard {
     this.shards.visible = false;
   }
 
-  /** Darker, glassier ice towards the weak middle. */
+  /** Darker, clearer ice towards the weak middle; the material adds frost, old cracks and the frayed rim. */
   private patch(): THREE.BufferGeometry {
     const b = new QuadBuilder();
     const segments = 26;
-    const tints = [0x2f6d86, 0x4f93ab, 0x86bccd, 0xd5e8f0];
+    const tints = [0x1d4a5e, 0x39738a, 0x6fa3b6, 0xb9d3de];
+    const rims: number[] = [];
     const edge = Array.from({ length: segments }, () => this.rng.range(0.86, 1.08));
     const at = (r: number, i: number) => {
       const k = i % segments;
@@ -279,13 +299,16 @@ export class ThinIce extends Hazard {
       const z = Math.sin(a) * rr;
       return [x, this.ground(this.position.x + x, this.position.z + z) - this.position.y + 0.03, z];
     };
-    const radii = [0, 0.4, 0.72, 1];
+    const radii = [0, 0.4, 0.72, 1.12];
     for (let r = 0; r < 3; r++) {
       for (let i = 0; i < segments; i++) {
         b.quad(at(radii[r], i), at(radii[r + 1], i), at(radii[r + 1], i + 1), at(radii[r], i + 1), tints[r], tints[r + 1], tints[r + 1], tints[r]);
+        rims.push(radii[r], radii[r + 1], radii[r + 1], radii[r], radii[r + 1], radii[r]);
       }
     }
-    return b.build();
+    const g = b.build();
+    g.setAttribute('rim', new THREE.Float32BufferAttribute(rims, 1));
+    return g;
   }
 
   update(dt: number): void {
@@ -326,13 +349,10 @@ export class ThinIce extends Hazard {
     this.water.position.copy(this.cracks.position);
     this.water.quaternion.copy(this.cracks.quaternion);
     this.shards.visible = true;
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const s = new THREE.Vector3();
-    const p = new THREE.Vector3();
+    const { m, q, s, p, e } = ThinIce;
     for (let i = 0; i < 7; i++) {
       const a = (i / 7) * Math.PI * 2 + this.rng.next();
-      q.setFromEuler(new THREE.Euler(this.rng.range(-0.35, 0.35), this.rng.range(0, 3), this.rng.range(-0.35, 0.35)));
+      q.setFromEuler(e.set(this.rng.range(-0.35, 0.35), this.rng.range(0, 3), this.rng.range(-0.35, 0.35)));
       p.set(Math.cos(a) * 1.35, 0.08, Math.sin(a) * 1.35).add(this.water.position);
       m.compose(p, q, s.set(this.rng.range(0.4, 0.9), 1.4, this.rng.range(0.3, 0.7)));
       this.shards.setMatrixAt(i, m);
@@ -363,6 +383,8 @@ export class RopeBridge extends Hazard {
   private readonly gorge: Crack | null = null;
   private readonly planks: THREE.InstancedMesh;
   private readonly timers: Float32Array;
+  private readonly rests: Float32Array;
+  private readonly slopes: Float32Array;
   private readonly count: number;
   private readonly half: number;
   private readonly board: number;
@@ -396,7 +418,7 @@ export class RopeBridge extends Hazard {
     if (!place.onFeature) {
       // Our own gorge. It ends a few metres either side, so the trail is never closed.
       this.gorge = new Crack(this, 13, this.half * 2 - 1.4, 0.35, true);
-      addMesh(this.group, this.own(this.gorge.opening(0x6b6255)), v.chasm, 1);
+      addMesh(this.group, this.own(this.gorge.opening(0x574c40)), v.chasm, 1);
       this.edgeStones(this.gorge);
     }
     // On the world's bridge the posts, ropes and deck height are the world's; only the planks are ours.
@@ -404,6 +426,14 @@ export class RopeBridge extends Hazard {
     this.board = place.onFeature ? 0.3 : 0.46;
     this.count = Math.max(6, Math.round((this.half * 2) / (place.onFeature ? 0.36 : 0.56)));
     this.timers = new Float32Array(this.count).fill(-1);
+    // Where every plank rests: the ground under a bridge does not change, so it is measured once.
+    this.rests = new Float32Array(this.count);
+    this.slopes = new Float32Array(this.count);
+    for (let i = 0; i < this.count; i++) {
+      const z = this.plankZ(i);
+      this.rests[i] = this.deck(0, z);
+      this.slopes[i] = place.onFeature ? Math.atan((this.deck(0, z + 0.2) - this.deck(0, z - 0.2)) / 0.4) : 0;
+    }
     this.planks = this.instanced(v.plank, place.onFeature ? this.ctx.render.materials.wood() : v.plankWood, this.count);
     this.planks.renderOrder = 4;
     if (place.onFeature) this.takeOverPlanks();
@@ -418,8 +448,7 @@ export class RopeBridge extends Hazard {
 
   /** Broken rock along both lips, so the gorge looks torn open and not cut out. */
   private edgeStones(gorge: Crack): void {
-    const low = this.ctx.render.tier === 'low';
-    const count = low ? 34 : 64;
+    const count = this.low ? 28 : 64;
     const stones = this.instanced(this.world.visuals.edgeStone, this.ctx.render.materials.rock(), count);
     for (let i = 0; i < count; i++) {
       const side = i % 2 ? 1 : -1;
@@ -511,7 +540,7 @@ export class RopeBridge extends Hazard {
     }
     const ropes = addMesh(this.group, this.own(mergeParts(parts)), this.world.visuals.painted, 4);
     ropes.rotation.y = this.place.heading;
-    ropes.castShadow = true;
+    ropes.castShadow = this.casts;
   }
 
   /** Ground or deck height in bridge space, relative to the group. */
@@ -528,8 +557,8 @@ export class RopeBridge extends Hazard {
     const sway = this.sway * Math.sin(this.ctx.clock.now * 7 + i * 0.6) * 0.05;
     // World planks lie with their top on the deck height; ours hug the bank.
     const lift = this.place.onFeature ? -0.05 : 0.05;
-    const slope = this.place.onFeature ? Math.atan((this.deck(0, z + 0.2) - this.deck(0, z - 0.2)) / 0.4) : 0;
-    this.at.set(z * this.sin + sway * this.cos, this.deck(0, z) + lift - drop + sway * 0.4, z * this.cos - sway * this.sin);
+    const slope = this.slopes[i];
+    this.at.set(z * this.sin + sway * this.cos, this.rests[i] + lift - drop + sway * 0.4, z * this.cos - sway * this.sin);
     this.e.set(tilt * 1.7 - slope, this.place.heading + ((i * 37) % 7 - 3) * 0.012, tilt + sway, 'YXZ');
     this.m.compose(this.at, this.q.setFromEuler(this.e), this.s.set((this.width - ((i * 13) % 5) * 0.05) * size, 1, this.board * size));
     this.planks.setMatrixAt(i, this.m);
@@ -602,7 +631,7 @@ export class RopeBridge extends Hazard {
       else {
         if (before < 1) {
           const z = this.plankZ(i);
-          this.puff('dust', this.position.x + z * this.sin, this.position.y + this.deck(0, z), this.position.z + z * this.cos, 3, 0.4);
+          this.puff('dust', this.position.x + z * this.sin, this.position.y + this.rests[i], this.position.z + z * this.cos, 3, 0.4);
         }
         if (this.timers[i] > 4) hideInstance(this.planks, i);
         // The chasm is shaded on its opening, so depth is faked: planks shrink away into it.

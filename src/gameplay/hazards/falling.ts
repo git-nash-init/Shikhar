@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { clamp, lerp } from '../../core/noise';
 import type { HazardPlacement } from '../layout';
-import { hideInstance, mergeParts, setColor } from '../visuals';
+import { hideInstance, mergeParts, setColor, snowyRock } from '../visuals';
 import { isNearMiss } from '../thrill';
 import { Hazard, type HazardWorld } from './hazard';
 
@@ -171,8 +171,8 @@ export class Avalanche extends Hazard {
   private static readonly SPEED = 15;
   private static readonly START = 34;
   private readonly snow: THREE.InstancedMesh;
-  private readonly count = 60;
-  private readonly clouds = 16;
+  private readonly count: number;
+  private readonly clouds: number;
   private readonly powder: THREE.InstancedMesh;
   private readonly lumps: { lag: number; z: number; r: number; k: number }[] = [];
   private readonly shelters: { x: number; z: number; r: number }[] = [];
@@ -189,6 +189,8 @@ export class Avalanche extends Hazard {
   constructor(world: HazardWorld, place: HazardPlacement) {
     super(world, place);
     const v = world.visuals;
+    this.count = this.low ? 32 : 56;
+    this.clouds = this.low ? 6 : 12;
     this.snow = this.instanced(v.snowLump, this.ctx.render.materials.snow(), this.count);
     this.snow.visible = false;
     this.powder = this.instanced(v.quad, v.powder, this.clouds, false);
@@ -202,14 +204,14 @@ export class Avalanche extends Hazard {
         k: this.rng.range(3, 6),
       });
     }
-    const rocks = this.instanced(v.crag, this.ctx.render.materials.rock(), 3);
+    const rocks = this.instanced(this.low ? v.cragPlain : v.crag, snowyRock(this.ctx.render.materials.rock()), 3);
     for (let i = 0; i < 3; i++) {
       const z = place.z + (i - 1) * place.size * 0.62 + this.rng.range(-2, 2);
       const x = this.ctx.world.pathCenterX(z) + (i % 2 ? 1 : -1) * this.rng.range(2.6, 4.2);
       const r = this.rng.range(1.35, 1.7);
       this.shelters.push({ x, z, r });
       this.q.setFromEuler(this.e.set(this.rng.range(-0.3, 0.3), this.rng.range(0, 6), 0));
-      this.m.compose(this.p.set(x, this.ground(x, z) + r * 0.45, z).sub(this.position), this.q, this.s.set(r, r * 1.15, r));
+      this.m.compose(this.p.set(x, this.ground(x, z) + r * 0.4, z).sub(this.position), this.q, this.s.set(r * 1.15, r * 1.35, r * 1.1));
       rocks.setMatrixAt(i, this.m);
     }
     // Slope-warning poles with a red band at both ends of the zone.
@@ -231,7 +233,7 @@ export class Avalanche extends Hazard {
       }
     }
     const poles = new THREE.Mesh(this.own(mergeParts(parts)), v.painted);
-    poles.castShadow = true;
+    poles.castShadow = this.casts;
     this.group.add(poles);
   }
 
@@ -297,9 +299,11 @@ export class Avalanche extends Hazard {
     this.powder.instanceMatrix.needsUpdate = true;
     if (this.puffIn <= 0) {
       this.puffIn = 0.12;
+      const across = this.position.z + this.rng.range(-0.8, 0.8) * this.place.size;
+      this.puff('avalanchePowder', this.position.x + side * (front + 1), this.ground(this.position.x + side * front, across) + 1.4, across, 4, 3.2 * swell);
       const x = this.position.x + side * front;
       const z = clamp(hero.z + this.rng.range(-9, 9), this.position.z - this.place.size, this.position.z + this.place.size);
-      this.puff('snowPuff', x, this.ground(x, z) + 1.2, z, 8, 2.2);
+      this.puff('avalancheDebris', x, this.ground(x, z) + 0.8, z, 5, 1.3);
     }
     if (this.time >= warning) {
       this.phase = 'active';
@@ -352,7 +356,7 @@ export class Icicles extends Hazard {
     const top = 5.4;
     const base = [-1, 1].map((e) => this.ground(this.position.x + e * span * cos, this.position.z - e * span * sin) - this.position.y);
     const arch = new THREE.Mesh(this.own(this.archGeometry(span, top, base[0], base[1])), world.visuals.painted);
-    arch.castShadow = true;
+    arch.castShadow = this.casts;
     arch.receiveShadow = true;
     this.group.add(arch);
     for (const e of [-1, 1]) this.legs.push({ x: this.position.x + e * span * cos, z: this.position.z - e * span * sin, r: 1.7 });

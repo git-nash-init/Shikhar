@@ -83,6 +83,7 @@ export class SpikeTrap extends Hazard {
           plate.t = 0;
           plate.hit = false;
           this.warn(this.p.set(plate.x, plate.y, plate.z));
+          this.world.marks.add(plate.x, plate.y + 0.1, plate.z, 1.25, SpikeTrap.DELAY);
           this.puff('dust', plate.x, plate.y + 0.1, plate.z, 4, 0.5);
           changed = true;
         }
@@ -116,13 +117,16 @@ export class SpikeTrap extends Hazard {
   }
 }
 
-/** Fast water. The flow lines show where it pulls and which way. */
+/** Points along a course at which the water level is measured. */
+const LEVELS = 6;
+
+/** Fast water. The patches of foam show where it pulls and which way. */
 export class RiverCurrent extends Hazard {
   /** Metres a second. Well under wading speed, so a ford never closes the trail. */
   static readonly DRIFT = 1.1;
   private readonly lines: THREE.InstancedMesh;
-  private readonly count = 34;
-  private readonly seeds: { u: number; phase: number; speed: number; length: number }[] = [];
+  private readonly count: number;
+  private readonly seeds: { x: number; z: number; phase: number; speed: number; length: number; width: number; level: Float32Array }[] = [];
   private readonly flow = new THREE.Vector2();
   private readonly m = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
@@ -135,33 +139,44 @@ export class RiverCurrent extends Hazard {
 
   constructor(world: HazardWorld, place: HazardPlacement) {
     super(world, place);
+    this.count = this.low ? 9 : 14;
     this.lines = this.instanced(world.visuals.streak, world.visuals.foam, this.count, false);
     this.lines.renderOrder = 6;
-    for (let i = 0; i < this.count; i++) {
-      this.seeds.push({ u: this.rng.range(-1, 1), phase: this.rng.next(), speed: this.rng.range(3.2, 5), length: this.rng.range(1.8, 3.8) });
-    }
     downstream(this.ctx, place.x, place.z, this.flow);
+    this.q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, Math.atan2(this.flow.x, this.flow.y));
+    for (let i = 0; i < this.count; i++) {
+      // Spread evenly across, each on a course whose water level is measured once.
+      const across = (((i + this.rng.next()) / this.count) * 2 - 1) * place.size * 0.85;
+      const x = -this.flow.y * across;
+      const z = this.flow.x * across;
+      const level = new Float32Array(LEVELS);
+      for (let k = 0; k < LEVELS; k++) {
+        const along = ((k / (LEVELS - 1)) * 2 - 1) * place.size;
+        const wx = this.position.x + x + this.flow.x * along;
+        const wz = this.position.z + z + this.flow.y * along;
+        const depth = this.ctx.world.waterDepthAt(wx, wz);
+        level[k] = depth < 0.08 ? NaN : this.ground(wx, wz) + depth - this.position.y + 0.04;
+      }
+      this.seeds.push({ x, z, phase: this.rng.next(), speed: this.rng.range(2.6, 4.2), length: this.rng.range(1.6, 3.4), width: this.rng.range(0.35, 0.8), level });
+      hideInstance(this.lines, i);
+    }
   }
 
   update(dt: number): void {
     const now = this.ctx.clock.now;
     const { size } = this.place;
-    this.q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, Math.atan2(this.flow.x, this.flow.y));
     for (let i = 0; i < this.count; i++) {
       const s = this.seeds[i];
       const t = (s.phase + (now * s.speed) / (size * 2)) % 1;
-      const along = (t * 2 - 1) * size;
-      const across = s.u * size * 0.9;
-      const x = this.position.x + this.flow.x * along - this.flow.y * across;
-      const z = this.position.z + this.flow.y * along + this.flow.x * across;
-      const depth = this.ctx.world.waterDepthAt(x, z);
-      const fade = Math.sin(Math.PI * t);
-      if (depth < 0.08) {
+      const k = Math.min(LEVELS - 2, Math.floor(t * (LEVELS - 1)));
+      const y = s.level[k] + (s.level[k + 1] - s.level[k]) * (t * (LEVELS - 1) - k);
+      if (!(y === y)) {
         hideInstance(this.lines, i);
         continue;
       }
-      this.p.set(x, this.ground(x, z) + depth + 0.05 + Math.sin(now * 3 + i) * 0.02, z).sub(this.position);
-      this.m.compose(this.p, this.q, this.s.set(0.2 + 0.25 * fade, 1, s.length * fade + 0.01));
+      const along = (t * 2 - 1) * size;
+      const fade = Math.sin(Math.PI * t);
+      this.m.compose(this.p.set(s.x + this.flow.x * along, y, s.z + this.flow.y * along), this.q, this.s.set(s.width * (0.5 + 0.5 * fade), 1, s.length * fade + 0.01));
       this.lines.setMatrixAt(i, this.m);
     }
     this.lines.instanceMatrix.needsUpdate = true;
