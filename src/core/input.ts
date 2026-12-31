@@ -17,6 +17,8 @@ export class InputState {
   lookDX = 0;
   lookDY = 0;
   sprint = false;
+  /** Which half of the screen a look finger uses; follows the left-handed setting. */
+  lookOnLeft = false;
   /** False while menus are open; movement reads as zero. */
   enabled = true;
 
@@ -25,6 +27,12 @@ export class InputState {
   private touchMoveX = 0;
   private touchMoveY = 0;
   private touchSprint = false;
+  private lookPointers = new Set<number>();
+
+  /** A finger rests on the looking half of the screen, moving or not. */
+  get lookHeld(): boolean {
+    return this.lookPointers.size > 0;
+  }
 
   /** Touch joystick writes here (values -1..1). */
   setMove(x: number, y: number): void {
@@ -73,10 +81,20 @@ export class InputState {
     this.touchSprint = false;
     this.lookDX = 0;
     this.lookDY = 0;
+    this.lookPointers.clear();
     this.refreshMove();
   }
 
-  /** Wires keyboard and mouse. Call once. */
+  /** A finger went down at `x` on a screen `width` wide. Buttons on that half do not count. */
+  touchDown(id: number, x: number, width: number, onButton: boolean): void {
+    if (!onButton && x < width / 2 === this.lookOnLeft) this.lookPointers.add(id);
+  }
+
+  touchUp(id: number): void {
+    this.lookPointers.delete(id);
+  }
+
+  /** Wires keyboard and mouse, and notes which fingers are down. Call once. */
   attachDesktop(target: HTMLElement): void {
     const keyActions: Record<string, InputAction> = {
       Space: 'jump',
@@ -103,6 +121,16 @@ export class InputState {
       this.keys.clear();
       this.refreshMove();
     });
+    // Seen on the way down to the touch controls, which do the actual looking.
+    const passive = { capture: true, passive: true };
+    window.addEventListener('pointerdown', (event) => {
+      if (event.pointerType === 'mouse') return;
+      const at = event.target;
+      this.touchDown(event.pointerId, event.clientX, window.innerWidth, at instanceof Element && at.closest('button') !== null);
+    }, passive);
+    const lifted = (event: PointerEvent) => this.touchUp(event.pointerId);
+    window.addEventListener('pointerup', lifted, passive);
+    window.addEventListener('pointercancel', lifted, passive);
     let dragging = false;
     target.addEventListener('mousedown', (event) => {
       if (event.button === 0) dragging = true;

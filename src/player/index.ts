@@ -333,11 +333,12 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     let ix = active ? input.moveX : 0;
     let iy = active ? input.moveY : 0;
     let push = Math.hypot(ix, iy);
-    if (push < 0.08) ix = iy = push = 0;
-    else if (push > 1) {
-      ix /= push;
-      iy /= push;
-      push = 1;
+    if (push < MOVE.deadZone) ix = iy = push = 0;
+    else {
+      const full = Math.min(1, push / MOVE.fullPush) / push;
+      ix *= full;
+      iy *= full;
+      push *= full;
     }
     // Camera space to world: ahead is (sin, cos), screen right is (-cos, sin).
     const s = Math.sin(camera.yaw), c = Math.cos(camera.yaw);
@@ -501,7 +502,7 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     if (dodgeTime >= 0) facing = dampAngle(facing, dodgeYaw, 26, dt);
     else if (strikeTime >= 0) facing = dampAngle(facing, attackYaw, 22, dt);
     else if (sliding) facing = dampAngle(facing, Math.atan2(velocity.x, velocity.z), 6, dt);
-    else if (push > 0 && knock <= 0) facing = dampAngle(facing, wishYaw, grounded ? 12 : 4, dt);
+    else if (push > 0 && knock <= 0) facing = dampAngle(facing, wishYaw, grounded ? MOVE.turn : 6, dt);
 
     // ---- state
     if (deadTime >= 0) state = 'dead';
@@ -749,6 +750,8 @@ export function createPlayer(ctx: GameContext): PlayerApi {
         layerCheck = 0.5;
         materials?.syncLayers();
       }
+      // The finger turns the camera first, so this frame's steps already use the new heading.
+      camera.steer(dt, facing, deadTime >= 0);
       if (camp.active) camp.update(dt);
       if (object.visible) {
         move(dt);

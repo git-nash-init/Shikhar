@@ -8,8 +8,14 @@ export const MOVE = {
   walkSpeed: 4.8,
   sprintSpeed: 7.8,
   /** Exponential rates (1/s) towards the wanted velocity. */
-  accel: 10,
-  brake: 13,
+  accel: 15,
+  brake: 17,
+  /** How fast the body turns to where the stick points; faster than it gains speed, so the facing leads. */
+  turn: 22,
+  /** Stick travel below this is a resting thumb. The stick itself already has a dead zone. */
+  deadZone: 0.03,
+  /** Stick travel that already gives full speed. */
+  fullPush: 0.85,
   airControl: 2.6,
   slideControl: 2.2,
   gravityUp: 18,

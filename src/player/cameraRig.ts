@@ -9,6 +9,7 @@ import type { GameContext } from '../core/types';
 import { cinematicBeat, cinematicShot, clearRise, type CinematicBeat, type CinematicKind, type Shot } from './cinematic';
 import { Spring } from './figure';
 import { angleDelta, clampPitch, dampAngle } from './movement';
+import { avoidBlockers, type Avoidance } from './occlusion';
 
 export interface CameraSubject {
   position: THREE.Vector3;
@@ -37,19 +38,26 @@ export interface CameraSitter {
 }
 
 const BASE_FOV = 56;
-const SPRINT_FOV = 6;
+const SPRINT_FOV = 4;
 const DISTANCE = 4.6;
 const DOWN_DISTANCE = 6.4;
 const REST_PITCH = 0.24;
 /** Seconds without a look gesture before the camera drifts back behind the hero. */
-const RECENTRE_AFTER = 1.6;
+const RECENTRE_AFTER = 2.6;
+/** Radians per CSS pixel at sensitivity 1: a thumb's sweep of 150 px turns about 45 degrees. */
+export const LOOK_GAIN = 0.0052;
 const PROBES = 6;
-const THREAT_DISTANCE = 3.75;
+const THREAT_DISTANCE = 4;
+/** How far the view moves over the shoulder near danger, in metres. */
+const SHOULDER = 0.3;
 const CHASE_DISTANCE = 6.6;
 /** Seconds to travel between the camp orbit and the close framing. */
 const TRAVEL = 1.25;
 /** Where the climber stands in the close framing, as a share of the half width right of centre. */
 const RIGHT_OF_CENTRE = 0.47;
+
+/** What was last seen at a spot between hero and camera. */
+const OPEN = 1, GROUND = 2, TRUNK = 3;
 
 const probe = new THREE.Vector3();
 const dir = new THREE.Vector3();
@@ -88,12 +96,19 @@ export class CameraRig {
   private shot: Shot = { angle: 0, distance: 5, height: 1, aim: 1, fov: 50 };
   private distance = DISTANCE;
   private sinceLook = 0;
+  /** 0 while the player turns the camera, 1 when it has been left alone: how much the camera may move by itself. */
+  private free = 1;
+  private avoid: Avoidance = { turn: 0, rise: 0, side: 1 };
+  /** Extra height angle that lifts the view over a creature in the way. */
+  private over = 0;
+  private probeAt = 0;
+  private open = new Uint8Array(PROBES + 1).fill(1);
   private follow = new THREE.Vector3();
   private blur = 0;
   private fov = BASE_FOV;
   private downTime = 0;
   private settle = 0;
-  private look = { x: 0, y: 0 };
+  private readonly look = { x: 0, y: 0 };
   private snap = true;
 
   constructor(private ctx: GameContext) {}
@@ -108,7 +123,8 @@ export class CameraRig {
     this.snap = true;
     this.scene = null;
     this.travel = 1;
-    this.bias = this.shoulder = 0;
+    this.bias = this.shoulder = this.over = 0;
+    this.free = 1;
     for (const spring of [this.dip, this.kickX, this.kickZ, this.roll]) spring.reset();
   }
 
@@ -186,6 +202,35 @@ export class CameraRig {
     return feel && (feel.timeScale !== 1 || dt === 0) ? clamp(since, dt, 0.1) : dt;
   }
 
+  /**
+   * Turns the view by exactly what the finger did, before anything else happens in
+   * the frame: no smoothing, no curve, no frame time in the sum.
+   */
+  steer(dt: number, facing: number, down: boolean): void {
+    const { input, save } = this.ctx;
+    const { settings } = save.data;
+    input.lookOnLeft = settings.leftHanded === true;
+    const { look } = this;
+    input.consumeLook(look);
+    if (this.mode !== 'follow' || down) return;
+    if (look.x !== 0 || look.y !== 0) {
+      const gain = settings.sensitivity * LOOK_GAIN;
+      this.yaw -= look.x * gain;
+      this.pitch = clampPitch(this.pitch + look.y * gain * (settings.invertY ? -1 : 1));
+      this.sinceLook = this.settle = 0;
+    } else if (input.lookHeld) this.sinceLook = 0;
+    else this.sinceLook += dt;
+    this.free = smoothstep(0.15, 0.9, this.sinceLook);
+    const speed = Math.hypot(input.moveX, input.moveY);
+    if (this.sinceLook > RECENTRE_AFTER && speed > 0.2) {
+      // Gentle, and never when the hero runs towards the camera.
+      const ease = smoothstep(RECENTRE_AFTER, RECENTRE_AFTER + 1.5, this.sinceLook) * Math.min(1, speed);
+      const side = 1 - smoothstep(1.7, 2.5, Math.abs(angleDelta(this.yaw, facing)));
+      this.yaw = dampAngle(this.yaw, facing, 0.8 * ease * side, dt);
+      this.pitch = damp(this.pitch, REST_PITCH, 0.6 * ease, dt);
+    }
+  }
+
   update(play: number, s: CameraSubject): void {
     const dt = this.realDelta(play);
     this.lens = BASE_FOV;
@@ -257,7 +302,6 @@ export class CameraRig {
       this.updateOrbit(dt);
       return;
     }
-    ctx.input.consumeLook(this.look);
     this.orbitTime += dt;
     const t = this.orbitTime, drift = this.calm ? 0 : 1;
     const angle = sitter.facing + 0.5 + Math.sin(t * 0.17) * 0.09 * drift;
@@ -279,7 +323,6 @@ export class CameraRig {
 
   private updateOrbit(dt: number): void {
     const { ctx, target } = this;
-    ctx.input.consumeLook(this.look);
     this.orbitTime += dt;
     const t = this.orbitTime;
     // A long, slow sweep around the front of the camp rather than a full spin.
@@ -303,10 +346,10 @@ export class CameraRig {
   }
 
   private updateFollow(dt: number, s: CameraSubject): void {
-    const { ctx, look } = this;
-    const settings = ctx.save.data.settings;
-    ctx.input.consumeLook(look);
+    const { ctx } = this;
     const speed = Math.hypot(s.velocity.x, s.velocity.z);
+    // Everything the camera does of its own accord waits while the player is looking around.
+    const own = this.free * dt;
     if (s.down) {
       this.downTime += dt;
       this.yaw += dt * 0.07;
@@ -319,27 +362,13 @@ export class CameraRig {
         this.settle -= dt;
         this.pitch = damp(this.pitch, REST_PITCH, 3, dt);
       }
-      const gain = settings.sensitivity * 0.0052;
-      if (Math.abs(look.x) + Math.abs(look.y) > 0.01) {
-        this.yaw -= look.x * gain;
-        this.pitch = clampPitch(this.pitch + look.y * gain * (settings.invertY ? -1 : 1));
-        this.sinceLook = this.settle = 0;
-      } else this.sinceLook += dt;
-      if (this.sinceLook > RECENTRE_AFTER && speed > 1) {
-        // Gentle, and never when the hero runs towards the camera.
-        const ease = smoothstep(RECENTRE_AFTER, RECENTRE_AFTER + 1.2, this.sinceLook) * clamp(speed / 5, 0, 1);
-        const off = Math.abs(angleDelta(this.yaw, s.facing));
-        const side = 1 - smoothstep(1.7, 2.5, off);
-        this.yaw = dampAngle(this.yaw, s.facing, 1.05 * ease * side, dt);
-        this.pitch = damp(this.pitch, REST_PITCH, 0.7 * ease, dt);
-      }
     }
 
     // Follow point: tight sideways, softer in height so steps do not jolt.
     const f = this.follow;
     if (this.snap) f.copy(s.position);
     // A sprint pulls ahead of the camera a little; stopping lets it catch up.
-    const tight = this.calm ? 22 : lerp(22, 11, clamp((speed - 4) / 4, 0, 1));
+    const tight = this.calm ? 30 : lerp(30, 21, clamp((speed - 4) / 4, 0, 1));
     f.x = damp(f.x, s.position.x, tight, dt);
     f.z = damp(f.z, s.position.z, tight, dt);
     const wantY = s.position.y + s.lift;
@@ -354,15 +383,17 @@ export class CameraRig {
       const tx = s.threat.x - f.x, tz = s.threat.z - f.z;
       const d = Math.hypot(tx, tz), off = angleDelta(this.yaw, Math.atan2(tx, tz));
       close = smoothstep(16, 9, d);
-      turn = clamp(off, -0.5, 0.5) * 0.4 * close * (1 - smoothstep(1.2, 1.9, Math.abs(off))) * smoothstep(0.2, 1, this.sinceLook);
+      turn = clamp(off, -0.5, 0.5) * 0.3 * close * (1 - smoothstep(1.2, 1.9, Math.abs(off)));
     }
-    this.bias = damp(this.bias, turn, 2.6, dt);
-    this.shoulder = damp(this.shoulder, close, 2.4, dt);
+    this.bias = damp(this.bias, this.calm ? 0 : turn, 2.2, own);
+    this.shoulder = damp(this.shoulder, this.calm ? 0 : close, 2.2, own);
     // Screen right is (-cos, sin).
-    pivot.x -= Math.cos(this.yaw) * 0.42 * this.shoulder;
-    pivot.z += Math.sin(this.yaw) * 0.42 * this.shoulder;
-    const cp = Math.cos(this.pitch);
-    dir.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
+    pivot.x -= Math.cos(this.yaw) * SHOULDER * this.shoulder;
+    pivot.z += Math.sin(this.yaw) * SHOULDER * this.shoulder;
+    if (!s.down) this.uncover(own);
+    const pitch = Math.min(1.25, this.pitch + this.over);
+    const cp = Math.cos(pitch);
+    dir.set(-Math.sin(this.yaw) * cp, Math.sin(pitch), -Math.cos(this.yaw) * cp);
     const view = this.yaw + this.bias;
     const wanted = s.down ? lerp(DISTANCE, DOWN_DISTANCE, smoothstep(0, 2.4, this.downTime)) : s.chased ? CHASE_DISTANCE : lerp(DISTANCE, THREAT_DISTANCE, this.shoulder);
     const clear = this.clearDistance(wanted);
@@ -381,8 +412,8 @@ export class CameraRig {
       this.aim.x += kx * 0.35;
       this.aim.z += kz * 0.35;
       // A hand holds this camera: slow drift at rest, a little more when running.
-      this.swayTime += dt * (1 + clamp(speed / 8, 0, 1) * 1.4);
-      const t = this.swayTime, k = 0.013 + clamp(speed / 8, 0, 1) * 0.013;
+      this.swayTime += own * (1 + clamp(speed / 8, 0, 1) * 1.4);
+      const t = this.swayTime, k = 0.008 + clamp(speed / 8, 0, 1) * 0.007;
       const side = (Math.sin(t * 0.9) + Math.sin(t * 2.17 + 1.3) * 0.5) * k;
       this.aim.x -= Math.cos(this.yaw) * side;
       this.aim.z += Math.sin(this.yaw) * side;
@@ -391,31 +422,51 @@ export class CameraRig {
     const floor = ctx.world.heightAt(at.x, at.z) + 0.38;
     if (at.y < floor) at.y = floor;
 
-    const kick = this.calm ? 0 : smoothstep(3.5, 7.6, speed) * (s.sprinting ? SPRINT_FOV : SPRINT_FOV * 0.35) + clamp(s.rush - 0.7, 0, 0.3) * 20 + (s.chased ? 4 : 0);
-    const fov = BASE_FOV + kick - this.shoulder * 3;
-    this.fov = this.snap ? fov : damp(this.fov, fov, 5, dt);
+    const kick = this.calm ? 0 : smoothstep(3.5, 7.6, speed) * (s.sprinting ? SPRINT_FOV : SPRINT_FOV * 0.35) + clamp(s.rush - 0.7, 0, 0.3) * 14 + (s.chased ? 3 : 0);
+    const fov = BASE_FOV + kick - this.shoulder * 2;
+    this.fov = this.snap ? fov : damp(this.fov, fov, 5, own);
     this.lens = this.fov;
     this.blur = damp(this.blur, s.down ? 0 : s.rush, 6, dt);
     ctx.render.setMotionBlur(this.blur < 0.01 ? 0 : this.blur);
   }
 
-  /** How far back the camera can go before terrain or something solid is in the way. */
+  /** Moves aside and up when a large creature stands between the camera and the hero. */
+  private uncover(own: number): void {
+    const { avoid } = this;
+    avoidBlockers(this.ctx.creatures.list(), pivot, this.yaw, this.pitch + this.over, this.distance, avoid);
+    // A real turn of the view, not an offset: the stick keeps meaning what the screen shows.
+    this.yaw += avoid.turn * 1.5 * own;
+    this.over = damp(this.over, avoid.rise * 0.42, avoid.rise > 0 ? 3 : 1.2, own);
+  }
+
+  /**
+   * How far back the camera can go before terrain or something solid is in the way.
+   * Looks at one spot along the way per frame and remembers the rest; a full scan is
+   * made only when the camera jumps to a new place.
+   */
   private clearDistance(wanted: number): number {
-    const { world } = this.ctx;
-    let blocked = 0;
-    for (let i = 1; i <= PROBES; i++) {
-      const d = (wanted * i) / PROBES;
-      probe.copy(pivot).addScaledVector(dir, d);
-      const under = world.heightAt(probe.x, probe.z) + 0.32 - probe.y;
-      // The camera may ride up a little over a bank; more than that pulls it in.
-      if (under > 0.9 || (under > 0.25 && i <= PROBES / 2)) return Math.max(1.3, d - wanted / PROBES);
-      if (i > 1 && world.resolveCollision(probe, 0.22)) {
-        blocked++;
-        // One thin trunk is ignored unless the camera itself would be inside it.
-        if (blocked >= 2) return Math.max(1.3, d - (2 * wanted) / PROBES);
-        if (i === PROBES) return Math.max(1.3, d - wanted / PROBES);
-      } else blocked = 0;
+    if (this.snap) for (let i = 1; i <= PROBES; i++) this.probeSpot(i, wanted);
+    else {
+      this.probeAt = (this.probeAt % PROBES) + 1;
+      this.probeSpot(this.probeAt, wanted);
     }
-    return wanted;
+    const { open } = this;
+    let clear = wanted;
+    for (let i = 1; i <= PROBES; i++) {
+      // One thin trunk is ignored unless the camera itself would be inside it.
+      if (open[i] === OPEN || (open[i] === TRUNK && i < PROBES && open[i + 1] !== TRUNK)) continue;
+      clear = Math.max(1.3, (wanted * (i - 1)) / PROBES);
+      break;
+    }
+    return clear;
+  }
+
+  private probeSpot(i: number, wanted: number): void {
+    const { world } = this.ctx;
+    probe.copy(pivot).addScaledVector(dir, (wanted * i) / PROBES);
+    const under = world.heightAt(probe.x, probe.z) + 0.32 - probe.y;
+    // The camera may ride up a little over a bank; more than that pulls it in.
+    if (under > 0.9 || (under > 0.25 && i <= PROBES / 2)) this.open[i] = GROUND;
+    else this.open[i] = i > 1 && world.resolveCollision(probe, 0.22) ? TRUNK : OPEN;
   }
 }
