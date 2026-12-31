@@ -4,7 +4,8 @@ import { damp } from '../core/noise';
 import type { CharacterId, GameContext } from '../core/types';
 import type { CameraSitter } from './cameraRig';
 import { DogRig } from './dogRig';
-import { FigureMaterials, detailFor } from './figure';
+import { Pace, bodyRate, faceRate, inView } from './attention';
+import { FigureMaterials, gradeFor } from './figure';
 import { HumanRig } from './humanRig';
 import { angleDelta } from './movement';
 import { getHumanSpec } from './skeleton';
@@ -51,10 +52,10 @@ export class Camp {
     if (fire) this.fire.copy(fire.position);
     else this.fire.set(0, ctx.world.heightAt(0, 0), 0);
     const materials = this.materials();
-    const detail = detailFor(ctx, false);
-    this.pema = new HumanRig('pema', materials, detail, 'none');
-    this.tenzin = new HumanRig('tenzin', materials, detail, 'none');
-    this.sheru = new DogRig(materials, detail);
+    const grade = gradeFor(ctx, 'company');
+    this.pema = new HumanRig('pema', materials, grade, 'none');
+    this.tenzin = new HumanRig('tenzin', materials, grade, 'none');
+    this.sheru = new DogRig(materials, gradeFor(ctx, 'dog'));
     this.place(this.pema, SPOTS.pema);
     this.place(this.tenzin, SPOTS.tenzin);
     this.place(this.sheru, SPOTS.sheru);
@@ -85,7 +86,7 @@ export class Camp {
     const change = this.climber !== null;
     this.climber?.dispose();
     this.climberId = id;
-    this.climber = new HumanRig(id, this.materials(), detailFor(this.ctx, true), 'none');
+    this.climber = new HumanRig(id, this.materials(), gradeFor(this.ctx, 'close'), 'none');
     this.place(this.climber, SPOTS.climber);
     this.climber.object.rotation.y = CLIMBER_FACING;
     this.climber.headShare = 0.62;
@@ -172,10 +173,29 @@ export class Camp {
     sheru.setGaze(beat < 7 ? camera : this.heads.climber);
     sheru.setExpression(pemaTalks || this.fresh < 4 ? 'joy' : 'calm', 0.8);
     sheru.wag = pemaTalks || this.fresh < 4 ? 0.9 : 0.25;
-    climber.update(dt);
-    pema.update(dt);
-    tenzin.update(dt);
-    sheru.update(dt);
+    this.advance(climber, this.paces[0], dt, this.seat.eyes);
+    this.advance(pema, this.paces[1], dt, 1.5);
+    this.advance(tenzin, this.paces[2], dt, 0.9);
+    this.advance(sheru, this.paces[3], dt, 0.6);
+  }
+
+  private paces = [new Pace(0), new Pace(0.25), new Pace(0.5), new Pace(0.75)];
+
+  /** Moves a figure as often as it can be seen: the one the camera is on every frame, company less. */
+  private advance(rig: HumanRig | DogRig, pace: Pace, dt: number, eyes: number): void {
+    const { camera, tier } = this.ctx.render;
+    const p = rig.object.position, eye = camera.position;
+    const distance = Math.hypot(p.x - eye.x, p.y + eyes - eye.y, p.z - eye.z);
+    const seen = inView(camera, p.x, p.y + eyes * 0.6, p.z, 1);
+    const close = rig === this.climber && distance < 3;
+    const step = pace.step(dt, close && seen ? Infinity : bodyRate(tier, distance, seen, false));
+    if (step < 0) return;
+    const yaw = rig.object.rotation.y;
+    const towards = ((eye.x - p.x) * Math.sin(yaw) + (eye.z - p.z) * Math.cos(yaw)) / Math.max(0.1, distance);
+    const rate = faceRate({ tier, distance, fov: camera.fov, onScreen: seen, towards, running: false });
+    if (rig instanceof HumanRig) rig.face.rate = rate;
+    else rig.faceRate = rate;
+    rig.update(step);
   }
 
   private current = new WeakMap<object, string>();

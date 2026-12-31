@@ -1,7 +1,7 @@
 /** The slope lets go behind the hero: a wall of snow comes down the valley, and the only cover is ahead. */
 import * as THREE from 'three';
 import { clamp } from '../../core/noise';
-import { hideInstance, mergeParts, setColor } from '../visuals';
+import { hideInstance, mergeParts, setColor, snowyRock } from '../visuals';
 import { AVALANCHE } from './plan';
 import { SetPiece } from './piece';
 
@@ -13,9 +13,10 @@ export class AvalancheChase extends SetPiece {
   private powder!: THREE.InstancedMesh;
   private debris!: THREE.InstancedMesh;
   private beacon!: THREE.InstancedMesh;
-  private lumps: { u: number; lag: number; r: number; k: number }[] = [];
+  private lumps: { u: number; lag: number; r: number; k: number; wide: number; x: number; y: number }[] = [];
   private rocks: { x: number; z: number; r: number }[] = [];
   private boulders: { x: number; z: number; y: number; vy: number; v: number; r: number; at: number; angle: number }[] = [];
+  private beat = 0;
   private originZ = 0;
   private puffIn = 0;
   private passed = false;
@@ -23,10 +24,10 @@ export class AvalancheChase extends SetPiece {
 
   override build(): void {
     const { visuals } = this.world;
-    const low = this.ctx.render.tier === 'low';
+    const { low } = this;
     const { safeX, safeZ } = this.plan;
     const natural = this.plan.natural === true;
-    const rock = natural ? null : this.instanced(visuals.crag, this.ctx.render.materials.rock(), 6);
+    const rock = natural ? null : this.instanced(low ? visuals.cragPlain : visuals.crag, snowyRock(this.ctx.render.materials.rock()), 6);
     const lay = (i: number, x: number, z: number, r: number, tall: number) => {
       this.q.setFromEuler(this.e.set(this.rng.range(-0.2, 0.2), this.rng.range(0, 6), this.rng.range(-0.15, 0.15)));
       this.m.compose(this.p.set(x, this.ground(x, z) + r * 0.35, z), this.q, this.s.set(r, r * tall, r * 0.9));
@@ -37,7 +38,7 @@ export class AvalancheChase extends SetPiece {
       const x = safeX + side * 3.9;
       const r = 2.45 + this.rng.range(-0.1, 0.15);
       this.rocks.push({ x, z: safeZ, r });
-      lay(i, x, safeZ, r, 1.35);
+      lay(i, x, safeZ, r, 1.5);
       lay(2 + i, x + side * 2.4, safeZ + 0.6, 1.5, 1.1);
       lay(4 + i, x + side * 0.6, safeZ - 2.3, 0.75, 0.9);
     });
@@ -59,25 +60,33 @@ export class AvalancheChase extends SetPiece {
     // Beside the world's rock the flags stand on the trail side of it.
     const gateX = natural ? safeX - this.plan.side * 3.4 : safeX;
     gate.position.set(gateX, this.ground(gateX, safeZ), safeZ);
-    gate.castShadow = true;
+    gate.castShadow = !low;
     this.group.add(gate);
     this.beacon = this.instanced(visuals.quad, visuals.halo, 2, false);
     for (let i = 0; i < 2; i++) this.beacon.setColorAt(i, new THREE.Color(i ? 0xffa64a : 0x7a4a18));
     this.beacon.visible = false;
 
-    const count = low ? 44 : 96;
+    const count = low ? 40 : 84;
     this.snow = this.instanced(visuals.boulder, this.ctx.render.materials.snow(), count);
-    for (let i = 0; i < count; i++) {
+    // Every other lump is part of the rolling wall: broad, low masses that overlap from side to side.
+    const wall = Math.floor(count / 2);
+    for (let i = 0; i < wall; i++) {
+      this.lumps.push({ u: ((i + this.rng.range(0.2, 0.8)) / wall) * 2 - 1, lag: this.rng.range(1.8, 5.5), r: this.rng.range(1.3, 2.3), k: this.rng.range(1.1, 2.2), wide: this.rng.range(1.5, 2.2), x: 0, y: 0 });
+    }
+    for (let i = wall; i < count; i++) {
       this.lumps.push({
-        u: ((i + this.rng.next()) / count) * 2 - 1,
-        lag: this.rng.next() ** 1.5 * 11,
-        r: 0.3 + this.rng.next() ** 2 * 1.1,
+        u: ((i - wall + this.rng.next()) / (count - wall)) * 2 - 1,
+        lag: this.rng.next() ** 1.5 * 4 - 0.6,
+        r: 0.14 + this.rng.next() ** 2 * 0.5,
         k: this.rng.range(2.5, 5),
+        wide: 0,
+        x: 0,
+        y: 0,
       });
     }
-    this.powder = this.instanced(visuals.quad, visuals.powder, low ? 30 : 64, false);
+    this.powder = this.instanced(visuals.quad, visuals.powder, low ? 9 : 26, false);
     this.powder.renderOrder = 7;
-    this.debris = this.instanced(visuals.boulder, this.ctx.render.materials.rock(), 7);
+    this.debris = this.instanced(low ? visuals.pebble : visuals.boulder, this.ctx.render.materials.rock(), 7);
     for (let i = 0; i < 7; i++) {
       this.boulders.push({ x: 0, z: 0, y: 0, vy: 0, v: 0, r: this.rng.range(0.35, 0.85), at: AVALANCHE.warning + 0.5 + i * 0.85, angle: 0 });
       hideInstance(this.debris, i);
@@ -121,17 +130,30 @@ export class AvalancheChase extends SetPiece {
     this.danger = this.passed ? this.danger * 0.96 : clamp(1 - gap / 60, 0.35, 1);
     this.ctx.render.addCameraShake((this.passed ? 0.03 : 0.035 + 0.09 * clamp(1 - gap / 45, 0, 1)) * Math.min(1, dt * 60) * over);
 
+    this.beat++;
     const swell = clamp(this.time / AVALANCHE.warning, 0.2, 1);
     for (let i = 0; i < this.lumps.length; i++) {
       const l = this.lumps[i];
       const z = front - l.lag;
-      let x = this.centre(z) + l.u * AVALANCHE.halfWidth;
-      // The wall parts round the outcrops.
-      if (Math.abs(z - safeZ - 3) < 7 && Math.abs(x - safeX) < 7) x = safeX + Math.sign(x - safeX || 1) * 7.4;
+      // The ground under each is looked up every third frame: the wall moves a metre in that time.
+      if ((i + this.beat) % 3 === 0 || this.beat < 2) {
+        l.x = this.centre(z) + l.u * AVALANCHE.halfWidth;
+        // The wall parts round the outcrops.
+        if (Math.abs(z - safeZ - 3) < 7 && Math.abs(l.x - safeX) < 7) l.x = safeX + Math.sign(l.x - safeX || 1) * 7.4;
+        l.y = this.ground(l.x, z);
+      }
+      const { x, y } = l;
       const churn = Math.sin(this.time * l.k + i * 1.7);
       const r = l.r * swell * over * (1 + churn * 0.16);
-      this.q.setFromEuler(this.e.set(this.time * l.k, i, this.time * 0.6));
-      this.m.compose(this.p.set(x, this.ground(x, z) + r * 0.5 + Math.max(0, churn) * 0.9 + (11 - l.lag) * 0.07, z), this.q, this.s.setScalar(Math.max(0.001, r)));
+      const size = Math.max(0.001, r);
+      if (l.wide) {
+        // The masses heave and lean forward; the small stuff tumbles down their face.
+        this.q.setFromEuler(this.e.set(0.35 + churn * 0.25, i * 2.4, 0));
+        this.m.compose(this.p.set(x, y + r * 0.25, z), this.q, this.s.set(size * l.wide, size, size * l.wide));
+      } else {
+        this.q.setFromEuler(this.e.set(this.time * l.k, i, this.time * 0.6));
+        this.m.compose(this.p.set(x, y + r * 0.5 + Math.max(0, churn) * 1.5, z), this.q, this.s.setScalar(size));
+      }
       this.snow.setMatrixAt(i, this.m);
     }
     this.snow.instanceMatrix.needsUpdate = true;
@@ -151,12 +173,20 @@ export class AvalancheChase extends SetPiece {
     this.showBeacon();
 
     this.puffIn -= dt;
-    if (this.puffIn <= 0 && this.time > AVALANCHE.warning) {
+    if (this.puffIn <= 0 && over > 0.2) {
+      // The front boils: a cloud and flying lumps at a new place along it each time.
+      this.puffIn = 0.16;
+      const at = front + this.rng.range(0, 3);
+      const along = this.centre(at) + this.rng.range(-0.8, 0.8) * AVALANCHE.halfWidth;
+      if (!this.sheltered(hero.x, hero.z) || Math.abs(along - hero.x) > 5) {
+        this.puff('avalanchePowder', along, this.ground(along, at) + 1.5, at, this.low ? 5 : 9, 4.4 * swell);
+        if (this.rng.chance(0.4)) this.puff('avalancheDebris', along, this.ground(along, at) + 1, at, 6, 1.6);
+      }
+      if (this.time < AVALANCHE.warning) return front > safeZ + 46;
       // Spindrift blown ahead of the wall whips past the hero.
-      this.puffIn = 0.14;
       const x = hero.x + this.rng.range(-7, 7);
       const z = Math.min(front + 6, hero.z + 4);
-      this.puff('snowPuff', x, this.ground(x, z) + this.rng.range(0.5, 2.5), z, 7, 2);
+      this.puff('snowPuff', x, this.ground(x, z) + this.rng.range(0.5, 2.5), z, 4, 2);
     }
 
     if (!this.passed && front >= hero.z - 0.5) {

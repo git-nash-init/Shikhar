@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DODGE, MOVE, PITCH_MAX, PITCH_MIN, SprintGate, angleDelta, approach, clampPitch, fall, gradeFactor, jumpVelocity, shouldSlide, slopeAngle, wadeFactor, type Axis,
+  DODGE, MOVE, PITCH_MAX, PITCH_MIN, Pacer, SprintGate, angleDelta, approach, clampPitch, fall, gradeFactor, jumpVelocity, shouldSlide, slopeAngle, wadeFactor, type Axis,
 } from '../../src/player/movement';
 
 const rad = (degrees: number) => (degrees * Math.PI) / 180;
@@ -116,5 +116,26 @@ describe('camera and angles', () => {
 
   it('gives the roll about 0.4 s of safety', () => {
     expect(DODGE.invulnTo - DODGE.invulnFrom).toBeCloseTo(0.4, 5);
+  });
+});
+
+describe('pace', () => {
+  it('crosses a stage in about a minute', () => {
+    expect(400 / MOVE.walkSpeed).toBeGreaterThan(50);
+    expect(400 / MOVE.walkSpeed).toBeLessThan(66);
+  });
+
+  it('sprints by itself on a steady run and keeps stamina in hand', () => {
+    const pacer = new Pacer();
+    let on = false;
+    for (let i = 0; i < 15; i++) on = pacer.update(1 / 30, true, 1);
+    expect(on).toBe(false);
+    for (let i = 0; i < 10; i++) on = pacer.update(1 / 30, true, 1);
+    expect(on).toBe(true);
+    expect(pacer.update(1 / 30, true, 0.5)).toBe(true);
+    expect(pacer.update(1 / 30, true, 0.44)).toBe(false);
+    expect(pacer.update(1 / 30, true, 0.7)).toBe(false);
+    expect(pacer.update(1 / 30, true, 0.9)).toBe(true);
+    expect(pacer.update(1 / 30, false, 1)).toBe(false);
   });
 });

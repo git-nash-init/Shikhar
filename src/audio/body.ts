@@ -6,7 +6,7 @@ import type { CreatureKind } from '../core/types';
 import { Loop } from './loops';
 import type { Mixer } from './mixer';
 import type { AnySfxId } from './sfx';
-import { breathing, heartInterval, IMPACT_DELAY, strikeSwell } from './tension';
+import { breathing, heartInterval, impactDelay, strikeSwell } from './tension';
 
 export interface BodyState {
   lowHealth: number;
@@ -29,11 +29,12 @@ export class Body {
   tension = 0;
 
   /** A creature has begun its wind-up. */
-  strike(kind: CreatureKind): void {
+  strike(kind: CreatureKind, phase = 0): void {
+    const delay = impactDelay(kind, phase);
     // A second attacker must not reset the swell of a blow about to land.
-    if (this.strikeAge >= 0 && this.strikeDelay - this.strikeAge > 0 && this.strikeDelay - this.strikeAge < IMPACT_DELAY[kind]) return;
+    if (this.strikeAge >= 0 && this.strikeDelay - this.strikeAge > 0 && this.strikeDelay - this.strikeAge < delay) return;
     this.strikeAge = 0;
-    this.strikeDelay = IMPACT_DELAY[kind];
+    this.strikeDelay = delay;
   }
 
   update(state: BodyState, dt: number, emit: (id: AnySfxId, volume: number) => void): void {
@@ -75,34 +76,25 @@ export class Body {
 
 /** The continuous part: a dread drone under a hunter, and thin wind in the cold. */
 export class BodyLoops {
-  private readonly loops: Loop[];
-  private phase = 0;
+  private readonly dread: Loop;
+  private readonly cold: Loop;
 
   constructor(
-    private mixer: Mixer,
+    mixer: Mixer,
     rand: () => number = Math.random,
   ) {
-    const { ac, bank } = mixer;
-    this.loops = [
-      new Loop(ac, mixer.stinger, { wave: 'sawtooth', pitch: 73.4, type: 'bandpass', freq: 300, q: 1 }, rand),
-      new Loop(ac, mixer.stinger, { wave: 'sawtooth', pitch: 77.8, type: 'bandpass', freq: 420, q: 1.2 }, rand),
-      new Loop(ac, mixer.stinger, { buffer: bank.white, type: 'bandpass', freq: 1800, q: 7 }, rand),
-      new Loop(ac, mixer.body, { buffer: bank.white, type: 'bandpass', freq: 2500, q: 9 }, rand),
-    ];
+    this.dread = new Loop(mixer.ac, mixer.over, () => mixer.store.loop('dread'), rand);
+    this.cold = new Loop(mixer.ac, mixer.over, () => mixer.store.loop('cold'), rand);
   }
 
-  update(tension: number, cold: number, dt: number, rate = 1, when = this.mixer.ac.currentTime): void {
-    // The drone throbs, faster as the danger closes.
-    this.phase += dt * (1.2 + 5 * tension);
-    const throb = 0.7 + 0.3 * Math.sin(this.phase * Math.PI * 2);
-    const level = Math.pow(tension, 1.4);
-    this.loops[0].set(level * 0.3 * throb, 300 + 500 * tension, rate, when, 0.08);
-    this.loops[1].set(level * 0.22 * throb, 420 + 800 * tension, rate, when, 0.08);
-    this.loops[2].set(Math.pow(tension, 2.2) * 0.26, 1500 + 1500 * tension, rate, when, 0.08);
-    this.loops[3].set(cold * 0.22 * (0.75 + 0.25 * Math.sin(this.phase * 0.9)), 2300 + 500 * Math.sin(this.phase * 0.37), rate, when, 0.3);
+  /** The drone throbs faster, and rises, as the danger closes. */
+  update(tension: number, cold: number, rate = 1, when?: number): void {
+    this.dread.set(0.75 * Math.pow(tension, 1.4), rate * (0.85 + 0.35 * tension), when, 0.12);
+    this.cold.set(cold, rate, when, 0.3);
   }
 
   stop(): void {
-    for (const loop of this.loops) loop.stop(0.3);
+    this.dread.stop(0.3);
+    this.cold.stop(0.3);
   }
 }

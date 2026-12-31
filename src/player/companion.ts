@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { clamp, damp } from '../core/noise';
 import type { GameContext } from '../core/types';
 import { DogRig } from './dogRig';
-import { FigureMaterials, detailFor } from './figure';
+import { Pace, bodyRate, faceRate, inView } from './attention';
+import { FigureMaterials, gradeFor } from './figure';
 import { angleDelta, dampAngle } from './movement';
 
 const NEAR = 2.3;
@@ -21,6 +22,7 @@ export class Companion {
   private moving = false;
   private still = 0;
   private face = new THREE.Vector3();
+  private pace = new Pace(0.4);
 
   constructor(private ctx: GameContext, private materials: () => FigureMaterials) {}
 
@@ -30,7 +32,7 @@ export class Companion {
 
   show(hero: THREE.Vector3, facing: number): void {
     this.hide();
-    this.rig = new DogRig(this.materials(), detailFor(this.ctx, false));
+    this.rig = new DogRig(this.materials(), gradeFor(this.ctx, 'dog'));
     this.rig.ground = this.ground;
     this.warp(hero, facing);
     this.ctx.render.scene.add(this.rig.object);
@@ -51,9 +53,16 @@ export class Companion {
     this.rig = null;
   }
 
-  update(dt: number, hero: THREE.Vector3, heroVelocity: THREE.Vector3, facing: number, down: boolean, threat: THREE.Vector3 | null = null): void {
+  update(frame: number, hero: THREE.Vector3, heroVelocity: THREE.Vector3, facing: number, down: boolean, threat: THREE.Vector3 | null = null): void {
     const rig = this.rig;
     if (!rig) return;
+    const { camera, tier } = this.ctx.render;
+    const at = rig.object.position;
+    const distance = camera.position.distanceTo(at);
+    const seen = inView(camera, at.x, at.y + 0.5, at.z, 1);
+    const dt = this.pace.step(frame, bodyRate(tier, distance, seen, this.moving));
+    if (dt < 0) return;
+    rig.faceRate = faceRate({ tier, distance, fov: camera.fov, onScreen: seen, towards: 0, running: true });
     this.face.set(hero.x, hero.y + 1.5, hero.z);
     rig.setGaze(threat ?? (this.speed < 0.25 ? this.face : null));
     rig.setExpression(down ? 'afraid' : threat ? 'angry' : this.speed > 5.5 ? 'strained' : this.speed < 0.25 ? 'joy' : 'calm', down ? 0.6 : 0.9);

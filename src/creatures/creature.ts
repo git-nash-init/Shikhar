@@ -103,7 +103,11 @@ export class Creature implements CreatureInfo {
   distance = 999;
   toHeroX = 0;
   toHeroZ = 1;
+  /** Time saved up for the next thought, for creatures far from the hero. */
   lodTime = 0;
+  /** Where scenery and ground were last checked. */
+  settledX = NaN;
+  settledZ = NaN;
   /** Debug tools hold a creature in one pose. */
   hold = false;
   removed = false;
@@ -131,6 +135,8 @@ export class Creature implements CreatureInfo {
     this.side = this.rng.chance(0.5) ? 1 : -1;
     this.timer = this.rng.range(0.5, 4);
     this.age = this.rng.range(0, 20);
+    // Far creatures do not all think in the same frame.
+    this.lodTime = (id % 3) * 0.033;
     if (kind === 'guardian') this.state = 'dormant';
   }
 

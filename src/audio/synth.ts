@@ -1,8 +1,10 @@
 /**
- * Small building blocks for generated sound. Everything works on a BaseAudioContext,
- * so the live game and the offline measurement render use exactly the same code.
+ * Small building blocks for generated sound, used only to render buffers ahead of
+ * time on an OfflineAudioContext; nothing here runs while the sound plays.
  * Every source gets an envelope that starts and ends at zero, so nothing clicks.
  */
+
+import { fillNoise, type NoiseKind } from './dsp';
 
 export type NoiseColor = 'white' | 'pink' | 'brown';
 export type WaveName = 'sine' | 'triangle' | 'square' | 'sawtooth' | 'reed' | 'string';
@@ -17,66 +19,69 @@ export interface Bank {
   string: PeriodicWave;
 }
 
-/** A tiny fixed generator: the noise is the same on every launch. */
-function lehmer(seed: number): () => number {
-  let s = seed % 2147483647 || 1;
-  return () => {
-    s = (s * 48271) % 2147483647;
-    return s / 2147483647;
+const NOISE_SECONDS: Record<NoiseKind, readonly [seconds: number, seed: number]> = { white: [2, 11], pink: [3, 23], brown: [3, 37], crackle: [4, 41] };
+
+export type NoiseSet = Record<NoiseKind, AudioBuffer>;
+
+/** The noise the synths draw on; a buffer may be shared by any number of contexts of the same rate. */
+export function buildNoise(ac: BaseAudioContext): NoiseSet {
+  const rate = ac.sampleRate;
+  const made: Partial<NoiseSet> = {};
+  // Each colour is made when first asked for, so no one job pays for all four.
+  const make = (kind: NoiseKind) => {
+    let buffer = made[kind];
+    if (!buffer) {
+      const [seconds, seed] = NOISE_SECONDS[kind];
+      buffer = made[kind] = ac.createBuffer(1, Math.floor(rate * seconds), rate);
+      fillNoise(buffer.getChannelData(0), kind, rate, seed);
+    }
+    return buffer;
+  };
+  return {
+    get white() {
+      return make('white');
+    },
+    get pink() {
+      return make('pink');
+    },
+    get brown() {
+      return make('brown');
+    },
+    get crackle() {
+      return make('crackle');
+    },
   };
 }
 
-export function buildBank(ac: BaseAudioContext): Bank {
-  const rate = ac.sampleRate;
-  const make = (seconds: number, fill: (data: Float32Array, rand: () => number) => void, seed: number, channels = 1) => {
-    const buffer = ac.createBuffer(channels, Math.floor(rate * seconds), rate);
-    for (let c = 0; c < channels; c++) fill(buffer.getChannelData(c), lehmer(seed + c * 977));
-    return buffer;
-  };
-  const white = make(2, (d, r) => {
-    for (let i = 0; i < d.length; i++) d[i] = r() * 2 - 1;
-  }, 11);
-  const pink = make(3, (d, r) => {
-    let b0 = 0;
-    let b1 = 0;
-    let b2 = 0;
-    for (let i = 0; i < d.length; i++) {
-      const w = r() * 2 - 1;
-      b0 = 0.99765 * b0 + w * 0.099046;
-      b1 = 0.963 * b1 + w * 0.2965164;
-      b2 = 0.57 * b2 + w * 1.0526913;
-      d[i] = (b0 + b1 + b2 + w * 0.1848) * 0.2;
-    }
-  }, 23);
-  const brown = make(3, (d, r) => {
-    let v = 0;
-    for (let i = 0; i < d.length; i++) {
-      v = (v + 0.02 * (r() * 2 - 1)) / 1.02;
-      d[i] = v * 3.5;
-    }
-  }, 37);
-  const crackle = make(4, (d, r) => {
-    let i = 0;
-    while (i < d.length) {
-      i += Math.floor(rate * (0.008 + r() * r() * 0.22));
-      const length = Math.floor(rate * (0.001 + r() * 0.008));
-      const amp = 0.15 + r() * r() * 0.85;
-      for (let k = 0; k < length && i + k < d.length; k++) d[i + k] = (r() * 2 - 1) * amp * (1 - k / length);
-    }
-  }, 41);
-  const wave = (amps: number[]) => {
+/** Noise plus this context's wave tables, which are only made if a sound needs them. */
+export function bankFor(ac: BaseAudioContext, noise: NoiseSet): Bank {
+  const wave = (amps: readonly number[]) => {
     const real = new Float32Array(amps.length + 1);
     const imag = new Float32Array(amps.length + 1);
     for (let i = 0; i < amps.length; i++) imag[i + 1] = amps[i];
     return ac.createPeriodicWave(real, imag);
   };
+  let reed: PeriodicWave | undefined;
+  let string: PeriodicWave | undefined;
   return {
-    white,
-    pink,
-    brown,
-    crackle,
-    reed: wave([1, 0.55, 0.7, 0.45, 0.35, 0.3, 0.18, 0.12, 0.08, 0.06]),
-    string: wave([1, 0.7, 0.55, 0.42, 0.36, 0.3, 0.22, 0.2, 0.15, 0.12, 0.1, 0.08]),
+    get white() {
+      return noise.white;
+    },
+    get pink() {
+      return noise.pink;
+    },
+    get brown() {
+      return noise.brown;
+    },
+    get crackle() {
+      return noise.crackle;
+    },
+    get reed() {
+      return (reed ??= wave([1, 0.55, 0.7, 0.45, 0.35, 0.3, 0.18, 0.12, 0.08, 0.06]));
+    },
+    get string() {
+      return (string ??= wave([1, 0.7, 0.55, 0.42, 0.36, 0.3, 0.22, 0.2, 0.15, 0.12, 0.1, 0.08]));
+    },
   };
 }
 
@@ -142,7 +147,7 @@ export interface ToneSpec extends Envelope {
 }
 
 export interface NoiseSpec extends Envelope {
-  color?: NoiseColor | 'crackle';
+  color?: NoiseKind;
   filter?: FilterSpec;
   filter2?: FilterSpec;
   tremolo?: Tremolo;
@@ -180,13 +185,14 @@ function filterNode(p: Patch, spec: FilterSpec, start: number, stop: number): Bi
   const node = p.ac.createBiquadFilter();
   node.type = spec.type;
   node.Q.value = spec.q ?? 0.8;
-  node.frequency.setValueAtTime(clampFreq(spec.freq * p.pitch), start);
-  if (spec.to !== undefined) node.frequency.exponentialRampToValueAtTime(clampFreq(spec.to * p.pitch), stop);
+  node.frequency.setValueAtTime(clampFreq(spec.freq * p.pitch, p.ac.sampleRate), start);
+  if (spec.to !== undefined) node.frequency.exponentialRampToValueAtTime(clampFreq(spec.to * p.pitch, p.ac.sampleRate), stop);
   return node;
 }
 
-export function clampFreq(f: number): number {
-  return Math.max(20, Math.min(18000, f));
+export function clampFreq(f: number, sampleRate = 44100): number {
+  // Renders run at lower rates: keep under the Nyquist limit of this one.
+  return Math.max(20, Math.min(18000, sampleRate * 0.45, f));
 }
 
 /** Gain stage that wobbles between 1 and 1 - depth. */
@@ -213,9 +219,9 @@ export function tone(p: Patch, s: ToneSpec): void {
   const wave = s.wave ?? 'sine';
   if (wave === 'reed' || wave === 'string') osc.setPeriodicWave(p.bank[wave]);
   else osc.type = wave;
-  osc.frequency.setValueAtTime(clampFreq(s.freq * p.pitch), start);
+  osc.frequency.setValueAtTime(clampFreq(s.freq * p.pitch, p.ac.sampleRate), start);
   if (s.to !== undefined) {
-    osc.frequency.exponentialRampToValueAtTime(clampFreq(s.to * p.pitch), s.glide !== undefined ? start + s.glide : stop);
+    osc.frequency.exponentialRampToValueAtTime(clampFreq(s.to * p.pitch, p.ac.sampleRate), s.glide !== undefined ? start + s.glide : stop);
   }
   if (s.vibrato) {
     const lfo = p.ac.createOscillator();
@@ -362,11 +368,11 @@ export function voiceBox(p: Patch, s: VoiceSpec): void {
   const throat = p.ac.createGain();
   const osc = p.ac.createOscillator();
   osc.type = 'sawtooth';
-  osc.frequency.setValueAtTime(clampFreq(s.freq * p.pitch), start);
+  osc.frequency.setValueAtTime(clampFreq(s.freq * p.pitch, p.ac.sampleRate), start);
   // Rise into the note, then sag: nothing alive holds a pitch.
   const span = stop - start;
-  osc.frequency.exponentialRampToValueAtTime(clampFreq(s.freq * p.pitch * (1.05 + p.rand() * 0.08)), start + span * 0.3);
-  osc.frequency.exponentialRampToValueAtTime(clampFreq((s.to ?? s.freq * 0.8) * p.pitch), stop);
+  osc.frequency.exponentialRampToValueAtTime(clampFreq(s.freq * p.pitch * (1.05 + p.rand() * 0.08), p.ac.sampleRate), start + span * 0.3);
+  osc.frequency.exponentialRampToValueAtTime(clampFreq((s.to ?? s.freq * 0.8) * p.pitch, p.ac.sampleRate), stop);
   const jitter = p.ac.createOscillator();
   jitter.frequency.value = 6 + p.rand() * 9;
   const cents = p.ac.createGain();

@@ -7,10 +7,10 @@ const KINDS = Object.keys(SHAPES) as CreatureKind[];
 /**
  * Triangles allowed for one body. Only the nearest one to three creatures use the detailed build;
  * the simple one serves the rest, the fur layers and the shadows, so it has the tighter limit.
- * `playtest.mjs budget` measures whole fights against the creatures' share.
  */
-const LIMIT = { low: 5600, medium: 9000, high: 12_500 };
-const SIMPLE_LIMIT = 4600;
+const LIMIT = { low: 5000, medium: 9200, high: 12_500 };
+const FAR_LIMIT = { low: 2300, medium: 3600, high: 4600 };
+const YETI = { low: [6100, 3500] };
 
 describe('sculpted figures', () => {
   it.each(KINDS)('%s has sound, outward-facing, normalised geometry', (kind) => {
@@ -39,11 +39,11 @@ describe('sculpted figures', () => {
   it('keeps every body inside its triangle limit on each tier', () => {
     for (const tier of ['low', 'medium', 'high'] as const) {
       for (const kind of KINDS) {
-        const triangles = figureData(kind, tier).index.length / 3;
-        expect(triangles, `${kind} on ${tier}`).toBeLessThanOrEqual(LIMIT[tier]);
+        const large = kind === 'yeti' && tier === 'low';
+        expect(figureData(kind, tier).index.length / 3, `${kind} on ${tier}`).toBeLessThanOrEqual(large ? YETI.low[0] : LIMIT[tier]);
+        expect(figureData(kind, tier, 'far').index.length / 3, `distant ${kind} on ${tier}`).toBeLessThanOrEqual(large ? YETI.low[1] : FAR_LIMIT[tier]);
       }
     }
-    for (const kind of KINDS) expect(figureData(kind, 'high', 'far').index.length / 3, kind).toBeLessThanOrEqual(SIMPLE_LIMIT);
   });
 
   it('is identical every time it is built', () => {

@@ -4,6 +4,7 @@
  * vertex colours, UVs in tile units and bone weights.
  */
 import * as THREE from 'three';
+import { lighten, limitInfluences, shadowIndex, type Figure } from './lighten';
 
 export interface Influence {
   i: [number, number, number, number];
@@ -49,6 +50,22 @@ export interface LoftOptions {
   warp?: (p: THREE.Vector3, angle: number, ring: number) => number | void;
   /** Overrides the ring colour per vertex; return null to keep it. */
   tint?: (p: THREE.Vector3, angle: number, ring: number) => number | null;
+}
+
+/** Runs work that is written in pieces from start to end. */
+export function finish<T>(work: Generator<void, T>): T {
+  for (;;) {
+    const step = work.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** What a figure may cost. */
+export interface Fit {
+  triangles: number;
+  shadow: number;
+  /** Bones per vertex, 2 to 4. */
+  influences: number;
 }
 
 export interface FaceData {
@@ -114,6 +131,9 @@ export class MeshBuilder {
   private idx: number[] = [];
   private sf: number[] = [];
   private tags: number[] = [];
+  private part: number[] = [];
+  private hexes: number[] = [];
+  private parts = 0;
   private inf: Influence = { i: [0, 0, 0, 0], w: [1, 0, 0, 0] };
   /** Vertex and index range that expressions may move. */
   readonly face = { vStart: 0, vEnd: 0, iStart: 0, iEnd: 0 };
@@ -122,6 +142,9 @@ export class MeshBuilder {
   private rough = 0.86;
   private flesh = 0;
   private glow = 0;
+
+  /** While on, parts keep every point when the figure is fitted to its budget (stripes, thin bands). */
+  whole = false;
 
   /** Off for skin: leaves UVs at zero so the cloth bump texture has no effect. */
   bump = true;
@@ -160,6 +183,10 @@ export class MeshBuilder {
     this.idx.push(a, b, c, c, b, d);
   }
 
+  triangle(a: number, b: number, c: number): void {
+    this.idx.push(a, b, c);
+  }
+
   finish(mark: { v: number; i: number }): void {
     this.smooth(mark.v, mark.i);
   }
@@ -179,6 +206,8 @@ export class MeshBuilder {
     this.col.push(color.r * shade, color.g * shade, color.b * shade);
     this.sf.push(this.rough, this.flesh, this.glow);
     this.tags.push(this.tag);
+    this.part.push(-1);
+    this.hexes.push(hex);
     if (this.bump) this.uv.push(u, v);
     else this.uv.push(0, 0);
     const inf = this.inf;
@@ -199,6 +228,8 @@ export class MeshBuilder {
 
   /** Smooth normals across coincident vertices (colour cuts, UV seams). */
   private smooth(vStart: number, iStart: number): void {
+    this.parts++;
+    if (!this.whole) for (let i = vStart; i < this.part.length; i++) this.part[i] = this.parts;
     const weld = weldMap(this.pos, vStart, this.pos.length / 3, this.tags);
     smoothNormals(this.pos, this.nor, this.idx, vStart, iStart, this.idx.length, weld);
   }
@@ -405,12 +436,53 @@ export class MeshBuilder {
   }
 
   /**
+   * One layer of a coat or a head of hair: a row of `locks` side by side, each full
+   * in the middle and coming to a point, with dark valleys between them. `at` gives
+   * a point for column `u` (0..1 along the row) and `v` (0 root, 1 end); `ridge` is 1
+   * along the middle of a lock and 0 in the valley beside it. Eight triangles a lock,
+   * and layers overlap like shingles, so it reads as thick from any side.
+   */
+  shag(locks: number, skin: Skin, at: (u: number, v: number, ridge: number, lock: number) => { p: Vec; n: Vec; hex: number; shade: number }): void {
+    const columns = locks * 2 + 1;
+    const start = this.pos.length / 3;
+    const q = new THREE.Vector3(), n = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    for (let v = 0; v < 3; v++) for (let k = 0; k < columns; k++) {
+      const ridge = k % 2, lock = k >> 1;
+      const made = at(k / (columns - 1), v / 2, ridge, lock);
+      const i = this.vertex(made.p[0], made.p[1], made.p[2], made.hex, made.shade, 0, 0, skin);
+      this.nor[i * 3] = made.n[0];
+      this.nor[i * 3 + 1] = made.n[1];
+      this.nor[i * 3 + 2] = made.n[2];
+    }
+    const { pos, nor } = this;
+    for (let v = 0; v < 2; v++) for (let k = 0; k < columns - 1; k++) {
+      const o = start + v * columns + k;
+      // Whichever way the row runs, the outside is the side its normals point to.
+      a.fromArray(pos, o * 3);
+      b.fromArray(pos, (o + columns) * 3).sub(a);
+      c.fromArray(pos, (o + 1) * 3).sub(a);
+      n.fromArray(nor, o * 3);
+      const out = q.crossVectors(b, c).dot(n) >= 0;
+      if (out) this.idx.push(o, o + columns, o + 1, o + 1, o + columns, o + columns + 1);
+      else this.idx.push(o, o + 1, o + columns, o + 1, o + columns + 1, o + columns);
+    }
+    // Round each lock a little: normals lean away from its middle.
+    for (let v = 1; v < 3; v++) for (let k = 0; k < columns; k += 2) {
+      const o = start + v * columns + k;
+      n.fromArray(nor, o * 3).multiplyScalar(1);
+      n.y -= 0.12 * v;
+      n.normalize().toArray(nor, o * 3);
+    }
+  }
+
+  /**
    * Darkens what other body parts hide from the sky: every vertex is tested against
    * a handful of capsules standing in for limbs, trunk, head and pack.
    */
-  occlude(capsules: readonly { a: Vec; b: Vec; r: number }[], strength = 1): void {
+  *occlude(capsules: readonly { a: Vec; b: Vec; r: number }[], strength = 1): Generator<void, void> {
     const { pos, nor, col } = this;
     for (let i = 0; i < pos.length; i += 3) {
+      if (i % 6000 === 5997) yield;
       let open = 0.86 + 0.14 * nor[i + 1];
       for (const { a, b, r } of capsules) {
         const bx = b[0] - a[0], by = b[1] - a[1], bz = b[2] - a[2];
@@ -437,8 +509,32 @@ export class MeshBuilder {
     return { vStart, pos, nor: new Float32Array(this.nor.slice(vStart * 3, vEnd * 3)), idx: this.idx.slice(iStart, iEnd).map((i) => i - vStart), tags, weld: weldMap(pos, 0, tags.length, tags) };
   }
 
+  /** Fits the finished figure to a triangle budget and gives it its shadow. Call last. */
+  *fit(fit: Fit, fine?: (x: number, y: number, z: number) => number): Generator<void, void> {
+    const f: Figure = { pos: this.pos, nor: this.nor, col: this.col, uv: this.uv, si: this.si, sw: this.sw, sf: this.sf, idx: this.idx, part: this.part, hex: this.hexes, faceEnd: this.face.vEnd };
+    yield* lighten(f, fit.triangles, fine);
+    if (fit.influences < 4) limitInfluences(f.si, f.sw, fit.influences);
+    this.pos = f.pos;
+    this.nor = f.nor;
+    this.col = f.col;
+    this.uv = f.uv;
+    this.si = f.si;
+    this.sw = f.sw;
+    this.sf = f.sf;
+    this.idx = f.idx;
+    yield;
+    this.shadow = shadowIndex(f, fit.shadow);
+  }
+  private shadow: number[] = [];
+
+  /** The shadow's triangles follow the visible ones in the index; the draw range picks. */
   build(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
+    const visible = this.idx.length;
+    if (this.shadow.length > 0) {
+      g.setDrawRange(0, visible);
+      g.userData.shadow = { start: visible, count: this.shadow.length };
+    }
     g.setAttribute('figure', new THREE.Float32BufferAttribute(this.sf, 3));
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
@@ -446,7 +542,7 @@ export class MeshBuilder {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(this.si, 4));
     g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(this.sw, 4));
-    g.setIndex(this.idx);
+    g.setIndex(this.shadow.length > 0 ? this.idx.concat(this.shadow) : this.idx);
     return g;
   }
 

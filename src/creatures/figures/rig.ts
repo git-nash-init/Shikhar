@@ -2,13 +2,17 @@
 import * as THREE from 'three';
 import type { FigureData } from './sculpt';
 
-/** Slot 0 is not a joint: its matrix carries flash, dissolve, eye glow, seam glow, shells and snow to the shader. */
+/**
+ * Joint matrices in one flat array, relative to the body and written by `Rig.apply`. There are no bone
+ * objects: twenty-five of them per body, pooled or not, would be walked by the scene on every frame.
+ * Slot 0 is not a joint: it carries flash, dissolve, eye glow, seam glow, shells and snow to the shader.
+ */
 class EffectSkeleton extends THREE.Skeleton {
   readonly fx = new Float32Array(8);
   override update(): void {
-    super.update();
     const m = this.boneMatrices as Float32Array | null;
     if (m) m.set(this.fx, 0);
+    if (this.boneTexture) this.boneTexture.needsUpdate = true;
   }
 }
 
@@ -72,7 +76,6 @@ const wrap = (a: number) => (a > Math.PI ? a - Math.PI * 2 : a < -Math.PI ? a + 
 
 export class Rig {
   readonly mesh: THREE.SkinnedMesh;
-  readonly bones: THREE.Bone[] = [];
   /** Current and target joint angles, xyz per joint. */
   readonly now: Float32Array;
   readonly goal: Float32Array;
@@ -89,6 +92,9 @@ export class Rig {
   coat: THREE.SkinnedMesh | null = null;
   readonly legs: Leg[] = [];
   private readonly rest: Float32Array;
+  /** Parent of each joint, and its place in the body: rotation (9) and position (3) per joint. */
+  private readonly parents: Int8Array;
+  private readonly placed: Float32Array;
   private readonly skeleton: EffectSkeleton;
   private legY = 0;
   private legZ = 0;
@@ -101,38 +107,33 @@ export class Rig {
     this.rest = new Float32Array(n * 3);
     this.mesh = new THREE.SkinnedMesh(geometry, material);
     this.mesh.rotation.order = 'YXZ';
-    const inverses: THREE.Matrix4[] = [new THREE.Matrix4()];
-    const holder = new THREE.Bone();
-    const list: THREE.Bone[] = [holder];
+    this.parents = new Int8Array(n);
+    this.placed = new Float32Array(n * 12);
     const byName = new Map<string, number>();
     data.joints.forEach((joint, i) => {
       byName.set(joint.name, i);
-      const bone = new THREE.Bone();
       const parent = joint.parent === null ? -1 : (byName.get(joint.parent) ?? -1);
       const p = parent >= 0 ? data.joints[parent].at : ([0, 0, 0] as const);
-      bone.position.set(joint.at[0] - p[0], joint.at[1] - p[1], joint.at[2] - p[2]);
-      this.rest.set([bone.position.x, bone.position.y, bone.position.z], i * 3);
-      (parent >= 0 ? this.bones[parent] : this.mesh).add(bone);
-      this.bones.push(bone);
-      list.push(bone);
-      inverses.push(new THREE.Matrix4().makeTranslation(-joint.at[0], -joint.at[1], -joint.at[2]));
+      this.parents[i] = parent;
+      this.rest.set([joint.at[0] - p[0], joint.at[1] - p[1], joint.at[2] - p[2]], i * 3);
     });
-    this.skeleton = new EffectSkeleton(list, inverses);
+    const slots = Array.from({ length: n + 1 }, () => new THREE.Bone());
+    this.skeleton = new EffectSkeleton(slots, slots.map(() => new THREE.Matrix4()));
     this.fx = this.skeleton.fx;
+    // The joints are relative to the body, so it can be moved without posing it again.
+    this.mesh.bindMode = THREE.DetachedBindMode;
     this.mesh.bind(this.skeleton, new THREE.Matrix4());
+    this.pose();
     // A fixed, generous bound: computing it from the posed vertices would be slow.
     const s = geometry.boundingSphere as THREE.Sphere;
     this.mesh.boundingSphere = new THREE.Sphere(s.center.clone(), s.radius * 1.5 + 0.4);
   }
 
-  /** Puts a coat over the body, or takes it off. The geometry is shared between bodies of a kind. */
-  wear(geometry: THREE.InstancedBufferGeometry | null): void {
-    if (!geometry) {
-      if (this.coat) this.coat.visible = false;
-      return;
-    }
+  /** Puts a coat over the body. The geometry is shared between bodies of a kind. */
+  wear(geometry: THREE.InstancedBufferGeometry): void {
     if (!this.coat) {
       const coat = new THREE.SkinnedMesh(geometry, this.mesh.material);
+      coat.bindMode = THREE.DetachedBindMode;
       coat.bind(this.skeleton, new THREE.Matrix4());
       coat.receiveShadow = this.mesh.receiveShadow;
       coat.name = `${this.mesh.name}:coat`;
@@ -144,6 +145,7 @@ export class Rig {
       coat.onBeforeShadow = () => {
         (coat.geometry as THREE.InstancedBufferGeometry).instanceCount = 1;
       };
+      coat.matrixAutoUpdate = false;
       this.mesh.add(coat);
       this.coat = coat;
     }
@@ -175,6 +177,15 @@ export class Rig {
     };
     this.legs.push(leg);
     return leg;
+  }
+
+  /** Back to the rest pose at once. */
+  clear(): void {
+    this.now.fill(0);
+    this.px = 0;
+    this.py = 0;
+    this.pz = 0;
+    for (const leg of this.legs) leg.air = 0;
   }
 
   clearGoals(): void {
@@ -214,8 +225,75 @@ export class Rig {
     this.py += (this.gy - this.py) * k;
     this.pz += (this.gz - this.pz) * k;
     for (const leg of this.legs) this.solve(leg, k);
-    for (let i = 0; i < this.bones.length; i++) this.bones[i].rotation.set(now[i * 3], now[i * 3 + 1], now[i * 3 + 2]);
-    this.bones[0].position.set(this.rest[0] + this.px, this.rest[1] + this.py, this.rest[2] + this.pz);
+    this.pose();
+  }
+
+  /** Joint angles to joint matrices. */
+  private pose(): void {
+    const { now, rest, parents, placed } = this;
+    const joints = this.data.joints;
+    const out = this.skeleton.boneMatrices as Float32Array;
+    for (let i = 0; i < joints.length; i++) {
+      const x = now[i * 3];
+      const y = now[i * 3 + 1];
+      const z = now[i * 3 + 2];
+      const a = Math.cos(x);
+      const b = Math.sin(x);
+      const c = Math.cos(y);
+      const d = Math.sin(y);
+      const e = Math.cos(z);
+      const f = Math.sin(z);
+      // Rotation in XYZ order, by rows.
+      let r00 = c * e, r01 = -c * f, r02 = d;
+      let r10 = a * f + b * e * d, r11 = a * e - b * f * d, r12 = -b * c;
+      let r20 = b * f - a * e * d, r21 = b * e + a * f * d, r22 = a * c;
+      let tx = rest[i * 3];
+      let ty = rest[i * 3 + 1];
+      let tz = rest[i * 3 + 2];
+      if (i === 0) {
+        tx += this.px;
+        ty += this.py;
+        tz += this.pz;
+      }
+      const parent = parents[i];
+      if (parent >= 0) {
+        const p = parent * 12;
+        const p0 = placed[p], p1 = placed[p + 1], p2 = placed[p + 2];
+        const p3 = placed[p + 3], p4 = placed[p + 4], p5 = placed[p + 5];
+        const p6 = placed[p + 6], p7 = placed[p + 7], p8 = placed[p + 8];
+        const q00 = p0 * r00 + p1 * r10 + p2 * r20, q01 = p0 * r01 + p1 * r11 + p2 * r21, q02 = p0 * r02 + p1 * r12 + p2 * r22;
+        const q10 = p3 * r00 + p4 * r10 + p5 * r20, q11 = p3 * r01 + p4 * r11 + p5 * r21, q12 = p3 * r02 + p4 * r12 + p5 * r22;
+        const q20 = p6 * r00 + p7 * r10 + p8 * r20, q21 = p6 * r01 + p7 * r11 + p8 * r21, q22 = p6 * r02 + p7 * r12 + p8 * r22;
+        r00 = q00; r01 = q01; r02 = q02;
+        r10 = q10; r11 = q11; r12 = q12;
+        r20 = q20; r21 = q21; r22 = q22;
+        const x0 = tx, y0 = ty, z0 = tz;
+        tx = p0 * x0 + p1 * y0 + p2 * z0 + placed[p + 9];
+        ty = p3 * x0 + p4 * y0 + p5 * z0 + placed[p + 10];
+        tz = p6 * x0 + p7 * y0 + p8 * z0 + placed[p + 11];
+      }
+      const o = i * 12;
+      placed[o] = r00; placed[o + 1] = r01; placed[o + 2] = r02;
+      placed[o + 3] = r10; placed[o + 4] = r11; placed[o + 5] = r12;
+      placed[o + 6] = r20; placed[o + 7] = r21; placed[o + 8] = r22;
+      placed[o + 9] = tx; placed[o + 10] = ty; placed[o + 11] = tz;
+      const at = joints[i].at;
+      const m = (i + 1) * 16;
+      out[m] = r00; out[m + 1] = r10; out[m + 2] = r20; out[m + 3] = 0;
+      out[m + 4] = r01; out[m + 5] = r11; out[m + 6] = r21; out[m + 7] = 0;
+      out[m + 8] = r02; out[m + 9] = r12; out[m + 10] = r22; out[m + 11] = 0;
+      out[m + 12] = tx - r00 * at[0] - r01 * at[1] - r02 * at[2];
+      out[m + 13] = ty - r10 * at[0] - r11 * at[1] - r12 * at[2];
+      out[m + 14] = tz - r20 * at[0] - r21 * at[1] - r22 * at[2];
+      out[m + 15] = 1;
+    }
+  }
+
+  /** Where a joint is in the world, for a body that has just been placed. */
+  jointAt(joint: number, target: THREE.Vector3): THREE.Vector3 {
+    const o = joint * 12 + 9;
+    this.mesh.updateMatrix();
+    return target.set(this.placed[o], this.placed[o + 1], this.placed[o + 2]).applyMatrix4(this.mesh.matrix);
   }
 
   /** Where a leg's hip is after the body has bent, in the fore-aft plane. */

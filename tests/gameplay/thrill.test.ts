@@ -326,3 +326,62 @@ describe('set piece fairness', () => {
     expect(r.health).toBeGreaterThan(0);
   });
 });
+
+describe('help against the yeti', () => {
+  it('comes after two defeats in a row, once the third meeting begins', () => {
+    const h = harness();
+    const hints = () => h.log.filter((e) => e.type === 'ui:toast' && (e.payload as { key: string }).key === 'toast.yetiHint').length;
+    for (let meeting = 1; meeting <= 3; meeting++) {
+      h.start();
+      h.ctx.clock.now += 20;
+      h.ctx.events.emit('thrill:cinematic', { kind: 'bossIntro', seconds: 0.1 });
+      expect(hints()).toBe(meeting > 2 ? 1 : 0);
+      h.ctx.clock.now += 5;
+      h.gameplay.damagePlayer(900, 'yeti');
+      h.gameplay.finalizeRun('died');
+    }
+  });
+
+  it('softens the first phase only, and only without upgrades', () => {
+    const hit = (health: number, upgrade: boolean) => {
+      const h = harness();
+      if (upgrade) h.ctx.save.data.upgrades.vitality = 1;
+      h.start();
+      const boss = h.ctx.creatures.spawn('yeti', at(0, 10), { boss: true });
+      (boss as { health: number }).health = health;
+      const before = h.ctx.vitals.health;
+      h.gameplay.damagePlayer(20, 'yeti');
+      return before - h.ctx.vitals.health;
+    };
+    expect(hit(1, false)).toBeCloseTo(15);
+    expect(hit(0.5, false)).toBeCloseTo(20);
+    expect(hit(1, true)).toBeCloseTo(20);
+  });
+});
+
+describe('telegraphs', () => {
+  it('stay up for at least 0.8 s before anything lands', () => {
+    const h = harness({ god: true });
+    const shown: { seconds: number; safe?: boolean }[] = [];
+    const add = WarningMarks.prototype.add;
+    WarningMarks.prototype.add = function (x, y, z, r, seconds, safe) {
+      shown.push({ seconds, safe });
+      add.call(this, x, y, z, r, seconds, safe);
+    };
+    try {
+      for (const seed of [7, 8, 9]) {
+        h.start('route5', seed);
+        for (let z = 6; z < h.gameplay.run!.plan.length - 40; z += 0.4) {
+          h.player.position.set(h.ctx.world.pathCenterX(z), 0, z);
+          h.step(1 / 15, 1 / 15);
+          h.creatures.length = 0;
+        }
+      }
+    } finally {
+      WarningMarks.prototype.add = add;
+    }
+    const threats = shown.filter((m) => !m.safe);
+    expect(threats.length).toBeGreaterThan(5);
+    for (const m of threats) expect(m.seconds).toBeGreaterThanOrEqual(0.8);
+  });
+});

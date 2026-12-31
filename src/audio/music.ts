@@ -1,21 +1,22 @@
 /**
- * Plays the score from theory.ts with synthesised instruments. Each state plays
- * into its own section gain, so a change of state is a cross-fade that begins
- * on a beat of the music already playing.
+ * Plays the score. Every state is a loop baked ahead of time from theory.ts with
+ * the instruments below; a change of state is a cross-fade between two loops that
+ * begins on a beat of the one already playing.
  */
-import { bell, BOWL_PARTIALS, createPatch, noise, tone, type Bank, type Patch } from './synth';
-import { changeTime, composeBar, midiToHz, STYLES, type Instrument, type Note, type ScoreState } from './theory';
+import { barSeconds, MUSIC, type MusicKey } from './bake';
+import type { SoundStore } from './store';
+import { bell, BOWL_PARTIALS, noise, tone, type Patch } from './synth';
+import { changeTime, midiToHz, STYLES, type Instrument, type ScoreState } from './theory';
 
 const FADE = 1.6;
 
 interface Section {
+  key: MusicKey;
   state: ScoreState;
+  source: AudioBufferSourceNode;
   gain: GainNode;
-  bar: number;
-  barStart: number;
-  notes: Note[];
-  cursor: number;
-  beat: number;
+  /** Context time of the first sample. */
+  start: number;
 }
 
 /** Overall level of each instrument. */
@@ -113,25 +114,36 @@ export function playNote(p: Patch, inst: Instrument, midi: number, seconds: numb
   }
 }
 
+const BOSS_KEYS = ['boss0', 'boss1', 'boss2'] as const;
+
+/** The loop for a state; a boss fight has one for each phase. */
+export function musicKey(state: ScoreState, level: number): MusicKey | null {
+  if (state === 'silent') return null;
+  if (state === 'boss') return BOSS_KEYS[Math.max(0, Math.min(2, Math.round(level)))];
+  return state;
+}
+
+/** How far ahead a change is committed to, seconds. */
+const LOOKAHEAD = 0.3;
+
 export class MusicPlayer {
   private section: Section | null = null;
   private wanted: ScoreState = 'silent';
   private level = 0;
-  private retiring: { gain: GainNode; at: number }[] = [];
-  private readonly rand: () => number;
 
   constructor(
     private ac: BaseAudioContext,
-    private bank: Bank,
+    private store: SoundStore,
     private out: AudioNode,
-    private seed = 1,
-  ) {
-    let s = (seed * 16807) % 2147483647 || 1;
-    this.rand = () => (s = (s * 48271) % 2147483647) / 2147483647;
-  }
+  ) {}
 
   get state(): ScoreState {
     return this.wanted;
+  }
+
+  /** The loop now sounding. */
+  get playing(): MusicKey | null {
+    return this.section?.key ?? null;
   }
 
   setState(state: ScoreState): void {
@@ -143,74 +155,70 @@ export class MusicPlayer {
     this.level = level;
   }
 
-  /** Schedules every note that starts before `until` (context time). */
-  advance(until: number): void {
-    const now = this.ac.currentTime;
-    for (let i = this.retiring.length - 1; i >= 0; i--) {
-      if (this.retiring[i].at < now) {
-        this.retiring[i].gain.disconnect();
-        this.retiring.splice(i, 1);
-      }
-    }
-    const playing = this.section?.state ?? 'silent';
-    if (playing !== this.wanted) this.change(now, until);
-    const section = this.section;
-    if (!section) return;
-    // After a stall (tab hidden, long frame) start afresh rather than pile up.
-    if (section.barStart + STYLES[section.state].beatsPerBar * section.beat < now - 0.5) this.startBar(section, now + 0.05);
-    for (;;) {
-      while (section.cursor < section.notes.length) {
-        const note = section.notes[section.cursor];
-        const time = section.barStart + note.beat * section.beat;
-        if (time >= until) return;
-        section.cursor++;
-        const patch = createPatch(this.ac, this.bank, section.gain, Math.max(time, now + 0.005), 1, this.rand);
-        playNote(patch, note.inst, note.midi, note.length * section.beat, note.velocity);
-      }
-      const next = section.barStart + STYLES[section.state].beatsPerBar * section.beat;
-      if (next >= until) return;
-      section.bar++;
-      this.startBar(section, next);
-    }
-  }
-
-  private startBar(section: Section, at: number): void {
-    section.barStart = at;
-    section.notes = composeBar(section.state, section.bar, this.seed, this.level).sort((a, b) => a.beat - b.beat);
-    section.cursor = 0;
-  }
-
-  /** Waits, still playing the old state, until its beat or bar line comes within reach. */
-  private change(now: number, until: number): void {
+  /** Makes any change that is due. The old loop plays on until the new one is ready. */
+  update(): void {
+    const key = musicKey(this.wanted, this.level);
     const old = this.section;
+    if (key === (old?.key ?? null)) return;
+    const buffer = key ? this.store.piece(key) : undefined;
+    if (key && !buffer) return;
+
+    const now = this.ac.currentTime;
     let at = now + 0.05;
+    const samePiece = !!old && this.wanted === old.state;
     if (old) {
-      at = changeTime(now, old.barStart, old.beat, STYLES[old.state].beatsPerBar, URGENT.includes(this.wanted));
-      if (at > until) return;
+      const beat = 60 / STYLES[old.state].bpm;
+      const bar = barSeconds(old.state);
+      const barStart = old.start + Math.floor(Math.max(0, now - old.start) / bar) * bar;
+      at = changeTime(now, barStart, beat, STYLES[old.state].beatsPerBar, !samePiece && URGENT.includes(this.wanted));
+      if (at > now + LOOKAHEAD) return;
       old.gain.gain.cancelScheduledValues(now);
       old.gain.gain.setValueAtTime(old.gain.gain.value, now);
       old.gain.gain.setValueAtTime(old.gain.gain.value, at);
       old.gain.gain.linearRampToValueAtTime(0, at + FADE);
-      this.retiring.push({ gain: old.gain, at: at + FADE + 0.1 });
+      const { source, gain } = old;
+      source.onended = () => {
+        source.disconnect();
+        gain.disconnect();
+      };
+      source.stop(at + FADE + 0.1);
       this.section = null;
     }
-    if (this.wanted === 'silent') return;
+    if (!key || !buffer) return;
+
+    const spec = MUSIC[key];
+    const source = this.ac.createBufferSource();
+    source.buffer = buffer;
+    if (spec.loopBar >= 0) {
+      source.loop = true;
+      // Whole samples, as the loop was folded.
+      source.loopStart = (spec.loopBar * Math.round(barSeconds(spec.state) * spec.rate)) / spec.rate;
+      source.loopEnd = buffer.duration;
+    }
     const gain = this.ac.createGain();
     // Fanfares and falls must land at once; the beds swell in.
     const fade = this.wanted === 'victory' || this.wanted === 'defeat' ? 0.05 : old ? FADE : 0.8;
     gain.gain.value = 0;
     gain.gain.setValueAtTime(0, at);
     gain.gain.linearRampToValueAtTime(STATE_GAIN[this.wanted], at + fade);
+    source.connect(gain);
     gain.connect(this.out);
-    const section: Section = { state: this.wanted, gain, bar: 0, barStart: at, notes: [], cursor: 0, beat: 60 / STYLES[this.wanted].bpm };
-    this.startBar(section, at);
-    this.section = section;
+    // A new phase of the same fight carries on from the same place.
+    const offset = samePiece && old ? (at - old.start) % buffer.duration : 0;
+    source.start(at, offset);
+    this.section = { key, state: this.wanted, source, gain, start: at - offset };
   }
 
   dispose(): void {
-    this.section?.gain.disconnect();
-    for (const r of this.retiring) r.gain.disconnect();
-    this.retiring.length = 0;
+    if (this.section) {
+      try {
+        this.section.source.stop();
+      } catch {
+        /* already stopped */
+      }
+      this.section.source.disconnect();
+      this.section.gain.disconnect();
+    }
     this.section = null;
     this.wanted = 'silent';
   }

@@ -5,11 +5,18 @@
 import { clamp, lerp, smoothstep } from '../core/noise';
 
 export const MOVE = {
-  walkSpeed: 4.8,
-  sprintSpeed: 7.8,
+  /** Full stick: a run that crosses a 400 m stage in about a minute. Less stick walks. */
+  walkSpeed: 6.4,
+  sprintSpeed: 8.6,
   /** Exponential rates (1/s) towards the wanted velocity. */
-  accel: 10,
-  brake: 13,
+  accel: 15,
+  brake: 17,
+  /** How fast the body turns to where the stick points; faster than it gains speed, so the facing leads. */
+  turn: 22,
+  /** Stick travel below this is a resting thumb. The stick itself already has a dead zone. */
+  deadZone: 0.03,
+  /** Stick travel that already gives full speed. */
+  fullPush: 0.85,
   airControl: 2.6,
   slideControl: 2.2,
   gravityUp: 18,
@@ -118,6 +125,32 @@ export class SprintGate {
   reset(): void {
     this.locked = false;
     this.active = false;
+  }
+}
+
+/** Share of stamina above which a steady run becomes a sprint by itself, and below which it eases off. */
+const PACE_ON = 0.85, PACE_OFF = 0.45;
+const PACE_AFTER = 0.7;
+
+/**
+ * The natural pace on an open trail: after a moment of running straight on, the hero
+ * sprints without being asked, and stops well before the stamina a dodge needs is gone.
+ */
+export class Pacer {
+  private steady = 0;
+  private on = false;
+
+  /** `ahead`: full stick, roughly forwards, nothing dangerous near. */
+  update(dt: number, ahead: boolean, stamina: number): boolean {
+    this.steady = ahead ? this.steady + dt : 0;
+    if (!ahead || stamina < PACE_OFF) this.on = false;
+    else if (this.steady > PACE_AFTER && stamina > PACE_ON) this.on = true;
+    return this.on;
+  }
+
+  reset(): void {
+    this.steady = 0;
+    this.on = false;
   }
 }
 

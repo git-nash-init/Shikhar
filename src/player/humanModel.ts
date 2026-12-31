@@ -13,8 +13,8 @@ import {
   creases, jacketKeys, mix2, pleats, sampleKeys, skirtSkin, surfaceZ, torsoSkin,
 } from './bodyModel';
 import { HEAD, onSkin, type FaceSpec } from './faceShape';
-import { addBeard, addEyesAndEars, addFace, addFringe, addHairCap, addLock, addMoustache, collarSkin, endFace, mixHex, shadeHex, type HeadLook } from './headModel';
-import { MeshBuilder, type FaceData, type Influence, type RingY, type Skin, type Vec } from './meshBuilder';
+import { addBeard, addEyesAndEars, addFace, addFringe, addHairCap, addHairLayers, addHairline, addLock, addMoustache, collarSkin, endFace, mixHex, shadeHex, type HeadLook } from './headModel';
+import { MeshBuilder, finish, type FaceData, type Fit, type Influence, type RingY, type Skin, type Vec } from './meshBuilder';
 import { B, getHumanSpec, type HumanId, type HumanSpec } from './skeleton';
 
 export * from './skeleton';
@@ -23,7 +23,8 @@ const DARK = 0x1c2026;
 
 /** A knitted or sewn hat: rings around the skull at a distance, tilted back to front. */
 function hat(m: MeshBuilder, s: FaceSpec, rows: readonly { row: number; out: number; hex: number; shade?: number }[], o: { tilt?: number; rib?: number } = {}): void {
-  const n = m.segs(30, 14);
+  const n = m.segs(30, 16);
+  m.whole = true;
   const mark = m.mark();
   const grid = rows.map(({ row, out, hex, shade }) => Array.from({ length: n + 1 }, (_, i) => {
     const az = i === n ? Math.PI : -Math.PI + (i / n) * Math.PI * 2;
@@ -38,7 +39,11 @@ function hat(m: MeshBuilder, s: FaceSpec, rows: readonly { row: number; out: num
   }
   for (let r = 0; r < grid.length - 1; r++) for (let i = 0; i < n; i++) m.quad(grid[r][i], grid[r + 1][i], grid[r][i + 1], grid[r + 1][i + 1]);
   m.finish(mark);
+  m.whole = false;
 }
+
+/** Where hair ends at the back: short behind the ears, coming to a point at the nape. */
+const nape = (az: number): number => 0.034 * smoothstep(1.5, 2.0, Math.abs(az)) + 0.034 * smoothstep(2.3, 3.0, Math.abs(az));
 
 /** Around the head at one height, for goggles and bands. */
 const around = (s: FaceSpec, row: number, base: number, tilt = 0) => (az: number, out: number): Vec => {
@@ -68,11 +73,11 @@ const lips = (skin: number, tint: number, amount: number) => mixHex(shadeHex(ski
 function look(id: HumanId, skin: number, hair: number): HeadLook {
   const base = { skin, hair, iris: 0x4a2a16, lash: 0.05, blush: 0.55, browArch: 0.0035, browThick: 0.0034 };
   switch (id) {
-    case 'tara': return { ...base, iris: 0x5a3218, lip: lips(skin, 0xb03a3c, 0.55), lash: 0.17, blush: 0.95, browArch: 0.0042, browThick: 0.0031, hairline: (az) => 0.052 - 0.055 * smoothstep(0.7, 1.35, Math.abs(az)) - 0.06 * smoothstep(1.5, 2.2, Math.abs(az)) };
+    case 'tara': return { ...base, iris: 0x5a3218, lip: lips(skin, 0xb03a3c, 0.55), lash: 0.17, blush: 0.95, browArch: 0.0042, browThick: 0.0031, hairline: (az) => 0.052 - 0.055 * smoothstep(0.7, 1.35, Math.abs(az)) - nape(az) };
     case 'dorje': return { ...base, iris: 0x3a2010, lip: lips(skin, 0x8a3a30, 0.42), blush: 0.85, browArch: 0.0018, browThick: 0.0048, stubble: 0.16, hairline: (az) => 0.05 - 0.05 * smoothstep(0.7, 1.3, Math.abs(az)) - 0.07 * smoothstep(1.4, 2.1, Math.abs(az)) };
-    case 'kabir': return { ...base, iris: 0x6a4420, lip: lips(skin, 0x8a3a34, 0.45), blush: 0.35, browArch: 0.0024, browThick: 0.0046, stubble: 0.3, hairline: (az) => 0.054 - 0.05 * smoothstep(0.75, 1.3, Math.abs(az)) - 0.08 * smoothstep(1.4, 2.1, Math.abs(az)) };
-    case 'meher': return { ...base, iris: 0x4e3a1e, lip: lips(skin, 0xa82c44, 0.62), lash: 0.2, blush: 0.7, browArch: 0.0048, browThick: 0.0032, hairline: (az) => 0.056 - 0.055 * smoothstep(0.7, 1.35, Math.abs(az)) - 0.07 * smoothstep(1.5, 2.2, Math.abs(az)) };
-    case 'pema': return { ...base, iris: 0x38200f, lip: lips(skin, 0x9a3c38, 0.5), lash: 0.08, blush: 1.15, browArch: 0.0032, browThick: 0.0028, brow: 0x4a4038, hairline: (az) => 0.058 - 0.05 * smoothstep(0.7, 1.35, Math.abs(az)) - 0.07 * smoothstep(1.5, 2.2, Math.abs(az)) };
+    case 'kabir': return { ...base, iris: 0x6a4420, lip: lips(skin, 0x8a3a34, 0.45), blush: 0.35, browArch: 0.0024, browThick: 0.0046, stubble: 0.3, hairline: (az) => 0.054 - 0.05 * smoothstep(0.75, 1.3, Math.abs(az)) - nape(az) };
+    case 'meher': return { ...base, iris: 0x4e3a1e, lip: lips(skin, 0xa82c44, 0.62), lash: 0.2, blush: 0.7, browArch: 0.0048, browThick: 0.0032, hairline: (az) => 0.056 - 0.055 * smoothstep(0.7, 1.35, Math.abs(az)) - nape(az) };
+    case 'pema': return { ...base, iris: 0x38200f, lip: lips(skin, 0x9a3c38, 0.5), lash: 0.08, blush: 1.15, browArch: 0.0032, browThick: 0.0028, brow: 0x4a4038, hairline: (az) => 0.058 - 0.05 * smoothstep(0.7, 1.35, Math.abs(az)) - nape(az) };
     default: return { ...base, iris: 0x3a2414, lip: lips(skin, 0x8a4038, 0.35), blush: 0.6, browArch: 0.0022, browThick: 0.0046, brow: 0xcfcac0, hairline: (az) => 0.066 - 0.045 * smoothstep(0.6, 1.3, Math.abs(az)) - 0.07 * smoothstep(1.4, 2.1, Math.abs(az)) };
   }
 }
@@ -94,7 +99,7 @@ interface Kit {
   bootCuff: number | null;
 }
 
-function buildClimber(m: MeshBuilder, spec: HumanSpec): void {
+function* buildClimber(m: MeshBuilder, spec: HumanSpec): Generator<void, void> {
   const id = spec.id as CharacterId;
   const pal = getCharacterDef(id).palette;
   const rng = new Rng(17 + id.length * 31);
@@ -116,6 +121,7 @@ function buildClimber(m: MeshBuilder, spec: HumanSpec): void {
     addMoustache(m, spec, shadeHex(pal.hair, 0.95), 0.0044, 0.0255, 0.006);
   }
   endFace(m);
+  yield;
   addEyesAndEars(m, spec, faceLook);
 
   m.surface(kit.puff > 0 ? STUFF.nylon : 0.74);
@@ -123,6 +129,7 @@ function buildClimber(m: MeshBuilder, spec: HumanSpec): void {
   m.surface(STUFF.soft);
   m.ellipsoid([0, 0.915, -0.004], [0.125 * spec.girth, 0.1, 0.1 * spec.girth], kit.trousers, B.hips, { segs: m.segs(14, 8) });
   for (const side of [1, -1] as const) {
+    yield;
     m.surface(kit.puff > 0 ? STUFF.nylon : 0.74);
     addSleeve(m, side, spec, pal.jacket, { baffles: 7, puff: kit.puff * 0.55, cuff: DARK, accent: kit.yoke });
     addHand(m, side, spec, kit.glove, { cuff: kit.cuff, palm: kit.palm });
@@ -131,19 +138,22 @@ function buildClimber(m: MeshBuilder, spec: HumanSpec): void {
   }
   addBelt(m, keys, 1.028, 0.021, shadeHex(DARK, 1.2), 0x33373d, 0.013 + kit.puff * 0.5);
 
+  yield;
   if (id === 'tara') buildTara(m, spec, keys, rng);
   else if (id === 'dorje') buildDorje(m, spec, keys, rng);
   else if (id === 'kabir') buildKabir(m, spec, keys);
   else buildMeher(m, spec, keys, rng);
   void s;
-  m.occlude(shadowShapes(spec, true), 0.9);
+  yield;
+  yield* m.occlude(shadowShapes(spec, true), 0.9);
 }
 
 /** Beanie with a bobble, a long braid, a chunky scarf. */
 function buildTara(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[], rng: Rng): void {
   const pal = getCharacterDef('tara').palette;
   const s = spec.face;
-  addHairCap(m, spec, pal.hair, { line: (az) => 0.05 - 0.052 * smoothstep(0.72, 1.3, Math.abs(az)) - 0.055 * smoothstep(1.5, 2.2, Math.abs(az)), thick: 0.0075, part: 0.12, back: 0.006, below: -0.07 });
+  addHairCap(m, spec, pal.hair, { line: (az) => 0.05 - 0.052 * smoothstep(0.72, 1.3, Math.abs(az)) - nape(az), thick: 0.0075, part: 0.12, back: 0.006, below: -0.07 });
+  addHairLayers(m, spec, pal.hair, [{ row: 0.0, drop: 0.055, lift: 0.0095, open: 2.0, locks: 7, tuck: 0.8, sweep: 0.12 }, { row: 0.05, drop: 0.075, lift: 0.0135, open: 1.3, locks: 10, tuck: 0.5, sweep: 0.12 }], 12);
   // Loose strands framing the face.
   addFringe(m, spec, pal.hair, [
     { a0: 0.12, y0: 0.074, a1: 0.95, y1: 0.02, w: 0.0105, lift: 0.009 }, { a0: 0.2, y0: 0.07, a1: 1.02, y1: -0.004, w: 0.0115, lift: 0.01 }, { a0: 0.92, y0: 0.045, a1: 1.12, y1: -0.05, w: 0.008, lift: 0.009 },
@@ -191,6 +201,7 @@ function buildDorje(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[], rng
   const pal = getCharacterDef('dorje').palette;
   const s = spec.face;
   addHairCap(m, spec, pal.hair, { line: (az) => 0.05 - 0.05 * smoothstep(0.7, 1.25, Math.abs(az)) - 0.07 * smoothstep(1.4, 2.1, Math.abs(az)), thick: 0.006, below: -0.07 });
+  addHairLayers(m, spec, pal.hair, [{ row: 0.0, drop: 0.075, lift: 0.012, open: 1.5, locks: 8 }, { row: 0.04, drop: 0.07, lift: 0.014, open: 1.35, locks: 8 }], 18);
   const felt = 0x8a3323, fur = 0xe2d6bd;
   m.surface(STUFF.cotton);
   hat(m, s, [
@@ -224,7 +235,11 @@ function buildDorje(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[], rng
 function buildKabir(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[]): void {
   const pal = getCharacterDef('kabir').palette;
   const s = spec.face;
-  addHairCap(m, spec, pal.hair, { line: (az) => 0.055 - 0.05 * smoothstep(0.75, 1.25, Math.abs(az)) - 0.075 * smoothstep(1.4, 2.1, Math.abs(az)), thick: 0.0155, ridges: 7, back: 0.006, below: -0.075 });
+  addHairCap(m, spec, pal.hair, { line: (az) => 0.055 - 0.05 * smoothstep(0.75, 1.25, Math.abs(az)) - nape(az), thick: 0.0155, ridges: 7, back: 0.006, below: -0.075 });
+  addHairLayers(m, spec, pal.hair, [
+    { row: -0.006, drop: 0.06, lift: 0.013, open: 1.95, locks: 9, tuck: 0.7 }, { row: 0.034, drop: 0.07, lift: 0.0215, open: 1.25, locks: 11 }, { row: 0.066, drop: 0.065, lift: 0.025, open: 1.0, locks: 11, sweep: 0.12 }, { row: 0.094, drop: 0.055, lift: 0.0265, open: 0.8, locks: 9, sweep: 0.2 },
+  ], 40);
+  addHairline(m, spec, pal.hair, pal.skin, (az) => 0.055 - 0.05 * smoothstep(0.75, 1.25, Math.abs(az)), { count: 22, to: 1.15, rise: 0.026, lift: 0.017, lean: 0.12 }, 41);
   // Thick waves swept up and back.
   const rng = new Rng(77);
   const count = m.detail < 0.5 ? 14 : 30;
@@ -263,7 +278,11 @@ function buildKabir(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[]): vo
 function buildMeher(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[], rng: Rng): void {
   const pal = getCharacterDef('meher').palette;
   const s = spec.face;
-  addHairCap(m, spec, pal.hair, { line: (az) => 0.055 - 0.054 * smoothstep(0.72, 1.3, Math.abs(az)) - 0.06 * smoothstep(1.5, 2.2, Math.abs(az)), thick: 0.0125, part: -0.3, ridges: 13, back: 0.005, below: -0.07 });
+  addHairCap(m, spec, pal.hair, { line: (az) => 0.055 - 0.054 * smoothstep(0.72, 1.3, Math.abs(az)) - nape(az), thick: 0.0125, part: -0.3, ridges: 13, back: 0.005, below: -0.07 });
+  addHairLayers(m, spec, pal.hair, [
+    { row: -0.005, drop: 0.055, lift: 0.0115, open: 2.0, locks: 8, tuck: 0.8, sweep: 0.1 }, { row: 0.04, drop: 0.075, lift: 0.015, open: 1.35, locks: 11, tuck: 0.5, sweep: 0.14 }, { row: 0.112, drop: 0.055, lift: 0.0175, open: 0.55, locks: 10, sweep: 0.15 },
+  ], 52);
+  addHairline(m, spec, pal.hair, pal.skin, (az) => 0.055 - 0.054 * smoothstep(0.72, 1.3, Math.abs(az)), { count: 18, to: 1.1, rise: 0.02, lift: 0.0125, lean: 0.16 }, 53);
   addFringe(m, spec, pal.hair, [
     { a0: -0.3, y0: 0.078, a1: 0.6, y1: 0.05, w: 0.0115, lift: 0.013 }, { a0: -0.26, y0: 0.08, a1: 0.98, y1: 0.042, w: 0.0115, lift: 0.014 }, { a0: -0.15, y0: 0.082, a1: 1.1, y1: -0.012, w: 0.0115, lift: 0.014 },
     { a0: -0.32, y0: 0.082, a1: -0.84, y1: 0.022, w: 0.0125, lift: 0.015 }, { a0: -0.38, y0: 0.085, a1: -1.06, y1: -0.018, w: 0.0125, lift: 0.015 },
@@ -305,7 +324,7 @@ function buildMeher(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[], rng
 
 // ----------------------------------------------------------- camp characters
 
-function buildPema(m: MeshBuilder, spec: HumanSpec): void {
+function* buildPema(m: MeshBuilder, spec: HumanSpec): Generator<void, void> {
   const wine = 0x64203a, blouse = 0xd07a62, shawl = 0x2f7376, skin = 0xbd8461, hair = 0x57493f;
   const s = spec.face;
   const faceLook = look('pema', skin, hair);
@@ -382,7 +401,9 @@ function buildPema(m: MeshBuilder, spec: HumanSpec): void {
   string(m.detail < 0.5 ? 9 : 15, 0.085, 1.515, 0.07, 0.0088, [0xc23b2e, 0x2fa39a, 0xc23b2e, 0xe3b04b]);
   if (m.detail >= 0.5) string(19, 0.1, 1.505, 0.125, 0.0075, [0xc23b2e, 0xc23b2e, 0xe8ddc8]);
   // Hair parted in the middle, two braids pinned across the crown, a knitted band.
-  addHairCap(m, spec, hair, { line: (az) => 0.058 - 0.05 * smoothstep(0.7, 1.3, Math.abs(az)) - 0.065 * smoothstep(1.5, 2.2, Math.abs(az)), thick: 0.009, part: 0, ridges: 15, below: -0.07 });
+  addHairCap(m, spec, hair, { line: (az) => 0.058 - 0.05 * smoothstep(0.7, 1.3, Math.abs(az)) - nape(az), thick: 0.009, part: 0, ridges: 15, below: -0.07 });
+  addHairLayers(m, spec, hair, [{ row: -0.004, drop: 0.05, lift: 0.009, open: 2.0, locks: 8, tuck: 0.8, sweep: 0.12 }, { row: 0.036, drop: 0.07, lift: 0.0125, open: 1.3, locks: 10, tuck: 0.5, sweep: 0.14 }, { row: 0.082, drop: 0.07, lift: 0.0145, open: 0.75, locks: 9, sweep: 0.12 }], 61);
+  addHairline(m, spec, hair, skin, (az) => 0.058 - 0.05 * smoothstep(0.7, 1.3, Math.abs(az)), { count: 16, to: 1.1, rise: 0.022, lift: 0.0105, lean: 0.2 }, 62);
   addFringe(m, spec, hair, [
     { a0: 0.04, y0: 0.09, a1: 0.92, y1: 0.022, w: 0.0125, lift: 0.0125 }, { a0: 0.05, y0: 0.098, a1: 1.12, y1: -0.012, w: 0.0125, lift: 0.0135 },
     { a0: -0.04, y0: 0.09, a1: -0.92, y1: 0.022, w: 0.0125, lift: 0.0125 }, { a0: -0.05, y0: 0.098, a1: -1.12, y1: -0.012, w: 0.0125, lift: 0.0135 },
@@ -402,10 +423,10 @@ function buildPema(m: MeshBuilder, spec: HumanSpec): void {
     m.ellipsoid([0.0795 * side * s.width, HEAD[1] - 0.041, HEAD[2] - 0.004], [0.0052, 0.0075, 0.0052], 0xc8ccd2, B.head, { segs: 6, rows: 4 });
     m.ellipsoid([0.0805 * side * s.width, HEAD[1] - 0.056, HEAD[2] - 0.003], [0.006, 0.0105, 0.006], 0x2fa39a, B.head, { segs: 7, rows: 5 });
   }
-  m.occlude(shadowShapes(spec, false), 0.8);
+  yield* m.occlude(shadowShapes(spec, false), 0.8);
 }
 
-function buildTenzin(m: MeshBuilder, spec: HumanSpec): void {
+function* buildTenzin(m: MeshBuilder, spec: HumanSpec): Generator<void, void> {
   const robe = 0x82211d, under = 0xc9862e, skin = 0xb07a58, white = 0xdcd7cc;
   const faceLook = look('tenzin', skin, 0x8d867e);
   addFace(m, spec, faceLook);
@@ -453,7 +474,7 @@ function buildTenzin(m: MeshBuilder, spec: HumanSpec): void {
   const wrist: Vec[] = [];
   for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2; wrist.push([-spec.shoulder + Math.cos(a) * 0.03, 0.856 - Math.sin(a) * 0.004, -0.008 + Math.sin(a) * 0.035]); }
   addBeads(m, wrist, 0.0078, [0x5a3218], B.handR);
-  m.occlude(shadowShapes(spec, false), 0.8);
+  yield* m.occlude(shadowShapes(spec, false), 0.8);
 }
 
 export interface HumanMesh {
@@ -461,14 +482,25 @@ export interface HumanMesh {
   face: FaceData;
 }
 
-export function buildHuman(id: HumanId, detail: number): HumanMesh {
+/** Head and hands are looked at; packs, trousers and robes can be coarser. */
+const HUMAN_FINE = (x: number, y: number, z: number): number => (y > 1.56 ? (z > 0.045 ? 0.3 : 0.45) : y > 1.5 ? 0.7 : y < 0.9 && y > 0.68 && Math.abs(x) > 0.15 ? 0.6 : 1);
+
+/** The same work in short pieces, so a figure can be made while the game runs. */
+export function* buildHumanSteps(id: HumanId, detail: number, fit?: Fit): Generator<void, HumanMesh> {
   const m = new MeshBuilder(detail);
   const spec = getHumanSpec(id);
-  if (id === 'pema') buildPema(m, spec);
-  else if (id === 'tenzin') buildTenzin(m, spec);
-  else buildClimber(m, spec);
+  if (id === 'pema') yield* buildPema(m, spec);
+  else if (id === 'tenzin') yield* buildTenzin(m, spec);
+  else yield* buildClimber(m, spec);
+  if (fit) {
+    yield;
+    yield* m.fit(fit, HUMAN_FINE);
+  }
+  yield;
   return { geometry: m.build(), face: m.faceData() };
 }
+
+export const buildHuman = (id: HumanId, detail: number, fit?: Fit): HumanMesh => finish(buildHumanSteps(id, detail, fit));
 
 // --------------------------------------------------------------------- props
 

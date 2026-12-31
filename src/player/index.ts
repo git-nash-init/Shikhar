@@ -10,11 +10,12 @@ import { CameraRig, type CameraSubject } from './cameraRig';
 import { Camp } from './camp';
 import { Companion } from './companion';
 import { DogRig } from './dogRig';
-import { FigureMaterials, detailFor } from './figure';
+import { faceRate, type View } from './attention';
+import { FigureMaterials, gradeFor } from './figure';
 import { heroEffort, heroMood, heroWeakness, type Mood, type MoodInput } from './heroMood';
 import { HumanRig } from './humanRig';
 import {
-  ATTACK, DODGE, GRIP_SECONDS, MOVE, SCRAMBLE_ENTER, SLIDE_EXIT, SLIDE_ENTER, SprintGate,
+  ATTACK, DODGE, GRIP_SECONDS, MOVE, SCRAMBLE_ENTER, SLIDE_EXIT, SLIDE_ENTER, Pacer, SprintGate,
   angleDelta, approach, dampAngle, dodgeSpeed, fall, gradeFactor, jumpVelocity, shouldSlide, slopeAngle, wadeFactor, type Axis,
 } from './movement';
 import { Portraits } from './portraits';
@@ -50,6 +51,7 @@ export function createPlayer(ctx: GameContext): PlayerApi {
   let control = false;
 
   const gate = new SprintGate();
+  const pacer = new Pacer();
   let coyote = 0;
   let airTime = 0;
   let jumpBuffer = 0;
@@ -98,7 +100,8 @@ export function createPlayer(ctx: GameContext): PlayerApi {
   const mood: Mood = { id: 'neutral', weight: 0 };
   const senses: MoodInput = { state: 'idle', health: 1, stamina: 1, warmth: 1, threat: Infinity, boss: false, sinceAlert: 99, sinceLunge: 99, windUp: false, triumph: 0, chased: false };
   const watch = new THREE.Vector3();
-  const breathOpts = { count: 1, scale: 0.22, direction: new THREE.Vector3() };
+  const sight: View = { tier: 'low', distance: 5, fov: 56, onScreen: true, towards: -1, running: true };
+  const breathOpts = { count: 3, scale: 1, direction: new THREE.Vector3() };
   const puffOpts = { count: 4, scale: 1 };
 
   const lantern = new THREE.PointLight(0xffa85c, 0, 9, 1.6);
@@ -112,7 +115,7 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     const key = `${id}:${ctx.render.tier}`;
     if (rig && rigKey === key) return;
     rig?.dispose();
-    rig = new HumanRig(id, getMaterials(), detailFor(ctx, true), 'axe');
+    rig = new HumanRig(id, getMaterials(), gradeFor(ctx, 'hero'), 'axe');
     rigKey = key;
     rig.anchor = object;
     rig.ground = heightAt;
@@ -123,6 +126,7 @@ export function createPlayer(ctx: GameContext): PlayerApi {
   function resetMotion(): void {
     velocity.set(0, 0, 0);
     gate.reset();
+    pacer.reset();
     coyote = airTime = jumpBuffer = attackBuffer = dodgeBuffer = 0;
     strikeTime = dodgeTime = -1;
     dodgeCooldown = hurtTime = knock = vaultTime = grace = trail = 0;
@@ -211,13 +215,26 @@ export function createPlayer(ctx: GameContext): PlayerApi {
 
     // Breath shows in the cold, once per breath, at the mouth.
     const out = Math.sin(r.face.breath) > 0.2;
-    if (out && !exhaled && alive && (senses.warmth < 0.7 || ctx.world.surfaceAt(position.x, position.z) === 'snow')) {
+    if (out && !exhaled && alive && ctx.render.tier !== 'low' && (senses.warmth < 0.7 || ctx.world.surfaceAt(position.x, position.z) === 'snow')) {
       r.mouth(puff);
       breathOpts.direction.set(Math.sin(facing), 0.15, Math.cos(facing));
-      breathOpts.scale = 0.16 + r.effort * 0.1;
-      ctx.render.spawnParticles('snowPuff', puff, breathOpts);
+      breathOpts.scale = 0.8 + r.effort * 0.5;
+      ctx.render.spawnParticles('breath', puff, breathOpts);
     }
     exhaled = out;
+  }
+
+  /** On the trail the camera is behind the hero: the face rests unless a directed moment shows it. */
+  function seeFace(r: HumanRig): void {
+    const eye = ctx.render.camera.position;
+    const dx = eye.x - position.x, dz = eye.z - position.z;
+    const flat = Math.hypot(dx, dz) || 1;
+    sight.tier = ctx.render.tier;
+    sight.distance = Math.hypot(flat, eye.y - position.y - 1.6);
+    sight.fov = ctx.render.camera.fov;
+    sight.towards = (dx * Math.sin(facing) + dz * Math.cos(facing)) / flat;
+    sight.running = !camera.directing && deadTime < 0;
+    r.face.rate = faceRate(sight);
   }
 
   function footfall(): void {
@@ -228,11 +245,13 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     ctx.events.emit('player:step', { surface, sprint });
     const side = rig && rig.phase < 0.5 ? 1 : -1;
     puff.set(position.x + Math.cos(facing) * 0.1 * side, position.y + 0.05 + depth, position.z - Math.sin(facing) * 0.1 * side);
-    puffOpts.count = sprint ? 5 : 3;
-    puffOpts.scale = sprint ? 0.65 : 0.4;
+    // On phones a step raises a wisp when it shows (snow, water, a sprint) and nothing otherwise.
+    const low = ctx.render.tier === 'low';
+    puffOpts.count = surface === 'water' ? (sprint ? 5 : 3) : low ? 2 : sprint ? 5 : 3;
+    puffOpts.scale = surface === 'water' ? (sprint ? 0.65 : 0.4) : sprint ? 1.15 : 0.8;
     if (surface === 'water') ctx.render.spawnParticles('splash', puff, puffOpts);
-    else if (surface === 'snow') ctx.render.spawnParticles('snowPuff', puff, puffOpts);
-    else if (surface === 'dirt' || (sprint && (surface === 'grass' || surface === 'rock' || surface === 'stone'))) ctx.render.spawnParticles('dust', puff, puffOpts);
+    else if (surface === 'snow') ctx.render.spawnParticles('footSnow', puff, puffOpts);
+    else if ((surface === 'dirt' && !low) || (sprint && (surface === 'dirt' || surface === 'grass' || surface === 'rock' || surface === 'stone'))) ctx.render.spawnParticles('footDust', puff, puffOpts);
   }
 
   function landed(impact: number): void {
@@ -244,9 +263,11 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     const depth = ctx.world.waterDepthAt(position.x, position.z);
     const surface = ctx.world.surfaceAt(position.x, position.z);
     puff.set(position.x, position.y + 0.06 + depth, position.z);
-    puffOpts.count = Math.round(clamp(impact * 1.6, 6, 22));
+    const most = ctx.render.tier === 'low' ? 8 : 22;
+    puffOpts.count = Math.round(clamp(impact * 1.6, 5, most));
     puffOpts.scale = clamp(impact / 9, 0.6, 1.5);
-    ctx.render.spawnParticles(depth > 0.04 || surface === 'water' ? 'splash' : surface === 'snow' || surface === 'ice' ? 'snowPuff' : 'dust', puff, puffOpts);
+    const wet = depth > 0.04 || surface === 'water';
+    ctx.render.spawnParticles(wet ? 'splash' : surface === 'snow' || surface === 'ice' ? 'snowPuff' : 'landingDust', puff, puffOpts);
   }
 
   /** Turns a strike towards the closest creature in front, so taps on a phone connect. */
@@ -333,11 +354,12 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     let ix = active ? input.moveX : 0;
     let iy = active ? input.moveY : 0;
     let push = Math.hypot(ix, iy);
-    if (push < 0.08) ix = iy = push = 0;
-    else if (push > 1) {
-      ix /= push;
-      iy /= push;
-      push = 1;
+    if (push < MOVE.deadZone) ix = iy = push = 0;
+    else {
+      const full = Math.min(1, push / MOVE.fullPush) / push;
+      ix *= full;
+      iy *= full;
+      push *= full;
     }
     // Camera space to world: ahead is (sin, cos), screen right is (-cos, sin).
     const s = Math.sin(camera.yaw), c = Math.cos(camera.yaw);
@@ -366,7 +388,8 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     if (sliding && !wasSliding) strikeTime = -1;
     const scrambling = grounded && !sliding && uphill && dodgeTime < 0 && rise > Math.tan(SCRAMBLE_ENTER);
 
-    const wantsSprint = input.sprint && active && push > 0.5 && grounded && !sliding && !scrambling && strikeTime < 0 && dodgeTime < 0 && depth < 0.6;
+    const steady = pacer.update(dt, active && push > 0.95 && iy > 0.7 && !threat, ctx.vitals.stamina / Math.max(1, ctx.vitals.maxStamina));
+    const wantsSprint = (input.sprint || steady) && active && push > 0.5 && grounded && !sliding && !scrambling && strikeTime < 0 && dodgeTime < 0 && depth < 0.6;
     // In the air the gate keeps its state, so a jump does not break a sprint.
     const sprinting = grounded ? gate.update(wantsSprint, ctx.vitals.stamina) : gate.active && push > 0.5;
 
@@ -501,7 +524,7 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     if (dodgeTime >= 0) facing = dampAngle(facing, dodgeYaw, 26, dt);
     else if (strikeTime >= 0) facing = dampAngle(facing, attackYaw, 22, dt);
     else if (sliding) facing = dampAngle(facing, Math.atan2(velocity.x, velocity.z), 6, dt);
-    else if (push > 0 && knock <= 0) facing = dampAngle(facing, wishYaw, grounded ? 12 : 4, dt);
+    else if (push > 0 && knock <= 0) facing = dampAngle(facing, wishYaw, grounded ? MOVE.turn : 6, dt);
 
     // ---- state
     if (deadTime >= 0) state = 'dead';
@@ -573,6 +596,7 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     else r.setClip('idle', 0.2);
 
     feel(r, dt, sprinting);
+    seeFace(r);
     r.update(dt);
     object.rotation.y = facing;
 
@@ -675,7 +699,9 @@ export function createPlayer(ctx: GameContext): PlayerApi {
       companion.hide();
       buildRig(characterId);
       position.copy(at);
-      facing = lastYaw = 0;
+      // Looking down the trail.
+      const { world } = ctx;
+      facing = lastYaw = Math.atan2(world.pathCenterX(at.z + 16) - at.x, 16);
       state = 'idle';
       resetMotion();
       object.rotation.set(0, 0, 0);
@@ -733,8 +759,7 @@ export function createPlayer(ctx: GameContext): PlayerApi {
       return portraits.get(id, opts);
     },
     createRig(id: CharacterId | NpcId): CharacterRig {
-      const detail = detailFor(ctx, false);
-      const made: HumanRig | DogRig = id === 'sheru' ? new DogRig(getMaterials(), detail) : new HumanRig(id, getMaterials(), detail, 'none');
+      const made: HumanRig | DogRig = id === 'sheru' ? new DogRig(getMaterials(), gradeFor(ctx, 'dog')) : new HumanRig(id, getMaterials(), gradeFor(ctx, 'company'), 'none');
       const dispose = made.dispose.bind(made);
       made.dispose = () => {
         extraRigs.delete(made);
@@ -749,7 +774,12 @@ export function createPlayer(ctx: GameContext): PlayerApi {
         layerCheck = 0.5;
         materials?.syncLayers();
       }
-      if (camp.active) camp.update(dt);
+      // The finger turns the camera first, so this frame's steps already use the new heading.
+      camera.steer(dt, facing, deadTime >= 0);
+      if (camp.active) {
+        camp.update(dt);
+        portraits.prepare(dt);
+      }
       if (object.visible) {
         move(dt);
         companion.update(dt, position, velocity, facing, deadTime >= 0, threat ? threat.position : null);
