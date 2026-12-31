@@ -18,12 +18,20 @@
   --ice: #8fd0ec;
   --leaf: #8fd39a;
 
-  /* Glass: one tint, one edge, one shadow. The brightness step keeps text readable over snow. */
+  /* Glass: one tint, one edge, one shadow, all of it drawn once and never recomputed. The
+     frosted sheet scatters light by itself: a milky sheen from the top left over a tint that
+     lets the scene's colours through but keeps text readable over snow. */
   --tint: linear-gradient(155deg, rgba(34, 47, 60, 0.6), rgba(11, 16, 22, 0.7) 58%);
-  --tint-frost: linear-gradient(155deg, rgba(40, 54, 68, 0.95), rgba(17, 24, 32, 0.93) 55%, rgba(12, 18, 25, 0.95));
+  --tint-frost:
+    radial-gradient(120% 90% at 0% 0%, rgba(186, 214, 236, 0.17), rgba(186, 214, 236, 0.05) 38%, transparent 62%),
+    radial-gradient(90% 60% at 100% 100%, rgba(150, 190, 220, 0.1), transparent 70%),
+    linear-gradient(160deg, rgba(22, 32, 43, 0.8), rgba(12, 18, 25, 0.8) 55%, rgba(9, 14, 20, 0.82));
   --blur: blur(16px) saturate(1.55) brightness(0.45);
-  --edge: linear-gradient(150deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.14) 32%, rgba(255, 255, 255, 0.05) 62%, rgba(255, 255, 255, 0.2));
-  --shadow: 0 18px 44px -12px rgba(2, 6, 12, 0.62), 0 2px 6px rgba(2, 6, 12, 0.28);
+  /* The rim catches the light at the top left. Unblurred inset shadows: no mask, no extra layer. */
+  --edge: inset 0 0 0 1px rgba(255, 255, 255, 0.13), inset 1px 1.5px 0 rgba(255, 255, 255, 0.34), inset -1px -1px 0 rgba(190, 220, 245, 0.12);
+  --shadow: 0 6px 14px -4px rgba(2, 6, 12, 0.5);
+  --pill: linear-gradient(155deg, rgba(58, 74, 90, 0.86), rgba(15, 22, 30, 0.86));
+  --pill-edge: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 2px 5px -1px rgba(2, 6, 12, 0.45);
   --raise: linear-gradient(180deg, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0.07));
   --well: rgba(4, 8, 13, 0.36);
   --warm: linear-gradient(180deg, #e65a33, #cb4123 34%, #a52d14);
@@ -71,31 +79,18 @@
   position: relative;
   pointer-events: auto;
   border-radius: var(--r-panel);
+  background: var(--grain), var(--tint-frost);
+  box-shadow: var(--shadow), var(--edge);
+}
+/* Live blur is a choice (see blurWanted): over a WebGL canvas it is the dearest thing a phone
+   can be asked to composite. */
+.sk.is-blur .sk-glass {
   background: var(--grain), var(--tint);
   -webkit-backdrop-filter: var(--blur);
   backdrop-filter: var(--blur);
-  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -18px 30px -24px rgba(160, 200, 230, 0.35);
 }
-/* The rim: a hairline that catches the light at the top left. */
-.sk-glass::before, .sk-rim::before, .sk-round::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  padding: 1px;
-  border-radius: inherit;
-  background: var(--edge);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  pointer-events: none;
-}
-/* Without real blur (low tier, or a sheet lying over this one) the glass turns frosted. */
-.sk.is-frosted .sk-glass, .sk.has-modal .sk-screen-host .sk-glass {
-  background: var(--grain), var(--tint-frost);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
+/* What lies under a sheet is not drawn, and nothing in it moves. */
+.sk.has-modal .sk-screen-host > *, .sk-modal.is-under { display: none; }
 
 /* ---- motion */
 @keyframes sk-rise { from { opacity: 0; transform: translateY(14px) scale(0.985); } }
@@ -103,9 +98,9 @@
 @keyframes sk-in-left { from { opacity: 0; transform: translateX(-22px); } }
 @keyframes sk-in-right { from { opacity: 0; transform: translateX(22px); } }
 @keyframes sk-fade { from { opacity: 0; } }
-@keyframes sk-sheen { 0%, 62% { transform: translateX(-130%) skewX(-18deg); } 100% { transform: translateX(330%) skewX(-18deg); } }
+@keyframes sk-sheen { from { transform: translateX(-130%) skewX(-18deg); } to { transform: translateX(330%) skewX(-18deg); } }
 @keyframes sk-pop { 0% { transform: scale(1); } 35% { transform: scale(1.16); } 100% { transform: scale(1); } }
-.sk .is-still, .sk .is-still *:not(.is-changed) { animation-duration: 0s !important; animation-delay: 0s !important; }
+.sk .is-still, .sk .is-still *:not(.is-changed):not(.sk-card) { animation-duration: 0s !important; animation-delay: 0s !important; }
 .sk.is-calm *, .sk.is-calm *::before, .sk.is-calm *::after { transition-duration: 0s !important; transition-delay: 0s !important; animation-delay: 0s !important; }
 .sk.is-calm .sk-screen > *, .sk.is-calm .sk-modal > * { animation: sk-fade 0.2s both !important; }
 .sk.is-calm .sk-hero::after, .sk.is-calm .sk-burst { display: none; }

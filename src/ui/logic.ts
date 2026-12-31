@@ -1,6 +1,31 @@
 /** Pure UI logic: no DOM, no game modules. Everything here is unit tested. */
 import type { GameState } from '../core/types';
 
+/** Whether glass panels blur what is behind them. 'auto' never does on phones and tablets. */
+export function blurWanted(setting: 'auto' | 'on' | 'off', handheld: boolean): boolean {
+  return setting === 'auto' ? !handheld : setting === 'on';
+}
+
+/** How far a row follows a finger that pulls past its end: less and less, never beyond `limit`. */
+export function rubberBand(pull: number, limit: number): number {
+  if (!(limit > 0) || !Number.isFinite(pull)) return 0;
+  return (pull * limit) / (Math.abs(pull) + limit);
+}
+
+/** The card a drag let go at `position` should come to rest on (px, px per ms). */
+export function restingIndex(position: number, velocity: number, pitch: number, count: number): number {
+  if (!(pitch > 0) || count < 1) return 0;
+  // Where a native fling of this speed would roughly run out.
+  const landing = position + velocity * 180;
+  return Math.max(0, Math.min(count - 1, Math.round(landing / pitch)));
+}
+
+/** Pulls a slider value onto a nearby mark. */
+export function snapTo(value: number, marks: readonly number[], reach: number): number {
+  for (const mark of marks) if (Math.abs(value - mark) <= reach + 1e-9) return mark;
+  return value;
+}
+
 export const JOYSTICK_RADIUS = 60;
 export const JOYSTICK_DEAD_ZONE = 0.14;
 
