@@ -71,7 +71,8 @@ try {
   await page.waitForTimeout(wait);
 
   for (const selector of (opt('click', '') || '').split(',').filter(Boolean)) {
-    await page.locator(selector).first().tap({ timeout: 5000 });
+    // Buttons that animate never count as "stable", so skip that wait.
+    await page.locator(selector).first().tap({ timeout: 15000, force: true });
     await page.waitForTimeout(700);
   }
   for (const step of (opt('keys', '') || '').split(',').filter(Boolean)) {
