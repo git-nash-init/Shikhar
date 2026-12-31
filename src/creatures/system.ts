@@ -50,6 +50,8 @@ const FAR = 70;
 const FAR_STEP = 0.25;
 const REMOVE_BEHIND = 120;
 const MAX_WADE = 0.8;
+/** Longest walk along an obstacle before trying the other way, in seconds. */
+const DETOUR_LIMIT = 6;
 /** The part of a wind-up during which the creature still corrects its aim. */
 const AIM_UNTIL = 0.72;
 /** Hero feet this far above the ground clear a ground shockwave. */
@@ -1119,6 +1121,19 @@ export class CreatureSystem {
     return c.kind !== 'wraith' && this.host.waterDepthAt(x, z) > MAX_WADE;
   }
 
+  /** True when scenery stands right in front, in the direction it wants to go. */
+  private walled(c: Creature, x: number, z: number): boolean {
+    const p = c.position;
+    const keepX = p.x;
+    const keepY = p.y;
+    const keepZ = p.z;
+    p.x += x * 0.9;
+    p.z += z * 0.9;
+    const hit = this.host.resolveCollision(p, c.def.radius);
+    p.set(keepX, keepY, keepZ);
+    return hit;
+  }
+
   private move(c: Creature, dt: number): void {
     const p = c.position;
     if (c.state === 'dormant' || c.state === 'waking') {
@@ -1134,11 +1149,10 @@ export class CreatureSystem {
       if (c.detour > 0) {
         // Slide around whatever is in the way.
         c.detour -= dt;
-        const s = 0.94 * c.detourSide;
-        const k = 0.34;
-        const nx = wx * k + wz * s;
-        wz = wz * k - wx * s;
-        wx = nx;
+        // Keep going round until the way to the hero is open, or give this side up.
+        if (c.detour <= 0 && this.host.now - c.detourAt < DETOUR_LIMIT && this.walled(c, wx, wz)) c.detour = 0.25;
+        wx = c.detourX;
+        wz = c.detourZ;
       }
       if (this.blocked(c, p.x + wx * 1.6, p.z + wz * 1.6)) {
         const lx = wx * 0.5 + wz * 0.87;
@@ -1205,8 +1219,14 @@ export class CreatureSystem {
       c.stuck += dt;
       if (c.stuck > 0.45) {
         c.stuck = 0;
+        // Stuck again soon after a detour: that side was no good, so try the other.
+        if (this.host.now - c.detourAt < DETOUR_LIMIT + 3) c.detourSide = -c.detourSide;
+        else c.detourSide = c.rng.chance(0.5) ? 1 : -1;
+        c.detourAt = this.host.now;
         c.detour = 0.8;
-        c.detourSide = c.rng.chance(0.5) ? 1 : -1;
+        // Sideways, leaning a little towards the hero.
+        c.detourX = c.wantX * 0.2 + c.wantZ * 0.98 * c.detourSide;
+        c.detourZ = c.wantZ * 0.2 - c.wantX * 0.98 * c.detourSide;
       }
     } else c.stuck = 0;
   }
