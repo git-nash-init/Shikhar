@@ -7,8 +7,8 @@ import type { Vec } from './meshBuilder';
 /** How finely a figure is modelled, per tier: the hero is closest to the camera. */
 export function detailFor(ctx: GameContext, hero: boolean): number {
   const tier = ctx.render.tier;
-  if (hero) return tier === 'high' ? 1.0 : tier === 'medium' ? 0.72 : 0.52;
-  return tier === 'high' ? 0.75 : tier === 'medium' ? 0.48 : 0.34;
+  if (hero) return tier === 'high' ? 0.92 : tier === 'medium' ? 0.72 : 0.52;
+  return tier === 'high' ? 0.56 : tier === 'medium' ? 0.48 : 0.34;
 }
 
 /** Tiling bump texture of soft cloth folds and weave, as a tangent-space normal map. */
