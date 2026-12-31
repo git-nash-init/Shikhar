@@ -15,7 +15,7 @@ export const THRILL = {
   nearGap: 0.7,
   /** After a perfect dodge the next blow within this time hits harder. */
   counterSeconds: 1.8,
-  counterDamage: 1.75,
+  counterDamage: 1.5,
   perfectStamina: 22,
   nearStamina: 9,
   perfectScore: 20,

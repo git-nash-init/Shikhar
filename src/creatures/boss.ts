@@ -9,7 +9,11 @@ export const PHASE_AT = [0.66, 0.33] as const;
 /** How much faster it winds up in each phase; heavy blows still keep their readable minimum. */
 export const PHASE_HASTE = [1, 1.12, 1.25] as const;
 /** Blows that land while it recovers from its own attack count for this much more. */
-export const OPENING_BONUS = 1.5;
+export const OPENING_BONUS = 1.3;
+/** While it bellows at a turn of the fight, blows hardly bite: no free kill in the pause. */
+export const TURNING_ARMOUR = 0.3;
+/** What it does first in each phase, whatever the distance, so nobody misses the new trick. */
+export const PHASE_OPENER = ['', 'leapSlam', 'roar'] as const;
 /** Seconds the introduction holds everything still. */
 export const INTRO_SECONDS = 3;
 export const BOSS_NAME_KEY = 'creature.yeti.name';

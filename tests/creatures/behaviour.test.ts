@@ -223,9 +223,11 @@ describe('yeti boss', () => {
     const direction = FORWARD;
     w.system.damageInArc(w.heroPosition, direction, 4, 1.5, boss.maxHealth * 0.55);
     expect(boss.enraged).toBe(true);
-    w.heroPosition.z -= 12;
+    // It bellows and leaps first, then runs down a hero beyond the reach of its throws.
+    w.run(6);
+    w.heroPosition.z -= 34;
     let fastest = 0;
-    w.run(6, () => (fastest = Math.max(fastest, boss.speed)));
+    w.run(8, () => (fastest = Math.max(fastest, boss.speed)));
     expect(fastest).toBeGreaterThan(KINDS.yeti.run * 1.3);
   });
 

@@ -79,7 +79,7 @@ export class Figure {
     }
     this.seam += (seam - this.seam) * k;
     const fx = this.rig.fx;
-    fx[0] = c.flash;
+    fx[0] = c.flash * 0.45;
     fx[1] = c.state === 'dead' ? smooth((c.stateTime / c.stateSpan - (c.def.deathTime > 1.05 ? 0.5 : 0.1)) / (c.def.deathTime > 1.05 ? 0.5 : 0.85)) : 0;
     fx[2] = this.glow;
     fx[3] = this.seam;

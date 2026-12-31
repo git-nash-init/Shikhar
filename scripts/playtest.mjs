@@ -9,6 +9,7 @@
  *   node scripts/playtest.mjs budget                                      frame cost in a fight on each tier
  *   node scripts/playtest.mjs campaign --count 4                          runs with upgrades bought in between, to the first summit
  *   node scripts/playtest.mjs pieces --kinds stampede --times 1,3,5       pictures of a set piece while it runs
+ *   node scripts/playtest.mjs boss                                        pictures of the fight at the shrine, phase by phase
  *   node scripts/playtest.mjs portraits --kinds wolf,yeti --hours 13,22 --poses idle,windup   creatures close up
  *
  * Or import { open } and write a scenario: page.evaluate(() => __bot.play({ until: 200 })).
@@ -255,8 +256,9 @@ async function campaign() {
         // Spends like someone who wants to get further: health, axe and coat first.
         const order = ['vitality', 'sharpAxe', 'warmCoat', 'teaFlask', 'ironLungs', 'flarePouch', 'lanternOil', 'luckyCharm', 'sheruTraining'];
         for (let k = 0; k < 20; k++) {
-          const pick = order.filter((id) => (gameplay.meta.upgradeCost(id) ?? Infinity) <= save.data.stones)
-            .sort((a, b) => gameplay.meta.upgradeCost(a) + order.indexOf(a) * 12 - gameplay.meta.upgradeCost(b) - order.indexOf(b) * 12)[0];
+          const cost = Object.fromEntries(gameplay.meta.listUpgrades().map((u) => [u.id, u.cost ?? Infinity]));
+          const pick = order.filter((id) => (cost[id] ?? Infinity) <= save.data.stones)
+            .sort((a, b) => cost[a] + order.indexOf(a) * 12 - cost[b] - order.indexOf(b) * 12)[0];
           if (!pick || !gameplay.meta.buyUpgrade(pick)) break;
         }
         return { ...flow.lastResult, upgrades: { ...save.data.upgrades } };
@@ -269,6 +271,43 @@ async function campaign() {
     await game.close();
   }
   console.log(`first summits: ${firsts.join(', ')}`);
+}
+
+/** The fight at the shrine, with a picture of the entrance, each phase and the end. */
+async function boss() {
+  const game = await open({ query: `debug=1&mute=1&quality=${opt('quality', 'medium')}` });
+  await game.start(opt('route', 'route1'), Number(opt('seed', '7')));
+  await game.hud(args.includes('--hud'));
+  await game.page.evaluate(() => {
+    const { gameplay } = __shikhar;
+    __bot.teleport(gameplay.run.plan.length - 62);
+    __bot.frames(20);
+  });
+  const step = (frames) => game.page.evaluate((n) => {
+    const { creatures, gameplay, flow } = __shikhar;
+    // Kept alive: this shows the fight, it does not judge the player.
+    for (let i = 0; i < n && flow.state === 'run'; i += 6) {
+      if (__shikhar.vitals.health < 60) gameplay.healPlayer(60);
+      __bot.play({ frames: 6, fight: true, dodge: 0.7, react: 1, avoid: 1 });
+    }
+    const y = creatures.list().find((c) => c.kind === 'yeti' && c.boss);
+    return { state: flow.state, t: +__shikhar.clock.now.toFixed(1), boss: y ? { hp: Math.round(y.health), of: y.maxHealth, state: y.state, attack: y.attack?.id, phase: y.phase } : null, hp: Math.round(__shikhar.vitals.health) };
+  }, frames);
+  let shots = 0;
+  const seen = new Set();
+  for (let i = 0; i < 260; i++) {
+    const s = await step(6);
+    const key = s.boss ? (s.boss.state === 'windup' || s.boss.state === 'travel' || s.boss.state === 'active' ? `${s.boss.phase}-${s.boss.attack}-${s.boss.state}` : s.boss.state === 'alert' ? `${s.boss.phase}-alert` : '') : s.state === 'run' ? 'gone' : s.state;
+    if (key && !seen.has(key) && shots < 30) {
+      seen.add(key);
+      shots++;
+      console.log(key, JSON.stringify(s), await game.shot(`boss-${key}`, 2));
+    }
+    if (s.state !== 'run') break;
+  }
+  console.log(JSON.stringify(await game.page.evaluate(() => __bot.log.filter((e) => ['cinematic', 'close', 'damage', 'died', 'summit', 'end', 'piece', 'pieceEnd'].includes(e.type)))));
+  if (game.problems.length) console.log('PROBLEMS', [...new Set(game.problems)].filter((p) => !p.includes('ReadPixels')).slice(0, 8));
+  await game.close();
 }
 
 /** Pictures of a set piece while it runs. */
@@ -398,10 +437,10 @@ async function portraits() {
   await game.close();
 }
 
-const commands = { walk, runs, soak, budget, portraits, campaign, pieces };
+const commands = { walk, runs, soak, budget, portraits, campaign, pieces, boss };
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const command = commands[args[0]];
-  if (!command) console.log('usage: playtest.mjs walk | runs | soak | budget | portraits | campaign | pieces');
+  if (!command) console.log('usage: playtest.mjs walk | runs | soak | budget | portraits | campaign | pieces | boss');
   else await command();
   process.exit(0);
 }

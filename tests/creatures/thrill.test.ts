@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { PHASE_ATTACKS, bossPhase, chooseBossAttack, INTRO_SECONDS } from '../../src/creatures/boss';
+import { PHASE_ATTACKS, bossPhase, chooseBossAttack, INTRO_SECONDS, OPENING_BONUS, PHASE_OPENER, TURNING_ARMOUR } from '../../src/creatures/boss';
 import { MIN_HEAVY_WINDUP, PERFECT_MARGIN, PERFECT_WINDOW, isPerfectDodge } from '../../src/creatures/kinds';
 import type { Creature } from '../../src/creatures/creature';
 import { TestWorld } from './helpers';
@@ -153,7 +153,30 @@ describe('boss phases', () => {
     boss.setState('recover', 1);
     const before = boss.health;
     w.system.damageInArc(w.heroPosition, dir, 4, 3, 10);
-    expect(before - boss.health).toBeGreaterThan(plain * 1.4);
+    expect(before - boss.health).toBeCloseTo(plain * OPENING_BONUS);
+  });
+});
+
+describe('a turn of the boss fight', () => {
+  it('opens each phase with its new attack, and is no free kill while it bellows', () => {
+    const w = new ThrillWorld();
+    const boss = w.spawn('yeti', 0, 2, 0, true);
+    const dir = new THREE.Vector3(0, 0, 1);
+    boss.setState('chase');
+    for (const phase of [1, 2] as const) {
+      boss.health = boss.maxHealth * (phase === 1 ? 0.66 : 0.33) + 1;
+      w.heroPosition.copy(boss.position).z -= 2;
+      w.system.damageInArc(w.heroPosition, dir, 4, 3, 5);
+      expect(boss.phase).toBe(phase);
+      expect(boss.state).toBe('alert');
+      const before = boss.health;
+      w.system.damageInArc(w.heroPosition, dir, 4, 3, 10);
+      expect(before - boss.health).toBeCloseTo(10 * TURNING_ARMOUR);
+      let next = '';
+      w.run(3, () => (next ||= boss.attack?.id ?? ''));
+      expect(next).toBe(PHASE_OPENER[phase]);
+      boss.setState('chase');
+    }
   });
 });
 

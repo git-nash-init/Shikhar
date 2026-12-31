@@ -5,7 +5,7 @@
 import type * as THREE from 'three';
 import type { CreatureKind, ParticleKind } from '../core/types';
 import { Creature } from './creature';
-import { INTRO_SECONDS, OPENING_BONUS, PHASE_HASTE, bossPhase, chooseBossAttack } from './boss';
+import { INTRO_SECONDS, OPENING_BONUS, PHASE_HASTE, PHASE_OPENER, TURNING_ARMOUR, bossPhase, chooseBossAttack } from './boss';
 import { BRACE_SPEED, HERO_RADIUS, inArc, inRing, isPerfectDodge, windupTime, wrapAngle, type AttackDef } from './kinds';
 
 /** Everything the behaviour needs from the rest of the game. */
@@ -171,7 +171,7 @@ export class CreatureSystem {
     const dormant = c.state === 'dormant' || c.state === 'waking';
     // Solid stone shrugs off most of a blow until it moves.
     const opening = c.boss && (c.state === 'recover' || c.state === 'stagger');
-    const amount = dormant ? damage * 0.5 : opening ? damage * OPENING_BONUS : damage;
+    const amount = dormant ? damage * 0.5 : opening ? damage * OPENING_BONUS : c.boss && c.phase > 0 && c.state === 'alert' ? damage * TURNING_ARMOUR : damage;
     c.health = Math.max(0, c.health - amount);
     const y = p.y + c.lift + c.def.height * 0.55;
     if (c.kind === 'guardian') this.host.particles('rockDebris', p.x - dx * 0.5, y, p.z - dz * 0.5, 8, 0.7);
@@ -599,10 +599,10 @@ export class CreatureSystem {
       host.shake(0.8, p.x, p.z);
     } else if (def.id === 'slam' || def.id === 'leapSlam') {
       this.puff(c, p.x + fx, p.z + fz, 26, 1.8);
-      host.particles('rockDebris', p.x + fx, p.y + 0.3, p.z + fz, 14, 1.2);
+      host.particles(c.kind === 'yeti' ? 'iceShards' : 'rockDebris', p.x + fx, p.y + 0.3, p.z + fz, 14, 1.2);
       host.shake(0.7, p.x, p.z);
     } else if (def.id === 'fist') {
-      host.particles('rockDebris', p.x + fx * 1.8, p.y + 0.4, p.z + fz * 1.8, 8, 0.8);
+      host.particles(c.kind === 'yeti' ? 'iceShards' : 'rockDebris', p.x + fx * 1.8, p.y + 0.4, p.z + fz * 1.8, 8, 0.8);
       host.particles('dust', p.x + fx * 1.8, p.y + 0.3, p.z + fz * 1.8, 8, 1);
       host.shake(0.3, p.x, p.z);
     } else if (def.id === 'swing' || def.id === 'maul') {
@@ -1174,6 +1174,11 @@ export class CreatureSystem {
       if (c.stateTime >= c.stateSpan) {
         c.special = Math.max(c.special, 1.5);
         c.setState('chase');
+        const opener = c.boss ? PHASE_OPENER[c.phase] : '';
+        if (opener) {
+          c.special = 4.5 * c.cadence;
+          this.beginAttack(c, c.def.attacks[opener]);
+        }
       }
       return;
     }
@@ -1186,7 +1191,7 @@ export class CreatureSystem {
           phase: c.phase, distance: c.distance, facing, specialReady: c.special <= 0, closing: c.stateTime, previous: c.lastAttack, roll: c.rng.next(),
         });
         if (id) {
-          if (id === 'slam' || id === 'leapSlam' || id === 'roar') c.special = (c.enraged ? 5.5 : 8) * c.cadence;
+          if (id === 'slam' || id === 'leapSlam' || id === 'roar') c.special = (c.enraged ? 4.5 : 6.5) * c.cadence;
           this.beginAttack(c, c.def.attacks[id]);
           return;
         }

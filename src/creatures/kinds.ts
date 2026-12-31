@@ -144,18 +144,18 @@ export const KINDS: Record<CreatureKind, KindDef> = {
     walk: 1.5, run: 3.4, accel: 6, turn: 2.6, sense: 28, giveUp: 55,
     poise: 60, staggerTime: 0.4, deathTime: 1.7, maxAttackers: 2, attackGap: 0.8,
     attacks: {
-      swing: attack('swing', { windup: 0.95, travel: 0.16, leap: 1.2, active: 0.25, recover: 0.9, maxRange: 3.9, reach: 3.5, arc: 1.15, damage: 19, knock: 8, lead: 0.3, heavy: true, marker: 'cone', cooldown: 1.4 }),
-      slam: attack('slam', { windup: 1.2, active: 0.45, recover: 1.2, maxRange: 5.2, shape: 'ring', reach: 5.4, damage: 24, knock: 9, heavy: true, marker: 'ring', cooldown: 2.0 }),
-      boulder: attack('boulder', { windup: 1.15, active: 0.25, recover: 0.8, minRange: 7.5, maxRange: 26, shape: 'projectile', reach: 2.2, damage: 18, knock: 5, lead: 0.5, heavy: true, marker: 'ring', cooldown: 2.0 }),
+      swing: attack('swing', { windup: 0.95, travel: 0.16, leap: 1.2, active: 0.25, recover: 0.9, maxRange: 3.9, reach: 3.5, arc: 1.15, damage: 24, knock: 8, lead: 0.3, heavy: true, marker: 'cone', cooldown: 1.4 }),
+      slam: attack('slam', { windup: 1.2, active: 0.45, recover: 1.2, maxRange: 5.2, shape: 'ring', reach: 5.4, damage: 30, knock: 9, heavy: true, marker: 'ring', cooldown: 2.0 }),
+      boulder: attack('boulder', { windup: 1.15, active: 0.25, recover: 0.8, minRange: 7.5, maxRange: 26, shape: 'projectile', reach: 2.2, damage: 22, knock: 5, lead: 0.5, heavy: true, marker: 'ring', cooldown: 2.0 }),
       // The boss alone, as its fight turns (see boss.ts).
-      leapSlam: attack('leapSlam', { windup: 1.1, travel: 0.8, leap: 14, hop: 3.4, active: 0.5, recover: 1.6, minRange: 5, maxRange: 15, shape: 'ring', reach: 5, damage: 22, knock: 9, lead: 0.35, heavy: true, marker: 'ring', cooldown: 1.6 }),
-      volley: attack('volley', { windup: 1.2, active: 1.0, recover: 1.1, minRange: 7, maxRange: 26, shape: 'projectile', reach: 2.0, damage: 14, knock: 4, lead: 0.45, heavy: true, marker: 'ring', cooldown: 2.2 }),
-      roar: attack('roar', { windup: 1.25, active: 0.7, recover: 1.2, maxRange: 8, shape: 'ring', reach: 9, damage: 8, knock: 11, heavy: true, marker: 'ring', cooldown: 1.4 }),
+      leapSlam: attack('leapSlam', { windup: 1.1, travel: 0.8, leap: 14, hop: 3.4, active: 0.5, recover: 1.6, minRange: 5, maxRange: 15, shape: 'ring', reach: 5, damage: 28, knock: 9, lead: 0.35, heavy: true, marker: 'ring', cooldown: 1.6 }),
+      volley: attack('volley', { windup: 1.2, active: 1.0, recover: 1.1, minRange: 7, maxRange: 26, shape: 'projectile', reach: 2.0, damage: 17, knock: 4, lead: 0.45, heavy: true, marker: 'ring', cooldown: 2.2 }),
+      roar: attack('roar', { windup: 1.25, active: 0.7, recover: 1.2, maxRange: 8, shape: 'ring', reach: 9, damage: 10, knock: 11, heavy: true, marker: 'ring', cooldown: 1.4 }),
     },
   },
 };
 
-export const BOSS_HEALTH = 340;
+export const BOSS_HEALTH = 440;
 /** Hero's body radius used by every hit test. */
 export const HERO_RADIUS = 0.35;
 export const MIN_WINDUP = 0.45;
