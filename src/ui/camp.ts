@@ -1,7 +1,7 @@
 /** The base camp hub: expedition, climbers, gear and journal, as glass over the live camp. */
 import * as THREE from 'three';
 import { getCharacterDef } from '../core/constants';
-import type { CharacterId, CharacterView, CreatureKind, JournalPageDef, NpcId, RouteId, RouteView, UpgradeView } from '../core/types';
+import type { CharacterId, CharacterView, CreatureKind, JournalPageDef, NpcId, RouteId, RouteView, UpgradeView, ExpressionId } from '../core/types';
 import { upgradeEffects } from '../gameplay/upgrades';
 import { beast, vista } from './art';
 import { h, iconEl, type Child } from './dom';
@@ -309,6 +309,12 @@ export class CampScreen {
       disabled: locked,
       onTap: () => {
         kit.loadingRoute = route.id;
+        // Portraits can only be made at camp, so make the ones the run will show now.
+        const climber = kit.ctx.save.data.selectedCharacter;
+        const faces: ExpressionId[] = kit.ctx.render.tier === 'low' ? ['neutral'] : ['neutral', 'strained', 'hurt', 'cold'];
+        for (const face of faces) kit.portraitUrl(climber, 128, face);
+        kit.portraitUrl(climber, 128);
+        kit.portraitUrl(climber, 160);
         void kit.ctx.flow.startRun(route.id, { daily: isDaily });
       },
     });
