@@ -1,72 +1,240 @@
 /**
- * PLACEHOLDER interface: bare buttons and a text HUD so the whole loop can be
- * played. The UI owner replaces the internals (menus, camp, HUD, touch
- * controls, results, settings, tutorial) while keeping `createUi` and the
- * UiApi contract.
+ * The interface: menus, camp, HUD, touch controls, run-over screens, settings
+ * and the first-run tutorial, as HTML over the game canvas.
  */
-import type { GameContext, UiApi } from '../core/types';
+import './ui.css';
+import type { GameContext, GameState, UiApi } from '../core/types';
+import { CampScreen } from './camp';
+import { h } from './dom';
+import { Hud } from './hud';
+import { Kit, Modals } from './kit';
+import { backAction } from './logic';
+import { loadingScreen, pauseScreen, titleScreen } from './menus';
+import { RunOverUi } from './runover';
+import { SettingsUi } from './settings';
+import { UI_STRINGS } from './strings';
+import { TouchControls } from './touch';
+import { Tutorial } from './tutorial';
+
+const TOAST_MS = 2600;
+const MAX_TOASTS = 2;
 
 export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
-  const panel = document.createElement('div');
-  panel.style.cssText =
-    'position:absolute;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;pointer-events:none;color:#fff;text-shadow:0 1px 3px #000;font-size:18px';
-  const hud = document.createElement('div');
-  hud.style.cssText = 'position:absolute;left:12px;top:12px;color:#fff;text-shadow:0 1px 3px #000;font-size:14px;white-space:pre';
-  root.append(panel, hud);
+  ctx.i18n.register('en', UI_STRINGS.en);
+  ctx.i18n.register('hi', UI_STRINGS.hi);
 
-  const button = (label: string, onTap: () => void) => {
-    const element = document.createElement('button');
-    element.textContent = label;
-    element.dataset.action = label;
-    element.style.cssText = 'pointer-events:auto;min-width:200px;min-height:48px;font-size:18px;border-radius:10px;border:0;background:#d9482b;color:#fff';
-    element.addEventListener('click', () => {
-      ctx.audio.unlock();
-      onTap();
-    });
-    return element;
+  const kit = new Kit(ctx);
+  const app = h('div', 'sk');
+  const screenHost = h('div', 'sk-screen-host');
+  const modalHost = h('div', 'sk-modal-host');
+  const toastHost = h('div', 'sk-toasts');
+  toastHost.setAttribute('aria-live', 'polite');
+
+  let modalOpen = false;
+  const syncModal = () => {
+    const state = ctx.flow?.state;
+    modalOpen = modals.open || state === 'paused' || state === 'runOver';
+    app.classList.toggle('has-modal', modals.open);
+  };
+  const modals = new Modals(modalHost, syncModal);
+
+  const toasts: { key: string; el: HTMLElement; timer: number }[] = [];
+  const dropToast = (entry: (typeof toasts)[number]) => {
+    clearTimeout(entry.timer);
+    entry.el.remove();
+    const i = toasts.indexOf(entry);
+    if (i >= 0) toasts.splice(i, 1);
+  };
+  const toast = (key: string, params?: Record<string, string | number>) => {
+    // Never put a raw key on screen.
+    if (!ctx.i18n.has(key)) return;
+    const text = ctx.i18n.t(key, params);
+    const same = toasts.find((entry) => entry.key === text);
+    if (same) dropToast(same);
+    const el = h('div', 'sk-toast', text);
+    const entry = { key: text, el, timer: 0 };
+    entry.timer = window.setTimeout(() => dropToast(entry), TOAST_MS);
+    toasts.push(entry);
+    toastHost.append(el);
+    while (toasts.length > MAX_TOASTS) dropToast(toasts[0]);
   };
 
-  const show = () => {
-    panel.replaceChildren();
-    const flow = ctx.flow;
-    if (flow.state === 'menu') {
-      panel.append('SHIKHAR', button('Play', () => void flow.toCamp()));
-    } else if (flow.state === 'camp') {
-      panel.append(`Stones: ${ctx.save.data.stones}`, button('Start expedition', () => void flow.startRun('route1')));
-    } else if (flow.state === 'paused') {
-      panel.append('Paused', button('Resume', () => flow.resume()), button('Abandon', () => void flow.abandonRun()));
-    } else if (flow.state === 'runOver') {
-      if (flow.runOverPhase === 'reviveOffer') {
-        panel.append('You are down', button('Revive', () => void flow.acceptRevive()), button('No thanks', () => void flow.declineRevive()));
-      } else if (flow.runOverPhase === 'results' && flow.lastResult) {
-        const result = flow.lastResult;
-        panel.append(
-          `${result.outcome === 'summit' ? 'Summit reached' : 'Run over'} — score ${result.score}, stones +${result.stones}`,
-          button('Retry', () => void flow.retry()),
-          button('Camp', () => void flow.toCamp()),
-        );
-      }
-    } else if (flow.state === 'boot') {
-      panel.append('Loading…');
+  const settings = new SettingsUi(kit, modals, toast);
+  const camp = new CampScreen(kit, modals, settings);
+  let hud: Hud;
+  let touch: TouchControls;
+  let tutorial: Tutorial;
+  let runOver: RunOverUi;
+  let loadingTip: string | null = null;
+  let shownState: GameState | null = null;
+  let backBusy = false;
+  const unsubscribe: (() => void)[] = [];
+  const listeners: [EventTarget, string, EventListener][] = [];
+  const listen = (target: EventTarget, type: string, fn: EventListener) => {
+    target.addEventListener(type, fn);
+    listeners.push([target, type, fn]);
+  };
+
+  const pickTip = () => {
+    const tips = ctx.content.getTips().filter((key) => ctx.i18n.has(key));
+    loadingTip = tips.length ? tips[Math.floor(Math.random() * tips.length)] : null;
+  };
+
+  /** Draws the screen that belongs to the current state. */
+  const render = (still = false) => {
+    const state = ctx.flow.state;
+    app.dataset.state = state;
+    app.lang = ctx.i18n.language;
+    app.dataset.lang = ctx.i18n.language;
+    app.classList.toggle('is-lefty', ctx.save.data.settings.leftHanded);
+    let screen: HTMLElement | null = null;
+    if (state === 'menu') screen = titleScreen(kit, settings);
+    else if (state === 'camp') screen = camp.build();
+    else if (state === 'boot') screen = loadingScreen(kit, loadingTip);
+    else if (state === 'paused') screen = pauseScreen(kit, modals, settings);
+    else if (state === 'runOver') screen = runOver.build();
+    if (screen && still) screen.classList.add('is-still');
+    screenHost.replaceChildren(...(screen ? [screen] : []));
+    syncModal();
+  };
+
+  const onState = ({ from, to }: { from: GameState; to: GameState }) => {
+    shownState = to;
+    modals.clear();
+    if (to !== 'run') {
+      touch.releaseAll();
+      tutorial.hide();
     }
+    if (to === 'boot') {
+      pickTip();
+      hud.reset();
+    }
+    // Leaving camp for a run must not clear a stage banner already queued for it.
+    if (to === 'menu' || to === 'camp') hud.reset();
+    if (to === 'camp' && from !== 'camp') camp.enter();
+    if (to === 'run') touch.build();
+    if (to === 'run') tutorial.relabel();
+    render();
+  };
+
+  const onBack = (): boolean => {
+    const action = backAction({
+      state: ctx.flow.state,
+      phase: ctx.flow.runOverPhase,
+      panelOpen: modals.open,
+      busy: backBusy || runOver.waiting,
+    });
+    if (action === 'exit') return false;
+    if (action !== 'swallow') kit.play('uiBack');
+    const transition = (promise: Promise<void>) => {
+      backBusy = true;
+      void promise.finally(() => (backBusy = false));
+    };
+    if (action === 'closePanel') modals.pop();
+    else if (action === 'pause') ctx.flow.pause();
+    else if (action === 'resume') ctx.flow.resume();
+    else if (action === 'toMenu') transition(ctx.flow.toMenu());
+    else if (action === 'toCamp') transition(ctx.flow.toCamp());
+    else if (action === 'declineRevive') transition(ctx.flow.declineRevive());
+    return true;
   };
 
   const api: UiApi = {
-    modalOpen: false,
-    toast() {},
-    init() {
-      ctx.events.on('state:changed', show);
-      ctx.events.on('runOver:phase', show);
-      show();
+    get modalOpen() {
+      return modalOpen;
     },
-    update() {
-      const run = ctx.gameplay.run;
-      if (ctx.flow.state !== 'run' || !run) {
-        hud.textContent = '';
-        return;
+    toast,
+    init() {
+      runOver = new RunOverUi(kit, () => render(true));
+      hud = new Hud(kit);
+      touch = new TouchControls(kit);
+      tutorial = new Tutorial(kit, touch);
+      touch.onPress = (id) => {
+        if (id === 'jump' || id === 'attack' || id === 'dodge' || id === 'tea') tutorial.record(id);
+      };
+      touch.onLook = (px) => tutorial.record('look', px);
+      app.append(hud.effects, touch.element, hud.element, tutorial.element, screenHost, modalHost, toastHost);
+      root.replaceChildren(app);
+
+      const on = ctx.events.on.bind(ctx.events);
+      unsubscribe.push(
+        on('state:changed', onState),
+        on('runOver:phase', ({ phase }) => {
+          runOver.begin(phase);
+          render();
+        }),
+        on('run:stageEntered', ({ index }) => hud.stageEntered(index)),
+        on('player:damaged', (event) => hud.onDamage(event)),
+        on('player:died', ({ cause }) => (runOver.lastCause = cause)),
+        on('hazard:triggered', ({ kind, position }) => hud.onHazard(kind, position)),
+        on('player:jump', () => tutorial.record('jump')),
+        on('player:attack', () => tutorial.record('attack')),
+        on('player:dodge', () => tutorial.record('dodge')),
+        on('item:used', ({ kind }) => kind === 'tea' && tutorial.record('tea')),
+        on('ui:toast', ({ key, params }) => toast(key, params)),
+        on('meta:changed', () => {
+          if (ctx.flow.state === 'camp') camp.refresh();
+        }),
+        on('ads:removed', () => {
+          if (ctx.flow.state === 'camp') camp.refresh();
+          else if (ctx.flow.state === 'runOver') render(true);
+          modals.refresh();
+        }),
+        on('settings:changed', () => {
+          // The shell applies the language after module listeners, so do it here first.
+          const settingsData = ctx.save.data.settings;
+          const relabel = ctx.i18n.language !== settingsData.language;
+          const mirrored = app.classList.contains('is-lefty') !== settingsData.leftHanded;
+          ctx.i18n.language = settingsData.language;
+          app.classList.toggle('is-lefty', settingsData.leftHanded);
+          if (mirrored) touch.releaseAll();
+          if (!relabel) return;
+          hud.relabel();
+          touch.build();
+          tutorial.relabel();
+          render(true);
+          modals.refresh();
+        }),
+      );
+
+      listen(window, 'shikhar:back', (event) => {
+        if (onBack()) event.preventDefault();
+      });
+      listen(window, 'keydown', (event) => {
+        const key = event as KeyboardEvent;
+        if (key.code !== 'Escape' || key.repeat || ctx.flow.state === 'run') return;
+        // The same key is queued as "pause" for the flow; take it so it cannot act twice.
+        ctx.input.consume('pause');
+        onBack();
+      });
+      // Audio may only start from a gesture: take the very first one.
+      const unlock = () => ctx.audio.unlock();
+      window.addEventListener('pointerdown', unlock, { once: true, capture: true });
+      for (const type of ['contextmenu', 'selectstart', 'dblclick', 'dragstart', 'gesturestart']) {
+        listen(root, type, (event) => event.preventDefault());
       }
-      const v = ctx.vitals;
-      hud.textContent = `Health ${Math.ceil(v.health)}/${v.maxHealth}\nWarmth ${Math.ceil(v.warmth)}\nStamina ${Math.ceil(v.stamina)}\nStage ${run.stageIndex + 1}/${run.plan.stages.length}  ${Math.floor(run.distance)} m`;
+
+      shownState = ctx.flow.state;
+      pickTip();
+      render();
+    },
+    update(dt) {
+      const state = ctx.flow.state;
+      if (state !== shownState) onState({ from: shownState ?? 'boot', to: state });
+      if (state === 'run') {
+        hud.update(dt);
+        touch.update();
+        tutorial.update(dt);
+      } else if (state === 'runOver') runOver.update();
+    },
+    dispose() {
+      unsubscribe.forEach((off) => off());
+      unsubscribe.length = 0;
+      for (const [target, type, fn] of listeners) target.removeEventListener(type, fn);
+      listeners.length = 0;
+      toasts.slice().forEach(dropToast);
+      modals.clear();
+      root.replaceChildren();
     },
   };
   return api;
