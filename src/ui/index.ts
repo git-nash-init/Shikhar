@@ -10,12 +10,15 @@ import './css/hud.css';
 import './css/sheets.css';
 import type { GameContext, GameState, UiApi } from '../core/types';
 import { CampScreen } from './camp';
-import { h, iconEl } from './dom';
+import { isPhoneOrTablet } from '../core/quality';
+import { h, iconEl, moment } from './dom';
 import { Hud } from './hud';
 import { Kit, Modals } from './kit';
-import { backAction } from './logic';
+import { backAction, blurWanted } from './logic';
 import { loadingScreen, pauseScreen, titleScreen } from './menus';
+import { Readout } from './readout';
 import { RunOverUi } from './runover';
+import { RotateCover } from './screenmode';
 import { SettingsUi } from './settings';
 import { UI_STRINGS } from './strings';
 import { TouchControls } from './touch';
@@ -47,10 +50,13 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
   const kit = new Kit(ctx);
   const app = h('div', 'sk');
   app.style.setProperty('--grain', grain());
-  /** Real blur only where the phone can pay for it; plain fades when motion is reduced. */
+  const handheld = isPhoneOrTablet() || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
+  const readout = new Readout(kit);
+  /** Glass is frosted by drawing alone unless live blur is wanted; plain fades when motion is reduced. */
   const syncLook = () => {
-    app.classList.toggle('is-frosted', ctx.render?.tier === 'low');
+    app.classList.toggle('is-blur', blurWanted(ctx.save.data.settings.glassBlur, handheld));
     app.classList.toggle('is-calm', kit.calm);
+    readout.sync();
   };
   const screenHost = h('div', 'sk-screen-host');
   const modalHost = h('div', 'sk-modal-host');
@@ -65,29 +71,37 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
   };
   const modals = new Modals(modalHost, syncModal);
 
-  const toasts: { key: string; el: HTMLElement; timer: number }[] = [];
+  // A fixed set of notices, reused: the oldest one gives way.
+  const toasts = Array.from({ length: MAX_TOASTS }, () => {
+    const text = h('span');
+    const el = h('div', 'sk-toast', iconEl('bulb'), text);
+    const enter = moment(el, [{ opacity: 0, transform: 'translateY(-14px)' }, { opacity: 1, transform: 'none' }], 200);
+    return { key: '', el, text, enter, timer: 0, since: 0 };
+  });
+  toastHost.append(...toasts.map((entry) => entry.el));
   const dropToast = (entry: (typeof toasts)[number]) => {
     clearTimeout(entry.timer);
-    entry.el.remove();
-    const i = toasts.indexOf(entry);
-    if (i >= 0) toasts.splice(i, 1);
-    app.classList.toggle('has-toast', toasts.length > 0);
+    entry.key = '';
+    entry.since = 0;
+    entry.el.classList.remove('is-on');
+    app.classList.toggle('has-toast', toasts.some((t) => t.key !== ''));
   };
   const toast = (key: string, params?: Record<string, string | number>) => {
     // Never put a raw key on screen.
     if (!ctx.i18n.has(key)) return;
     const text = ctx.i18n.t(key, params);
-    const same = toasts.find((entry) => entry.key === text);
-    if (same) dropToast(same);
-    const el = h('div', 'sk-toast', iconEl('bulb'), h('span', '', text));
-    const entry = { key: text, el, timer: 0 };
+    const entry = toasts.find((t) => t.key === text) ?? toasts.reduce((a, b) => (b.since < a.since ? b : a));
+    clearTimeout(entry.timer);
+    entry.key = text;
+    entry.since = performance.now();
+    entry.text.textContent = text;
+    entry.el.classList.add('is-on');
+    entry.enter();
     entry.timer = window.setTimeout(() => dropToast(entry), TOAST_MS);
-    toasts.push(entry);
-    toastHost.append(el);
     app.classList.add('has-toast');
-    while (toasts.length > MAX_TOASTS) dropToast(toasts[0]);
   };
 
+  const cover = new RotateCover(kit, () => app.classList.toggle('is-upright', cover.shown));
   const settings = new SettingsUi(kit, modals, toast);
   const camp = new CampScreen(kit, modals, settings);
   let hud: Hud;
@@ -186,7 +200,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
         if (id === 'jump' || id === 'attack' || id === 'dodge' || id === 'tea') tutorial.record(id);
       };
       touch.onLook = (px) => tutorial.record('look', px);
-      app.append(hud.effects, touch.element, hud.element, tutorial.element, hud.over, screenHost, modalHost, toastHost);
+      app.append(hud.effects, touch.element, hud.element, tutorial.element, hud.over, screenHost, modalHost, toastHost, readout.element, cover.element);
       root.replaceChildren(app);
 
       const on = ctx.events.on.bind(ctx.events);
@@ -208,6 +222,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
         on('player:attack', () => tutorial.record('attack')),
         on('player:dodge', () => tutorial.record('dodge')),
         on('item:used', ({ kind }) => kind === 'tea' && tutorial.record('tea')),
+        on('render:tierChanged', () => settings.tierChanged()),
         on('ui:toast', ({ key, params }) => toast(key, params)),
         on('meta:changed', () => {
           if (ctx.flow.state === 'camp') camp.refresh();
@@ -228,6 +243,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
           if (mirrored) touch.releaseAll();
           if (!relabel) return;
           hud.relabel();
+          cover.relabel();
           touch.build();
           tutorial.relabel();
           render(true);
@@ -240,6 +256,10 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
       });
       listen(window, 'keydown', (event) => {
         const key = event as KeyboardEvent;
+        if ((key.code === 'ArrowLeft' || key.code === 'ArrowRight') && ctx.flow.state === 'camp' && !modals.open) {
+          if (camp.slide(key.code === 'ArrowLeft' ? -1 : 1)) event.preventDefault();
+          return;
+        }
         if (key.code !== 'Escape' || key.repeat || ctx.flow.state === 'run') return;
         // The same key is queued as "pause" for the flow; take it so it cannot act twice.
         ctx.input.consume('pause');
@@ -259,19 +279,28 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
     update(dt) {
       const state = ctx.flow.state;
       if (state !== shownState) onState({ from: shownState ?? 'boot', to: state });
+      readout.update(dt);
+      // Nobody can play an upright phone, so the run waits until it is turned.
+      if (cover.shown && state === 'run') {
+        ctx.flow.pause();
+        return;
+      }
       if (state === 'run') {
         hud.update(dt);
         touch.update();
         tutorial.update(dt);
-      } else if (state === 'runOver') runOver.update();
+      } else if (state === 'camp') kit.drawNextFace();
+      else if (state === 'runOver') runOver.update();
     },
     dispose() {
       unsubscribe.forEach((off) => off());
       unsubscribe.length = 0;
       for (const [target, type, fn] of listeners) target.removeEventListener(type, fn);
       listeners.length = 0;
-      toasts.slice().forEach(dropToast);
+      toasts.forEach(dropToast);
       modals.clear();
+      hud.dispose();
+      cover.dispose();
       root.replaceChildren();
     },
   };

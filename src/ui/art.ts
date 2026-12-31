@@ -15,6 +15,14 @@ const VISTAS: Record<RouteId | 'camp', string> = {
   route5: new URL('./art/route5.webp', import.meta.url).href,
   camp: new URL('./art/camp.webp', import.meta.url).href,
 };
+/** The same pictures cut to a tall card: a third of the pixels to decode while the row slides. */
+const CARDS: Record<RouteId, string> = {
+  route1: new URL('./art/route1-card.webp', import.meta.url).href,
+  route2: new URL('./art/route2-card.webp', import.meta.url).href,
+  route3: new URL('./art/route3-card.webp', import.meta.url).href,
+  route4: new URL('./art/route4-card.webp', import.meta.url).href,
+  route5: new URL('./art/route5-card.webp', import.meta.url).href,
+};
 const BEASTS: Record<CreatureKind, string> = {
   yeti: new URL('./art/beast-yeti.webp', import.meta.url).href,
   wraith: new URL('./art/beast-wraith.webp', import.meta.url).href,
@@ -41,6 +49,13 @@ const FOCUS: Record<RouteId | 'camp', string> = { route1: '40%', route2: '45%', 
 export function vista(id: RouteId | 'camp', className = 'sk-art'): HTMLImageElement {
   const img = picture(VISTAS[id], className);
   img.style.objectPosition = `${FOCUS[id]} 50%`;
+  return img;
+}
+
+/** Card picture, decoded ahead of time so that it never decodes in the middle of a swipe. */
+export function cardArt(id: RouteId): HTMLImageElement {
+  const img = picture(CARDS[id], 'sk-art');
+  void img.decode?.().catch(() => {});
   return img;
 }
 

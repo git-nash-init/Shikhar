@@ -5,6 +5,7 @@ import { vista, wordmark } from './art';
 import { h, iconEl } from './dom';
 import { dialog, type Kit, type Modals } from './kit';
 import { formatTime } from './logic';
+import { fullscreenButton } from './screenmode';
 import type { SettingsUi } from './settings';
 
 declare const __APP_VERSION__: string;
@@ -28,6 +29,7 @@ export function titleScreen(kit: Kit, settings: SettingsUi): HTMLElement {
       sound: 'uiOpen',
       onTap: () => settings.openSettings(),
     }),
+    fullscreenButton(kit),
     kit.button({
       action: 'begin',
       label: kit.t('ui.title.begin'),

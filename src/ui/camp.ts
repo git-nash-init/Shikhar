@@ -1,15 +1,20 @@
 /** The base camp hub: expedition, climbers, gear and journal, as glass over the live camp. */
 import * as THREE from 'three';
 import { getCharacterDef } from '../core/constants';
-import type { CharacterId, CharacterView, CreatureKind, JournalPageDef, NpcId, RouteId, RouteView, UpgradeView, ExpressionId } from '../core/types';
+import type { CharacterId, CharacterView, CreatureKind, JournalPageDef, MetaApi, NpcId, RouteId, RouteView, UpgradeView, ExpressionId } from '../core/types';
 import { upgradeEffects } from '../gameplay/upgrades';
-import { beast, vista } from './art';
+import { beast, cardArt, vista } from './art';
 import { h, iconEl, type Child } from './dom';
 import { hasIcon, type IconName } from './icons';
 import { dialog, type Kit, type Modals } from './kit';
 import { difficultyPips } from './logic';
 import { journey } from './menus';
 import type { SettingsUi } from './settings';
+import { Slider } from './slider';
+
+type Choice = RouteId | 'daily';
+/** Faces the run may need besides the plain one. */
+const MOODS: ExpressionId[] = ['strained', 'hurt', 'cold'];
 
 type Tab = 'expedition' | 'climbers' | 'gear' | 'journal';
 
@@ -46,6 +51,8 @@ const EFFECTS: Record<string, [string, (l: Record<string, number>) => string]> =
   luckyCharm: ['ui.gear.luck', (l) => pct(upgradeEffects(l).stoneBonus)],
 };
 
+type Daily = ReturnType<MetaApi['getDaily']>;
+
 export class CampScreen {
   private tab: Tab = 'expedition';
   private routeChoice: RouteId | 'daily' | null = null;
@@ -58,6 +65,15 @@ export class CampScreen {
   private justBought: string | null = null;
   private stonesShown: number | null = null;
   private showcase = false;
+  private stage: HTMLElement | null = null;
+  private chip = h('div');
+  private talk = h('div');
+  private talkOf: NpcId | null = null;
+  private tabButtons: [Tab, HTMLButtonElement][] = [];
+  private adsTab: HTMLButtonElement | null = null;
+  /** The row of routes, kept between visits so its pictures are decoded once. */
+  private routes: { key: string; slider: Slider; choices: Choice[]; cards: HTMLElement[]; pick: (choice: Choice, tapped: boolean) => void } | null = null;
+  private gearAt = 0;
 
   constructor(
     private kit: Kit,
@@ -100,19 +116,13 @@ export class CampScreen {
     return true;
   }
 
+  /** The whole screen. Built on arrival; after that `refresh` changes only what differs. */
   build(): HTMLElement {
     const kit = this.kit;
     const t = (key: string) => kit.t(key);
-    const stones = kit.ctx.save.data.stones;
-
-    const chip = kit.stonesChip(stones);
-    if (this.stonesShown !== null && this.stonesShown !== stones) {
-      kit.countUp(chip.querySelector('b')!, this.stonesShown, stones, (n) => kit.num(n), 600);
-      chip.classList.add('is-changed');
-    }
-    this.stonesShown = stones;
-
-    const npc = TABS.find(([tab]) => tab === this.tab)![2];
+    this.chip = h('div', 'sk-chip-slot');
+    this.talk = h('div', 'sk-talk');
+    this.talkOf = null;
     const top = h(
       'header',
       'sk-top',
@@ -125,12 +135,13 @@ export class CampScreen {
         onTap: () => void kit.ctx.flow.toMenu(),
       }),
       kit.heading('h1', t('ui.camp.title')),
-      this.speech(npc),
-      chip,
+      this.talk,
+      this.chip,
       kit.button({ action: 'settings', icon: 'gear', aria: t('ui.settings'), className: 'sk-round', sound: 'uiOpen', onTap: () => this.settings.openSettings() }),
     );
 
     const dock = h('nav', 'sk-glass sk-dock');
+    this.tabButtons = [];
     for (const [tab, iconName] of TABS) {
       const button = kit.button({
         action: `tab-${tab}`,
@@ -145,53 +156,71 @@ export class CampScreen {
           this.refresh(false, true);
         },
       });
-      button.setAttribute('aria-current', String(tab === this.tab));
+      this.tabButtons.push([tab, button]);
       dock.append(button);
     }
-    dock.append(
-      h('i', 'sk-dock-gap'),
-      kit.button({
-        action: 'remove-ads',
-        icon: kit.ctx.monetization.adsRemoved ? 'check' : 'noads',
-        label: t('ui.ads.remove'),
-        className: 'sk-tab sk-tab-ads',
-        onTap: () => this.settings.openRemoveAds(),
-      }),
-    );
+    this.adsTab = kit.button({
+      action: 'remove-ads',
+      icon: 'noads',
+      label: t('ui.ads.remove'),
+      className: 'sk-tab sk-tab-ads',
+      onTap: () => this.settings.openRemoveAds(),
+    });
+    dock.append(h('i', 'sk-dock-gap'), this.adsTab);
 
-    const stage = h('main', `sk-stage is-${this.tab}`, ...this.buildTab());
-    this.root = h('div', 'sk-screen sk-camp', top, stage, dock);
-    this.justBought = null;
-    this.syncCamera();
-    this.reveal(this.root);
+    this.stage = h('main', 'sk-stage');
+    this.root = h('div', 'sk-screen sk-camp', top, this.stage, dock);
+    // What a run will show of this climber, made while there is time.
+    const climber = kit.ctx.save.data.selectedCharacter;
+    kit.prepareFace(climber, 160);
+    if (kit.ctx.render.tier !== 'low') for (const mood of MOODS) kit.prepareFace(climber, 160, mood);
+    this.fill();
     return this.root;
   }
 
-  /** Scrolls the chosen card into view once the screen is in the page. */
-  private reveal(root: HTMLElement): void {
-    requestAnimationFrame(() => {
-      const rail = root.querySelector<HTMLElement>('.sk-rail');
-      const card = rail?.querySelector<HTMLElement>('[aria-pressed="true"]');
-      if (!rail || !card || rail.scrollLeft > 0) return;
-      const over = card.offsetLeft + card.offsetWidth + 24 - rail.clientWidth;
-      if (over > 0) rail.scrollLeft = over;
-    });
+  /** Brings every part that can change up to date. */
+  private fill(): void {
+    const { kit, stage } = this;
+    if (!stage) return;
+    const stones = kit.ctx.save.data.stones;
+    if (stones !== this.stonesShown || !this.chip.firstChild) {
+      const chip = kit.stonesChip(stones);
+      if (this.stonesShown !== null && this.stonesShown !== stones) {
+        kit.countUp(chip.querySelector('b')!, this.stonesShown, stones, (n) => kit.num(n), 600);
+        chip.classList.add('is-changed');
+      }
+      this.stonesShown = stones;
+      this.chip.replaceChildren(chip);
+    }
+    for (const [tab, button] of this.tabButtons) button.setAttribute('aria-current', String(tab === this.tab));
+    this.adsTab?.querySelector('.sk-ic')?.replaceWith(iconEl(kit.ctx.monetization.adsRemoved ? 'check' : 'noads'));
+    const npc = TABS.find(([tab]) => tab === this.tab)![2];
+    if (npc !== this.talkOf) {
+      this.talkOf = npc;
+      this.talk.replaceChildren(this.speech(npc) as Node);
+    }
+    stage.className = `sk-stage is-${this.tab}`;
+    this.syncCamera();
+    stage.replaceChildren(...(this.buildTab().filter(Boolean) as Node[]));
+    this.justBought = null;
   }
 
-  /** Rebuilds in place, keeping scroll positions. `enter` replays the panel entrance. */
+  /** Redraws the open tab, keeping scroll positions. `enter` replays the panel entrance. */
   refresh(keepScroll = true, enter = false): void {
-    const old = this.root;
-    if (!old || !old.isConnected) return;
-    const scrolls = Array.from(old.querySelectorAll('.sk-scroll'), (el) => [el.scrollTop, el.scrollLeft]);
-    const next = this.build();
-    next.classList.add(enter ? 'is-switch' : 'is-still');
-    old.replaceWith(next);
-    if (keepScroll) {
-      next.querySelectorAll('.sk-scroll').forEach((el, i) => {
-        el.scrollTop = scrolls[i]?.[0] ?? 0;
-        el.scrollLeft = scrolls[i]?.[1] ?? 0;
-      });
-    }
+    const { root, stage } = this;
+    if (!root?.isConnected || !stage) return;
+    const scrolls = Array.from(stage.querySelectorAll('.sk-scroll'), (el) => el.scrollTop);
+    root.classList.remove('is-still');
+    this.fill();
+    stage.classList.toggle('is-still', !enter);
+    if (keepScroll) stage.querySelectorAll('.sk-scroll').forEach((el, i) => (el.scrollTop = scrolls[i] ?? 0));
+  }
+
+  /** Left and right on a keyboard. */
+  slide(step: number): boolean {
+    if (this.tab !== 'expedition' || !this.routes) return false;
+    this.routes.slider.step(step);
+    return true;
   }
 
   private speech(id: NpcId): Child {
@@ -233,14 +262,13 @@ export class CampScreen {
     return new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(day);
   }
 
-  private routeCard(r: RouteView, selected: boolean, choose: () => void): HTMLElement {
+  private routeCard(r: RouteView, choose: () => void): HTMLElement {
     const { kit } = this;
-    const card = kit.button({ action: `route-${r.id}`, onTap: choose });
+    const card = kit.button({ action: `route-${r.id}`, sound: r.unlocked ? 'uiTap' : 'uiLocked', onTap: choose });
     card.className = `sk-btn sk-card${r.unlocked ? '' : ' is-locked'}`;
-    card.setAttribute('aria-pressed', String(selected));
     const difficulty = this.pips(difficultyPips(r.difficulty), 5, kit.t('ui.route.difficulty'), 'is-peaks');
     card.append(
-      vista(r.id),
+      cardArt(r.id),
       r.unlocked
         ? h('span', 'sk-card-top', difficulty, r.summits > 0 ? h('span', 'sk-tag is-gold', iconEl('summit'), h('b', 'sk-num', String(r.summits))) : null)
         : h('span', 'sk-card-top', difficulty, h('span', 'sk-tag', iconEl('lock'))),
@@ -272,19 +300,39 @@ export class CampScreen {
       const open = routes.filter((r) => r.unlocked);
       this.routeChoice = (open.find((r) => r.summits === 0) ?? open[open.length - 1])?.id ?? 'route1';
     }
-    const isDaily = this.routeChoice === 'daily';
-    const route = routes.find((r) => r.id === (isDaily ? daily.routeId : this.routeChoice)) ?? routes[0];
-    const choose = (id: RouteId | 'daily') => () => {
-      if (this.routeChoice === id) return;
-      this.routeChoice = id;
-      this.refresh();
-    };
+    const key = JSON.stringify([kit.ctx.i18n.language, routes, daily]);
+    if (this.routes?.key !== key) this.routes = this.routeRow(key, routes, daily);
+    const { slider, choices, cards } = this.routes;
+    this.press(cards, choices);
+    const at = choices.indexOf(this.routeChoice);
+    if (at !== slider.index) slider.go(at, false);
+    return [slider.element, this.brief(routes, daily)];
+  }
 
-    const today = kit.button({ action: 'route-daily', onTap: choose('daily') });
+  private press(cards: HTMLElement[], choices: Choice[]): void {
+    cards.forEach((card, i) => card.setAttribute('aria-pressed', String(choices[i] === this.routeChoice)));
+  }
+
+  private routeRow(key: string, routes: RouteView[], daily: Daily): NonNullable<CampScreen['routes']> {
+    const kit = this.kit;
+    const pick = (choice: Choice, tapped: boolean) => {
+      const row = this.routes;
+      if (!row) return;
+      if (tapped) row.slider.go(row.choices.indexOf(choice));
+      if (this.routeChoice === choice) return;
+      this.routeChoice = choice;
+      this.press(row.cards, row.choices);
+      const old = this.stage?.querySelector('.sk-brief');
+      if (!old) return;
+      const next = this.brief(meta.listRoutes(), meta.getDaily());
+      next.classList.add('is-swap');
+      old.replaceWith(next);
+    };
+    const meta = kit.ctx.gameplay.meta;
+    const today = kit.button({ action: 'route-daily', onTap: () => pick('daily', true) });
     today.className = 'sk-btn sk-card sk-daily';
-    today.setAttribute('aria-pressed', String(isDaily));
     today.append(
-      vista(daily.routeId),
+      cardArt(daily.routeId),
       h('span', 'sk-card-top', h('span', 'sk-tag is-gold', iconEl('star'), h('b', '', kit.t('ui.today')))),
       h(
         'span',
@@ -294,10 +342,24 @@ export class CampScreen {
         daily.bestScore > 0 ? h('small', 'sk-best', iconEl('trophy'), h('span', 'sk-num', kit.num(daily.bestScore))) : h('small', '', kit.t('ui.route.unclimbed')),
       ),
     );
-    const rail = h('div', 'sk-rail sk-scroll', today);
-    for (const r of routes) rail.append(this.routeCard(r, !isDaily && r.id === route?.id, choose(r.id)));
-    if (!route) return [rail];
+    const choices: Choice[] = ['daily', ...routes.map((r) => r.id)];
+    const cards = [today, ...routes.map((r) => this.routeCard(r, () => pick(r.id, true)))];
+    const slider = new Slider(kit, {
+      items: cards,
+      label: kit.t('ui.route.list'),
+      align: 'center',
+      start: Math.max(0, choices.indexOf(this.routeChoice!)),
+      arrows: { prev: 'route-prev', next: 'route-next', prevLabel: kit.t('ui.route.prev'), nextLabel: kit.t('ui.route.next') },
+      onSettle: (i) => pick(choices[i], false),
+    });
+    return { key, slider, choices, cards, pick };
+  }
 
+  /** What the chosen route is, and the way out. */
+  private brief(routes: RouteView[], daily: Daily): HTMLElement {
+    const kit = this.kit;
+    const isDaily = this.routeChoice === 'daily';
+    const route = routes.find((r) => r.id === (isDaily ? daily.routeId : this.routeChoice)) ?? routes[0];
     const locked = !isDaily && !route.unlocked;
     const routeName = kit.name(`route.${route.id}.name`, route.id);
     const desc = isDaily ? kit.t('ui.daily.desc') : kit.name(`route.${route.id}.desc`);
@@ -309,16 +371,12 @@ export class CampScreen {
       disabled: locked,
       onTap: () => {
         kit.loadingRoute = route.id;
-        // Portraits can only be made at camp, so make the ones the run will show now.
-        const climber = kit.ctx.save.data.selectedCharacter;
-        const faces: ExpressionId[] = kit.ctx.render.tier === 'low' ? ['neutral'] : ['neutral', 'strained', 'hurt', 'cold'];
-        for (const face of faces) kit.portraitUrl(climber, 128, face);
-        kit.portraitUrl(climber, 128);
-        kit.portraitUrl(climber, 160);
+        // The run cannot make portraits. The plain one is a must; moods come from quiet frames at camp.
+        kit.portraitUrl(kit.ctx.save.data.selectedCharacter, 160);
         void kit.ctx.flow.startRun(route.id, { daily: isDaily });
       },
     });
-    const detail = h(
+    return h(
       'section',
       'sk-glass sk-brief',
       h(
@@ -331,7 +389,6 @@ export class CampScreen {
       journey(kit, route.biomes),
       go,
     );
-    return [rail, detail];
   }
 
   // ---------------------------------------------------------------- climbers
@@ -342,15 +399,20 @@ export class CampScreen {
     const characters = meta.listCharacters();
     const viewed = characters.find((c) => c.id === this.climber) ?? characters.find((c) => c.selected) ?? characters[0];
     const roster = h('div', 'sk-roster');
+    const faces = new Map<CharacterId, HTMLElement>();
     for (const c of characters) {
       const button = kit.button({
         action: `climber-${c.id}`,
-        sound: 'uiTab',
+        sound: c.unlocked ? 'uiTab' : 'uiLocked',
         aria: kit.name(`char.${c.id}.name`, c.id),
         onTap: () => {
-          if (this.climber === c.id) return;
+          if ((this.climber ?? viewed?.id) === c.id) return;
           this.climber = c.id;
-          this.refresh(false);
+          for (const [id, face] of faces) face.setAttribute('aria-pressed', String(id === c.id));
+          panel.querySelector('.sk-profile-main')?.replaceWith(this.profile(c));
+          panel.parentElement?.querySelector('.sk-stand')?.remove();
+          const stand = this.stand(c);
+          if (stand) panel.after(stand);
         },
       });
       button.className = `sk-btn sk-face${c.unlocked ? '' : ' is-locked'}${c.selected ? ' is-chosen' : ''}`;
@@ -358,17 +420,17 @@ export class CampScreen {
       button.append(kit.portrait(c.id, '', 160));
       if (!c.unlocked) button.append(h('span', 'sk-face-mark', iconEl('lock')));
       else if (c.selected) button.append(h('span', 'sk-face-mark is-on', iconEl('check')));
+      faces.set(c.id, button);
       roster.append(button);
     }
-    if (!viewed) return [h('section', 'sk-glass sk-profile', roster)];
+    const panel = h('section', 'sk-glass sk-profile', roster, viewed ? this.profile(viewed) : null);
+    return viewed ? [panel, this.stand(viewed)] : [panel];
+  }
 
-    const panel = h('section', 'sk-glass sk-profile', roster, this.profile(viewed));
-    // The figure in the camp is the chosen climber. While looking at someone else, show their picture.
-    let stand: HTMLElement | null = null;
-    if (!this.preview(viewed.selected ? null : viewed.id) && !viewed.selected) {
-      stand = h('div', 'sk-stand', kit.portrait(viewed.id, 'is-large', 512));
-    }
-    return [panel, stand];
+  /** The figure in the camp is the chosen climber. While looking at someone else, show their picture. */
+  private stand(viewed: CharacterView): HTMLElement | null {
+    if (this.preview(viewed.selected ? null : viewed.id) || viewed.selected) return null;
+    return h('div', 'sk-stand', this.kit.portrait(viewed.id, 'is-large', 512));
   }
 
   private profile(c: CharacterView): HTMLElement {
@@ -454,8 +516,9 @@ export class CampScreen {
     const meta = kit.ctx.gameplay.meta;
     const upgrades = meta.listUpgrades();
     const stones = kit.ctx.save.data.stones;
-    const grid = h('div', 'sk-gear sk-scroll');
-    if (!upgrades.length) grid.append(h('p', 'sk-empty', kit.t('ui.gear.empty')));
+    if (!upgrades.length) return h('section', 'sk-glass sk-shop', h('p', 'sk-empty', kit.t('ui.gear.empty')));
+    // Columns of three: they fill a wide screen, and slide sideways on a narrow one.
+    const columns: HTMLElement[] = [];
     for (const up of upgrades) {
       const max = up.cost === null;
       const short = max ? 0 : up.cost! - stones;
@@ -490,9 +553,11 @@ export class CampScreen {
       );
       tile.title = desc;
       if (bought) tile.append(h('span', 'sk-burst'));
-      grid.append(tile);
+      if ((columns[columns.length - 1]?.childElementCount ?? 3) >= 3) columns.push(h('div', 'sk-gear-column'));
+      columns[columns.length - 1].append(tile);
     }
-    return h('section', 'sk-glass sk-shop', grid);
+    const slider = new Slider(kit, { items: columns, className: 'sk-gear', label: kit.t('ui.tab.gear'), align: 'start', start: this.gearAt, onMove: (i) => (this.gearAt = i) });
+    return h('section', 'sk-glass sk-shop', slider.element);
   }
 
   // ---------------------------------------------------------------- journal
@@ -529,12 +594,12 @@ export class CampScreen {
 
   private chapters(pages: readonly JournalPageDef[]): HTMLElement {
     const { kit } = this;
-    const row = h('div', 'sk-chapters sk-scroll');
-    if (!pages.length) row.append(h('p', 'sk-empty', kit.t('ui.journal.empty')));
+    if (!pages.length) return h('p', 'sk-empty', kit.t('ui.journal.empty'));
+    const chapters: HTMLElement[] = [];
     const byRoute = new Map<RouteId, JournalPageDef[]>();
     pages.forEach((page) => byRoute.set(page.routeId, [...(byRoute.get(page.routeId) ?? []), page]));
     for (const [routeId, list] of byRoute) {
-      const chapter = h('section', 'sk-chapter', h('header', '', vista(routeId), h('b', '', kit.name(`route.${routeId}.name`, routeId))));
+      const chapter = h('section', 'sk-chapter', h('header', '', cardArt(routeId), h('b', '', kit.name(`route.${routeId}.name`, routeId))));
       for (const page of list) {
         const has = kit.ctx.save.data.journal.includes(page.id);
         const slip = kit.button({ action: `page-${page.id}`, disabled: !has, onTap: () => this.readPage(page) });
@@ -546,9 +611,9 @@ export class CampScreen {
         );
         chapter.append(slip);
       }
-      row.append(chapter);
+      chapters.push(chapter);
     }
-    return row;
+    return new Slider(kit, { items: chapters, className: 'sk-chapters', label: kit.t('ui.journal.pages'), align: 'start' }).element;
   }
 
   private bestiary(): HTMLElement {
