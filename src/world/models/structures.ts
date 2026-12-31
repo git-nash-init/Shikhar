@@ -313,8 +313,14 @@ export function stairs(seed: number, treads: readonly Tread[], ground: (x: numbe
     while (x < 2.6) {
       const w = Math.min(rng.range(1.1, 2.1), 2.7 - x);
       if (w > 0.35 && !rng.chance(0.07)) {
-        stone.at(tread.x, tread.y, tread.z, tread.yaw).paint(STONES[rng.int(0, 3)], rng.range(0.86, 1.04));
-        stone.box(x + w / 2, -0.42 + rng.range(-0.02, 0.02), 0, w - 0.03, 0.47, 0.86, rng, 0.025);
+        // Every stone lies on its own bit of slope, so none digs its end into the hillside.
+        const cos = Math.cos(tread.yaw);
+        const sin = Math.sin(tread.yaw);
+        const y0 = ground(tread.x + cos * x, tread.z - sin * x);
+        const y1 = ground(tread.x + cos * (x + w), tread.z - sin * (x + w));
+        const mid = x + w / 2;
+        stone.at(tread.x + cos * mid, (y0 + y1) / 2 + 0.05, tread.z - sin * mid, tread.yaw, 1, 0, Math.atan2(y1 - y0, w)).paint(STONES[rng.int(0, 3)], rng.range(0.86, 1.04));
+        stone.box(0, -0.42 + rng.range(-0.02, 0.02), 0, w - 0.03, 0.47, 0.86, rng, 0.025);
       }
       x += w;
     }
