@@ -5,7 +5,7 @@ import type { GameContext, GameEvents, GameState, RunResult } from '../../src/co
 import { consentFrom } from '../../src/monetization/admobPort';
 import type { AdKind, AdPort, ConsentState } from '../../src/monetization/adPort';
 import type { AdEvent } from '../../src/monetization/adSession';
-import { resolveAdUnitId, TEST_INTERSTITIAL_ID } from '../../src/monetization/config';
+import { isAdMobAppId, isAdUnitId, resolveAdUnitId, TEST_INTERSTITIAL_ID, TEST_REWARDED_ID } from '../../src/monetization/config';
 import type { Ownership } from '../../src/monetization/entitlement';
 import { createNativeMonetization } from '../../src/monetization/native';
 
@@ -565,6 +565,24 @@ describe('configuration', () => {
     expect(resolveAdUnitId(' ca-app-pub-1234567890123456/1234567890 ', TEST_INTERSTITIAL_ID, 'X')).toBe(
       'ca-app-pub-1234567890123456/1234567890',
     );
+  });
+
+  it('tells ad unit ids and app ids apart', () => {
+    const unit = 'ca-app-pub-1234567890123456/1234567890';
+    const app = 'ca-app-pub-1234567890123456~1234567890';
+    expect([unit, TEST_INTERSTITIAL_ID, TEST_REWARDED_ID].every(isAdUnitId)).toBe(true);
+    expect(isAdUnitId(app)).toBe(false);
+    expect(isAdMobAppId(app)).toBe(true);
+    expect(isAdMobAppId(unit)).toBe(false);
+    for (const bad of ['', ` ${unit}`, `${unit}\n`, `${unit}1`, unit.slice(0, -1), unit.replace('pub-1', 'pub-'), 'pub-1234567890123456']) {
+      expect(isAdUnitId(bad)).toBe(false);
+      expect(isAdMobAppId(bad.replace('/', '~'))).toBe(false);
+    }
+  });
+
+  it('says so when an app id was given as an ad unit id', () => {
+    resolveAdUnitId('ca-app-pub-1234567890123456~1234567890', TEST_INTERSTITIAL_ID, 'X');
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('X is an AdMob app id'));
   });
 
   it('reads consent', () => {

@@ -12,13 +12,22 @@
 export const TEST_INTERSTITIAL_ID = 'ca-app-pub-3940256099942544/1033173712';
 export const TEST_REWARDED_ID = 'ca-app-pub-3940256099942544/5224354917';
 
-const AD_UNIT = /^ca-app-pub-\d{16}\/\d{10}$/;
+/** An ad unit id: `ca-app-pub-` + 16 digits + `/` + 10 digits. */
+export function isAdUnitId(value: string): boolean {
+  return /^ca-app-pub-\d{16}\/\d{10}$/.test(value);
+}
+
+/** An AdMob app id: the same with `~` instead of `/`. */
+export function isAdMobAppId(value: string): boolean {
+  return /^ca-app-pub-\d{16}~\d{10}$/.test(value);
+}
 
 export function resolveAdUnitId(value: string | undefined, testId: string, name: string): string {
   const id = (value ?? '').trim();
   if (!id) return testId;
-  if (AD_UNIT.test(id)) return id;
-  console.warn(`[ads] ${name} is not an ad unit id (ca-app-pub-.../...); using the test ad unit`);
+  if (isAdUnitId(id)) return id;
+  const what = isAdMobAppId(id) ? 'is an AdMob app id' : 'is not an ad unit id';
+  console.warn(`[ads] ${name} ${what} (expected ca-app-pub-.../...); using the test ad unit`);
   return testId;
 }
 
