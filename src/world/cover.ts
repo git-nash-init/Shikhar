@@ -17,7 +17,7 @@ export const TILE = 6;
 const STRIDE = 11;
 const TIERS: Record<QualityTier, { reach: number; density: number; perFrame: number }> = {
   low: { reach: 15, density: 0.42, perFrame: 1 },
-  medium: { reach: 27, density: 0.75, perFrame: 2 },
+  medium: { reach: 26, density: 0.68, perFrame: 2 },
   high: { reach: 38, density: 1, perFrame: 3 },
 };
 const K = Object.fromEntries(COVER_KINDS.map((kind, i) => [kind, i])) as Record<CoverKind, number>;
@@ -197,7 +197,7 @@ export class GroundCover {
   private scanIn = 0;
   private fresh = true;
 
-  constructor(private field: TerrainField, private layout: Layout, private library: SceneryLibrary) {
+  constructor(private field: TerrainField, private layout: Layout, private library: SceneryLibrary, private player: THREE.Camera) {
     this.group.name = 'cover';
   }
 
@@ -298,6 +298,7 @@ export class GroundCover {
     for (const kind of COVER_KINDS) {
       const { geometry, material, cap } = this.library.cover[kind];
       const mesh = instanced(geometry, this.library.material(material), cap, true);
+      skipMirror(mesh, this.player);
       mesh.name = `cover-${kind}`;
       this.meshes.push(mesh);
       this.group.add(mesh);
@@ -325,6 +326,21 @@ export function instanced(geometry: THREE.BufferGeometry, material: THREE.Materi
   mesh.count = 0;
   mesh.visible = false;
   return mesh;
+}
+
+/**
+ * Leaves a mesh out of the river's mirror: an instanced mesh with a count of
+ * zero is neither drawn nor counted. For things too small to make out there.
+ */
+export function skipMirror(mesh: THREE.InstancedMesh, player: THREE.Camera): void {
+  let count = 0;
+  mesh.onBeforeRender = (_renderer, _scene, camera) => {
+    count = mesh.count;
+    if (camera !== player) mesh.count = 0;
+  };
+  mesh.onAfterRender = () => {
+    mesh.count = count;
+  };
 }
 
 export function commit(mesh: THREE.InstancedMesh, count: number): void {

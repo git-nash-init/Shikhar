@@ -42,8 +42,14 @@ interface WallOptions {
   footing?: number;
 }
 
+/** Weak phones get walls of fewer, larger stones. Only looks change: footprints and colliders do not. */
+export const masonry = { size: 1 };
+
 /** Dry-stone wall of uneven courses with a broken top. */
-function blockWall(mb: MeshBuilder, rng: Rng, a: readonly [number, number], b: readonly [number, number], options: WallOptions): void {
+function blockWall(mb: MeshBuilder, source: Rng, a: readonly [number, number], b: readonly [number, number], options: WallOptions): void {
+  // Stones draw from their own stream, so their number cannot shift what is built after them.
+  const rng = new Rng(source.int(1, 1e9));
+  const { size } = masonry;
   const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
   const yaw = Math.atan2(-(b[1] - a[1]), b[0] - a[0]);
   const thickness = options.thickness ?? 0.7;
@@ -62,11 +68,11 @@ function blockWall(mb: MeshBuilder, rng: Rng, a: readonly [number, number], b: r
   let y = -(options.footing ?? 0.5);
   let course = 0;
   while (y < 9) {
-    const h = course === 0 ? 0.75 : rng.range(0.24, 0.46);
+    const h = course === 0 ? 0.75 : rng.range(0.24, 0.46) * size;
     let x = course % 2 ? -0.3 : 0;
     let any = false;
     while (x < length) {
-      const w = Math.min(rng.range(0.4, 1.25), length - x + 0.05);
+      const w = Math.min(rng.range(0.4, 1.25) * size, length - x + 0.05);
       const t = clamp((x + w / 2) / length, 0, 1);
       const inOpening = options.openings?.some(([from, to, top]) => t > from && t < to && y < top) ?? false;
       if (w > 0.2 && y + h * 0.5 < options.height(t)) {
@@ -895,19 +901,22 @@ export function maniWall(kit: Kit, seed: number, length: number): void {
 }
 
 /** Mouth of a cave set into a cliff; opening faces +Z. */
+const CRAG = { round: 0.03, strata: 0.1 };
+
 export function caveMouth(seed: number, ice: boolean): Kit {
   const kit = new Kit();
   const rng = new Rng(seed);
-  const shell = kit.use(ice ? 'ice' : 'rock').paint(ice ? 0xa6d3e8 : 0x6e675f);
+  const shell = kit.use(ice ? 'ice' : 'rock').paint(ice ? 0xa6d3e8 : 0xb8afa2);
   const lobes = 11;
   for (let i = 0; i < lobes; i++) {
     const a = -0.25 + (i / (lobes - 1)) * (Math.PI + 0.5);
     const r = 3.95 + rng.range(-0.1, 0.35);
     const s = rng.range(0.95, 1.35);
-    shell.at(-Math.cos(a) * r, Math.sin(a) * r * 1.05 - 0.2, rng.range(-0.5, 0.1), rng.range(0, 6), [s, s * 0.95, s * 1.35]).rock(seed + i, 1, 8, 0.28, 0.95);
+    // Split blocks leaning on one another around the opening, not a string of pebbles.
+    shell.at(-Math.cos(a) * r, Math.sin(a) * r * 1.05 - 0.2, rng.range(-0.7, 0.2), rng.range(-0.5, 0.5), [s * 1.3, s * 1.15, s * 1.6], rng.range(-0.35, 0.35)).rock(seed + (i % 5), 3, 12, 0.2, 0.95, CRAG);
   }
   for (const [x, y, s] of [[-5.3, 0.8, 2.3], [5.4, 1, 2.5], [-3.4, 5.1, 2.6], [3.2, 5.4, 2.7], [0, 6.6, 2.6]] as const) {
-    shell.at(x, y, -2.6, x, [s, s, s * 1.1]).rock(seed + 50 + Math.round(x * 3), 2, 9, 0.3, 0.95);
+    shell.at(x, y, -2.8, x * 0.3, [s * 1.25, s * 1.05, s * 1.3]).rock(seed + 50 + Math.round(x * 3), 3, 13, 0.22, 0.95, CRAG);
   }
   // Throat: rings that fall away into the dark.
   const dark = kit.use('painted').at(0, 0, 0);

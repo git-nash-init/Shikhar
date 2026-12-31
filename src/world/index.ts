@@ -17,6 +17,7 @@ import { smoothstep } from '../core/noise';
 import type { EnvironmentState, GameContext, RunPlan, SpawnKind, SurfaceKind, WorldApi, WorldFeature } from '../core/types';
 import { buildBackdrop, placeBackdrop, type Backdrop } from './backdrop';
 import { Ground } from './ground';
+import { masonry } from './models/structures';
 import { LayoutBuilder, findSpawnPoints, type Layout } from './layout';
 import { SceneryLibrary } from './library';
 import { Scenery } from './scenery';
@@ -144,6 +145,7 @@ export function createWorld(ctx: GameContext): WorldApi {
     }
     field.finish();
 
+    masonry.size = ctx.render.tier === 'low' ? 1.5 : 1;
     const dresser = new LayoutBuilder(field);
     for (const step of dresser.run()) {
       void step;

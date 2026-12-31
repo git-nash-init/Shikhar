@@ -112,7 +112,7 @@ export class SceneryLibrary {
       scree: prop([0.4, 2.6], [[part(scree(8, 34, 0), 'rock', false)], [part(scree(8, 9, 0), 'rock', false)]], true),
       log: prop([0.7, 3], [[part(fallenLog(4, 12), 'bark')], [part(fallenLog(4, 6), 'bark', false)]]),
       stump: prop([2], [[part(stump(6), 'bark')]]),
-      cairn: prop([0.6, 3.6], [[part(cairn(2, 3), 'rock')], [part(cairn(2, 1), 'rock')]]),
+      cairn: prop([0.6, 3.6], [[part(cairn(2, 2), 'rock')], [part(cairn(2, 1), 'rock')]]),
       chorten: prop([6], [[part(chortenModel, 'painted')]]),
       pole: prop([4], [[part(pole, 'wood')]]),
       rope: prop([2.6], [[part(rope, 'painted', false)]]),

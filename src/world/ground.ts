@@ -1,7 +1,8 @@
 /**
  * Terrain meshes. Every chunk holds the full-resolution vertices once and
- * switches between four shared index lists for its level of detail. Skirts
- * hide the seams between levels. A single coarse strip carries the valley on
+ * switches between four shared index lists for its level of detail. The first
+ * and last row of a chunk keep every column at every level, so neighbours always
+ * meet edge to edge; skirts only hide the step down to the coarse strip. A single coarse strip carries the valley on
  * to the horizon.
  *
  * Attributes besides position and normal: `color` (linear albedo), `surface`
@@ -26,7 +27,7 @@ const RANGES: Record<QualityTier, readonly [number, number, number, number]> = {
   high: [100, 230, 380, 640],
 };
 
-function buildIndices(): THREE.BufferAttribute[] {
+export function buildIndices(): THREE.BufferAttribute[] {
   const out: THREE.BufferAttribute[] = [];
   for (let level = 0; level < LEVELS; level++) {
     const s = 1 << level;
@@ -34,18 +35,29 @@ function buildIndices(): THREE.BufferAttribute[] {
     const w = level === 3 ? 2 : s;
     const index: number[] = [];
     for (let r = 0; r < ROWS_PER_CHUNK; r += s) {
+      const first = r === 0;
+      const final = r + s === ROWS_PER_CHUNK;
       for (let c = 0; c + w < COLS; c += w) {
         const a = r * COLS + c;
         const b = a + s * COLS;
+        if (w > 1 && (first || final)) {
+          // A fan from the coarse row to every column of the chunk's edge.
+          const near = first ? 1 : w;
+          const far = final ? 1 : w;
+          const mid = w / 2;
+          for (let j = 0; j < w; j += near) index.push(a + j, b + (near === w ? mid : j < mid ? 0 : w), a + j + near);
+          for (let j = 0; j < w; j += far) index.push(a + (near === w ? (j < mid ? 0 : w) : mid), b + j, b + j + far);
+          continue;
+        }
         index.push(a, b, a + w, a + w, b, b + w);
       }
     }
-    for (let c = 0; c + w < COLS; c += w) {
+    for (let c = 0; c + 1 < COLS; c++) {
       const f = SKIRT_FRONT + c;
-      index.push(f, c, f + w, f + w, c, c + w);
+      index.push(f, c, f + 1, f + 1, c, c + 1);
       const top = ROWS_PER_CHUNK * COLS + c;
       const k = SKIRT_BACK + c;
-      index.push(top, k, top + w, top + w, k, k + w);
+      index.push(top, k, top + 1, top + 1, k, k + 1);
     }
     out.push(new THREE.BufferAttribute(new Uint16Array(index), 1));
   }

@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/noise';
 import type { GameContext, QualityTier } from '../core/types';
-import { GroundCover, commit, instanced } from './cover';
+import { GroundCover, commit, instanced, skipMirror } from './cover';
 import { Fire } from './fire';
 import { PROP_KINDS, type Layout, type PropKind } from './layout';
 import type { Model, SceneryLibrary } from './library';
@@ -15,9 +15,11 @@ import type { TerrainField } from './terrain';
 /** Ends of the three tree levels, the prop range, and the share of far trees kept outside the corridor. */
 const TIERS: Record<QualityTier, { near: number; mid: number; far: number; prop: number; keep: number }> = {
   low: { near: 15, mid: 44, far: 270, prop: 22, keep: 0.62 },
-  medium: { near: 25, mid: 80, far: 420, prop: 42, keep: 0.9 },
-  high: { near: 36, mid: 120, far: 600, prop: 64, keep: 1 },
+  medium: { near: 20, mid: 68, far: 420, prop: 42, keep: 0.9 },
+  high: { near: 30, mid: 105, far: 600, prop: 64, keep: 1 },
 };
+/** Too small or too low to be made out in the river. */
+const UNMIRRORED: ReadonlySet<string> = new Set(['scree', 'cairn', 'stump', 'log', 'pole', 'rope', 'juniper', 'boulderB', 'slab', 'iceBlock', 'icicles', 'drift', 'sastrugi', 'crevasse', 'snowSlab', 'snowBoulderB']);
 /** Share of a level's range over which it melts into the next. */
 const MELT = 0.16;
 /** Things this close are always drawn, so their shadows are too. */
@@ -67,12 +69,13 @@ export class Scenery {
         const mesh = instanced(geometry, library.material(part.material), capacity, model.tinted && part.material !== 'bark' && part.material !== 'snow');
         mesh.castShadow = part.cast;
         mesh.name = kind;
+        if (UNMIRRORED.has(kind)) skipMirror(mesh, ctx.render.camera);
         this.group.add(mesh);
         return { mesh, fade };
       }));
       this.draws.push({ kind, levels, model });
     }
-    this.cover = new GroundCover(field, layout, library);
+    this.cover = new GroundCover(field, layout, library, ctx.render.camera);
     this.fire = new Fire(ctx, layout.features.filter((f) => f.kind === 'campfire').map((f) => f.position), light);
     this.group.add(this.cover.group, this.fire.group);
   }

@@ -13,7 +13,7 @@ export const BOULDERS: Record<string, { seed: number; cuts: number; rough: numbe
 
 export function boulder(kind: keyof typeof BOULDERS, detail: number): MeshBuilder {
   const { seed, cuts, rough, squash, options } = BOULDERS[kind];
-  return new MeshBuilder([1.4, 1.4, 1.4]).paint(0xf4ede2).rock(seed, detail, cuts, rough, squash, options);
+  return new MeshBuilder([1.08, 1.13, 1.2]).paint(0xf4ede2).rock(seed, detail, cuts, rough, squash, options);
 }
 
 /** The snow that lies on that same rock. */
