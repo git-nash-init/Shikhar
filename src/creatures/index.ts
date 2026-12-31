@@ -27,6 +27,8 @@ export const VIEW: Record<QualityTier, { show: number; max: number; near: number
 };
 /** The boss is seen from further away: it is what the whole trek leads to. */
 const BOSS_SHOW = 1.4;
+/** So is a herd that comes thundering down the trail: it has to be seen in time. */
+const HERD_SHOW = 1.4;
 /** Bodies thin out over the last metres before they are gone. */
 const THIN_OVER = 5;
 /** Bodies beyond these distances move their limbs every second or every third frame. */
@@ -318,7 +320,7 @@ export function createCreatures(ctx: GameContext): PreparedCreatures {
   /** `rank` 0 is the nearest body. */
   const showBody = (c: Creature, rank: number, dt: number, view: (typeof VIEW)[QualityTier]) => {
     let figure = figures.get(c);
-    const show = c.boss ? view.show * BOSS_SHOW : view.show;
+    const show = view.show * (c.boss ? BOSS_SHOW : c.driven || c.boltFor > 6 ? HERD_SHOW : 1);
     if (c.removed || rank >= view.max || c.distance > show) {
       if (figure) release(c, figure);
       return;

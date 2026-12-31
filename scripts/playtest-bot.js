@@ -189,7 +189,7 @@
         else if (kind === 'rockslide') {
           for (const lane of piece.lanes) {
             const ahead = lane.z - p.z;
-            if (ahead < 1.5 || ahead > 3.4) continue;
+            if (ahead < 1.5 || ahead > 4.5) continue;
             // Wait at the line while a boulder is on its way down this lane and close.
             if (piece.rocks.some((b) => b.on && Math.abs(b.z - lane.z) < 1 && (b.x - c) * piece.plan.side > -2 && (b.x - c) * piece.plan.side < 13)) moving = 0;
           }

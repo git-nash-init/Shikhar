@@ -16,7 +16,7 @@ export class Rockslide extends SetPiece {
   override build(): void {
     const { plan } = this;
     const lanes = plan.difficulty > 0.5 ? 4 : 3;
-    for (let i = 0; i < lanes; i++) this.lanes.push({ z: plan.z + 8 + i * ROCKSLIDE.laneGap, next: ROCKSLIDE.warning + i * 0.9 });
+    for (let i = 0; i < lanes; i++) this.lanes.push({ z: plan.z + (i + 1) * ROCKSLIDE.laneGap, next: ROCKSLIDE.warning + i * 0.9 });
     const rubble = 16;
     this.mesh = this.instanced(this.world.visuals.boulder, this.ctx.render.materials.rock(), 12 + rubble);
     for (let i = 0; i < 12; i++) {
@@ -36,7 +36,7 @@ export class Rockslide extends SetPiece {
   }
 
   start(): void {
-    const z = this.plan.z + 16;
+    const z = this.plan.z + ROCKSLIDE.laneGap * 2;
     const x = this.centre(z) + this.plan.side * this.plan.reach;
     this.ctx.events.emit('hazard:triggered', { kind: 'rockfall', position: new THREE.Vector3(x, this.ground(x, z), z) });
     this.ctx.render.addCameraShake(0.4);

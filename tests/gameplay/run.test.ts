@@ -352,9 +352,9 @@ describe('balance', () => {
     const p = h.player.position;
     for (let t = 0; t < 420 && !h.gameplay.run!.down && h.count('run:summit') === 0; t += 1 / 30) {
       if (h.player.control) {
-        p.z += 4.8 / 30;
+        p.z += 6.4 / 30;
         p.x += (h.ctx.world.pathCenterX(p.z) - p.x) * 0.1;
-        h.player.velocity.set(0, 0, 4.8);
+        h.player.velocity.set(0, 0, 6.4);
       }
       h.ctx.clock.now += 1 / 30;
       h.gameplay.update?.(1 / 30);
