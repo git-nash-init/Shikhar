@@ -246,5 +246,5 @@ The playable web version needs GitHub Pages switched on once:
 2. Set **Source** to **GitHub Actions**.
 
 After that the **Web demo** workflow publishes the game on every change to `main` at
-`https://git-nash-init.github.io/shikhar-expedition/`. To publish right away, run that workflow by
+`https://git-nash-init.github.io/Shikhar/`. To publish right away, run that workflow by
 hand from the Actions tab. The web demo has no ads and no purchase.
