@@ -29,6 +29,20 @@ export function createNativeMonetization(ctx: GameContext, deps: NativeDeps): Mo
   let started = false;
   let frames = 0;
   let lastAdMonotonic: number | null = null;
+  let foreground = true;
+  /** The run has reached its death or summit but has not been delivered to onRunEnded yet. */
+  let ending = false;
+  /** The app was away when, or after, the run reached its end: an ad now would greet the returning player. */
+  let leftAtEnd = false;
+
+  const inFront = () => foreground && !(typeof document !== 'undefined' && document.hidden);
+  const onLeft = () => {
+    if (ending) leftAtEnd = true;
+  };
+  const onEnding = () => {
+    ending = true;
+    leftAtEnd = !inFront();
+  };
 
   const controller = new AdController(deps.ads, {
     setAdOnScreen: (on) => gate('ad', on),
@@ -111,8 +125,13 @@ export function createNativeMonetization(ctx: GameContext, deps: NativeDeps): Mo
         pauseRun: () => {
           if (ctx.gameplay.run && ctx.flow.state === 'run') ctx.flow.pause();
         },
-        onPause: () => gate('background', true),
+        onPause: () => {
+          foreground = false;
+          onLeft();
+          gate('background', true);
+        },
         onResume: () => {
+          foreground = true;
           gate('background', false);
           controller.appReturned();
           if (!started) return;
@@ -130,7 +149,15 @@ export function createNativeMonetization(ctx: GameContext, deps: NativeDeps): Mo
       deps.target.addEventListener('pointerdown', () => controller.userInteracted(), true);
       ctx.events.on('run:started', () => {
         bankedRevive = false;
+        ending = leftAtEnd = false;
       });
+      ctx.events.on('player:died', onEnding);
+      ctx.events.on('run:summit', onEnding);
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) onLeft();
+        });
+      }
     },
 
     update() {
@@ -138,8 +165,10 @@ export function createNativeMonetization(ctx: GameContext, deps: NativeDeps): Mo
       if (frames < 2 && ++frames === 2) void start();
     },
 
-    async onRunEnded(result) {
+    async onRunEnded(result, opts) {
       try {
+        const mayShow = opts?.allowAd !== false && inFront() && !leftAtEnd;
+        ending = leftAtEnd = false;
         const sinceAd = lastAdMonotonic === null ? undefined : performance.now() - lastAdMonotonic;
         const before = readPolicy();
         const decision = decideInterstitial({
@@ -147,7 +176,7 @@ export function createNativeMonetization(ctx: GameContext, deps: NativeDeps): Mo
           state: before,
           now: Date.now(),
           adsRemoved: entitlement.removed,
-          adReady: controller.ready('interstitial'),
+          adReady: controller.ready('interstitial') && mayShow,
           sinceAdThisSessionMs: sinceAd,
         });
         if (!decision.show) {

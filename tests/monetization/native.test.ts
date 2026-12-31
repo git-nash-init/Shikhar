@@ -231,6 +231,99 @@ describe('native monetization', () => {
   });
 });
 
+describe('only in front of the player', () => {
+  const shown = { finishedRuns: 3, runsSinceAd: 3, lastAdAt: null };
+
+  /** Two finished runs, so the next one may be followed by an ad. */
+  async function due() {
+    const t = await setup();
+    await t.finishRun();
+    await t.finishRun();
+    return t;
+  }
+
+  it('counts the run but shows nothing when the flow allows no ad', async () => {
+    const t = await due();
+    await t.money.onRunEnded(died, { allowAd: false });
+    expect(t.ads.show).not.toHaveBeenCalled();
+    expect(t.ctx.save.data.modules.monetization).toEqual(shown);
+    await t.finishRun();
+    expect(t.shows('interstitial')).toBe(1);
+  });
+
+  it('counts runs without an ad towards the grace period', async () => {
+    const t = await setup();
+    await t.money.onRunEnded(died, { allowAd: false });
+    await t.money.onRunEnded(died, { allowAd: false });
+    await t.finishRun();
+    expect(t.shows('interstitial')).toBe(1);
+  });
+
+  it('shows nothing while the app is paused', async () => {
+    const t = await due();
+    t.listeners.pause();
+    await t.money.onRunEnded(died);
+    expect(t.ads.show).not.toHaveBeenCalled();
+    expect(t.ctx.save.data.modules.monetization).toEqual(shown);
+    t.listeners.resume();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.ads.show).not.toHaveBeenCalled();
+    t.events.emit('player:died', { cause: 'cold' });
+    await t.finishRun();
+    expect(t.shows('interstitial')).toBe(1);
+  });
+
+  it('shows nothing while the document is hidden', async () => {
+    const page = Object.assign(new EventTarget(), { hidden: false });
+    vi.stubGlobal('document', page);
+    try {
+      const t = await due();
+      page.hidden = true;
+      await t.money.onRunEnded(died);
+      expect(t.ads.show).not.toHaveBeenCalled();
+      page.hidden = false;
+      // Hidden and back between the death and its delivery, without a pause event.
+      t.events.emit('player:died', { cause: 'cold' });
+      page.hidden = true;
+      page.dispatchEvent(new Event('visibilitychange'));
+      page.hidden = false;
+      page.dispatchEvent(new Event('visibilitychange'));
+      await t.money.onRunEnded(died);
+      expect(t.ads.show).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(['player:died', 'run:summit'] as const)('shows nothing on return when the app was left after %s', async (type) => {
+    const t = await due();
+    t.events.emit(type, { cause: 'cold' });
+    t.listeners.pause();
+    t.listeners.resume();
+    await t.money.onRunEnded(died);
+    expect(t.ads.show).not.toHaveBeenCalled();
+    expect(t.ctx.save.data.modules.monetization).toEqual(shown);
+  });
+
+  it('shows nothing on return for a run that ended in the background', async () => {
+    const t = await due();
+    t.listeners.pause();
+    t.events.emit('player:died', { cause: 'cold' });
+    t.listeners.resume();
+    await t.money.onRunEnded(died);
+    expect(t.ads.show).not.toHaveBeenCalled();
+  });
+
+  it('still shows for a run that was paused and resumed before its end', async () => {
+    const t = await due();
+    t.listeners.pause();
+    t.listeners.resume();
+    t.events.emit('player:died', { cause: 'cold' });
+    await t.finishRun();
+    expect(t.shows('interstitial')).toBe(1);
+  });
+});
+
 describe('configuration', () => {
   it('falls back to the test unit for a missing or wrong id', () => {
     expect(resolveAdUnitId(undefined, TEST_INTERSTITIAL_ID, 'X')).toBe(TEST_INTERSTITIAL_ID);
