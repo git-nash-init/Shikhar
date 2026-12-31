@@ -1,8 +1,8 @@
 /**
  * Surface programs of the low tier. Texture fetches per pixel, shadow lookup included:
  *
- *   terrain   2 on one plain soil, 3 where two surfaces meet, 4 within 26 m
- *   rock, masonry, bark, planks, snow   2, and 3 within 14 m
+ *   terrain   2 on one plain soil, 3 where two surfaces meet, 4 within 25 m
+ *   rock, masonry, bark, planks, snow   2, and 3 within 25 m
  *   foliage   1, plus the leaf atlas the world adds
  *   cloth 2, ice 3, water 3
  *
@@ -36,6 +36,8 @@ varying vec4 vTint; // colour, baked occlusion
 // view-space direction of the first texture axis; which axis the projection looks along
 flat varying vec4 vAlongU;
 flat varying vec4 vAlongV; // second axis; spare
+flat varying vec3 vAxisX; // the object's own axes in view space
+flat varying vec3 vAxisY;
 `;
 
 export const LITE_VERTEX_MAIN = /* glsl */ `
@@ -43,10 +45,12 @@ export const LITE_VERTEX_MAIN = /* glsl */ `
 	mat3 skToView = mat3( modelViewMatrix );
 	#ifdef USE_INSTANCING
 		// In metres, whatever the size of the copy.
-		vObjPos *= length( instanceMatrix[ 1 ].xyz );
+		vObjPos *= vec3( length( instanceMatrix[ 0 ].xyz ), length( instanceMatrix[ 1 ].xyz ), length( instanceMatrix[ 2 ].xyz ) );
 		skToView = skToView * mat3( instanceMatrix );
 	#endif
 	vec3 skN = objectNormal;
+	vAxisX = normalize( skToView[ 0 ] );
+	vAxisY = normalize( skToView[ 1 ] );
 	{
 		vec3 a = abs( skN );
 		float axis = a.y >= max( a.x, a.z ) ? 1.0 : ( a.x >= a.z ? 0.0 : 2.0 );
@@ -68,6 +72,8 @@ varying vec3 vObjPos;
 varying vec4 vTint;
 flat varying vec4 vAlongU;
 flat varying vec4 vAlongV;
+flat varying vec3 vAxisX;
+flat varying vec3 vAxisY;
 vec2 skSlope( vec4 t ) { return t.xy * 2.0 - 1.0; }
 vec4 skTex( float layer, vec2 uv ) { return texture( tDetail, vec3( uv, layer ) ); }
 vec3 skDecode( vec3 c ) { return c * ( c * ( c * 0.305306011 + 0.682171111 ) + 0.012522878 ); }
@@ -307,14 +313,24 @@ const wrap = (name: Name, o: { gain?: number; relief: number; rough: number; flo
 	}
   `,
   surface: /* glsl */ `
-	vec2 uv = skFlat( vObjPos ) * ${(1 / metres(name)).toFixed(4)};
+	vec2 at = skFlat( vObjPos );
+	{
+		// Along the axis this face looks at. Its corners share their normals with other faces, and
+		// an axis taken from one of them draws the scan out into streaks.
+		vec3 face = abs( cross( dFdx( vObjPos ), dFdy( vObjPos ) ) );
+		vec3 skW = normalize( cross( vAxisX, vAxisY ) );
+		if ( face.y >= max( face.x, face.z ) ) { at = vObjPos.xz; skU = vAxisX; skV = skW; }
+		else if ( face.x >= face.z ) { at = vObjPos.zy; skU = skW; skV = vAxisY; }
+		else { at = vObjPos.xy; skU = vAxisX; skV = vAxisY; }
+	}
+	vec2 uv = at * ${(1 / metres(name)).toFixed(4)};
 	vec2 dx = dFdx( uv );
 	vec2 dy = dFdy( uv );
 	vec4 c = texture( tScanColor, vec3( uv, ${at(name)}.0 ) );
 	diffuseColor.rgb = mix( ${mean(name)}, skDecode( c.rgb ), skNoiseAmt ) * skTint;
 	skAo *= mix( 1.0, 0.6 + 0.4 * smoothstep( 0.0, 0.5, c.a ), skAoAmt );
 	skRough = ${o.rough.toFixed(3)};
-	float near = 1.0 - smoothstep( 8.0, 14.0, vViewPosition.z );
+	float near = 1.0 - smoothstep( 14.0, 25.0, vViewPosition.z );
 	if ( near > 0.0 ) {
 		vec4 d = textureGrad( tScanData, vec3( uv, ${at(name)}.0 ), dx, dy );
 		skTilt = skScanSlope( d.rg ) * near * ${o.relief.toFixed(3)};
