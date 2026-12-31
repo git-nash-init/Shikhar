@@ -74,7 +74,8 @@ void main() {
 				float len2 = dot( v, v );
 				sum += max( dot( v, n ) - 0.02 - d * 0.0012, 0.0 ) / ( len2 + 0.02 ) * ( 1.0 - smoothstep( radius, radius * 2.0, sqrt( len2 ) ) );
 			}
-			ao = mix( clamp( 1.0 - sum * 0.17, 0.0, 1.0 ), 1.0, smoothstep( 35.0, 70.0, d ) );
+			// Floored: thin grass blades otherwise punch near-black specks into the ground.
+			ao = mix( clamp( 1.0 - sum * 0.17, 0.55, 1.0 ), 1.0, smoothstep( 35.0, 70.0, d ) );
 		}
 	}
 	#endif
