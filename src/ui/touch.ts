@@ -13,8 +13,11 @@ import { icon, type IconName } from './icons';
 import type { Kit } from './kit';
 import { JOYSTICK_RADIUS, joystickVector } from './logic';
 
-/** How far above the stick's middle the thumb must be to arm the walk lock (the lock's own middle is at 100). */
-const LOCK_REACH = 80;
+/**
+ * How far above the stick's middle the thumb must be to arm the walk lock (the lock's own middle is at 118).
+ * Well past the stick's rim at 60, so a hard push ahead that is simply let go does not lock.
+ */
+const LOCK_REACH = 100;
 
 export type ControlId = InputAction | 'sprint';
 
@@ -210,7 +213,7 @@ export class TouchControls {
       const v = joystickVector(dx, dy);
       // The lock shows once the stick points ahead, and arms when the thumb is on it.
       this.lockFwd(dy < -30 && Math.abs(dx) < -dy);
-      this.armed = dy < -LOCK_REACH && Math.abs(dx) < 46;
+      this.armed = dy < -LOCK_REACH && Math.abs(dx) < 42;
       this.lockArmed(this.armed);
       this.knobX = v.knobX;
       this.knobY = v.knobY;

@@ -113,6 +113,27 @@ await up(1);
 i = await input();
 check('release zeroes movement', i.x === 0 && i.y === 0);
 
+// Walk lock: the thumb slides up onto the lock above the stick and lets go; the hero keeps walking.
+await down(1, 160, 270);
+await move(1, 160, 210);
+await wait(120);
+await move(1, 160, 150);
+await wait(200);
+check('the lock arms with the thumb on it', await run(`document.querySelector('.sk-stick').classList.contains('is-armed')`));
+await up(1);
+await wait(200);
+i = await input();
+check('letting go on the lock keeps walking ahead', i.x === 0 && i.y === 1 && (await run(`window.__shikhar.input.walkLock`)) === true, i);
+check('the stick shows the lock held', await run(`document.querySelector('.sk-stick').classList.contains('is-locked')`));
+await down(1, 170, 280);
+await wait(120);
+i = await input();
+check('a thumb back on the stick takes over', i.y === 0 && (await run(`window.__shikhar.input.walkLock`)) === false, i);
+await up(1);
+await wait(120);
+i = await input();
+check('and letting go then stands still', i.x === 0 && i.y === 0, i);
+
 // Finish the tutorial.
 for (const action of ['jump', 'attack', 'dodge', 'tea']) {
   const [x, y] = await centre(action);

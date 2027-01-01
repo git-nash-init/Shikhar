@@ -40,7 +40,7 @@ await page.waitForFunction(() => document.pointerLockElement === null);
 await page.keyboard.press('Escape');
 await wait(900);
 check('Esc releases and pauses, once', (await run(`return window.states.join()`)) === 'paused', await run(`return window.states.join()`));
-check('the pause screen lists the keys', await run(`return document.querySelectorAll('.sk-key-list .sk-key').length === 10`));
+check('the pause screen lists the keys', await run(`return document.querySelectorAll('.sk-key-list .sk-key').length === 11`));
 await page.locator('[data-action="settings"]').click({ force: true });
 await wait(400);
 await page.keyboard.press('Escape');
