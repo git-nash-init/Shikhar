@@ -99,6 +99,7 @@
 .skp-local-steps { display: grid; }
 .skp-local { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; min-height: 0; }
 .skp-local:has(.is-wide) { grid-template-columns: 1.7fr 1fr; }
+.skp-local-steps .skp-local:not(:has(.is-wide)) { grid-template-columns: 1.45fr 1fr; }
 .skp-local-col { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
 .skp-step { font-weight: 600; line-height: 1.3; color: var(--gold); }
 .skp-wifi { display: flex; align-items: center; gap: 9px; color: var(--parch); }
@@ -107,9 +108,9 @@
 .skp-qr { flex: none; display: block; height: 100%; max-height: 290px; aspect-ratio: 1; border-radius: 10px; background: #fff; image-rendering: pixelated; }
 canvas.skp-qr { width: auto; }
 .skp-qr.is-empty { display: grid; place-items: center; text-align: center; padding: 10px; background: rgba(255, 255, 255, 0.1); }
-.skp-code-side { min-width: 0; display: grid; gap: 8px; align-content: center; }
+.skp-code-side { flex: 1; min-width: 0; display: grid; gap: 8px; align-content: center; }
 .skp-code-side .sk-btn { padding: 4px 12px; }
-.skp-code-side .sk-btn-label { font-size: 16px; white-space: normal; }
+.skp-code-side .sk-btn-label { font-size: 16px; line-height: 1.15; white-space: normal; }
 .skp-code-side small { color: var(--mist); }
 .skp-reader { min-height: 0; display: flex; flex-direction: column; gap: 8px; }
 .skp-reader .skp-field { flex-wrap: wrap; }
@@ -177,6 +178,8 @@ canvas.skp-qr { width: auto; }
 .sk[data-state='run'] .skp-hud.is-on { display: block; position: absolute; inset: 0; }
 .sk.is-cine .skp-hud.is-on { display: none; }
 .skp-mates { position: absolute; left: var(--l); top: calc(var(--t) + 134px); display: grid; gap: 4px; }
+/* The card of the first steps stands in that place on a player's very first run. */
+.sk.has-coach .skp-mates { top: calc(var(--t) + 192px); }
 .skp-mate { display: none; }
 .skp-mate.is-on { position: relative; display: grid; grid-template: auto auto / 5px minmax(0, 1fr); column-gap: 7px; align-items: center; width: 124px; height: 30px; padding: 2px 9px 3px 4px; border-radius: 9px; background: var(--capsule); box-shadow: var(--capsule-edge); contain: strict; }
 .skp-mate-mark { grid-row: 1 / 3; width: 5px; height: 22px; border-radius: 3px; background: var(--slot); }
@@ -229,6 +232,14 @@ canvas.skp-qr { width: auto; }
   .skp-tab { padding: 0 11px; }
   .skp-me { padding-left: 11px; }
   .skp-card { padding: 10px 12px 12px; gap: 6px; }
-  .skp-tally { column-gap: 9px; }
+  .skp-me-code b { font-size: 17px; letter-spacing: 0; }
+  .skp-me-code .sk-round { width: 34px; min-width: 34px; height: 34px; }
+  .skp-code { gap: 8px; }
+  .skp-qr { max-height: 200px; }
+  .skp-code-side .sk-btn { padding: 4px 8px; }
+  .skp-code-side .sk-ic { display: none; }
+  .skp-tally { column-gap: 7px; padding: 8px 10px 9px; }
+  .skp-tally-name { font-size: 13px; gap: 5px; }
+  .skp-tally-head span:last-child { font-size: 11px; }
 }
 @media (min-width: 1200px) { .skp-panel { height: min(100%, 540px); } }

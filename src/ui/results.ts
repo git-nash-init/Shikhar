@@ -113,8 +113,9 @@ export class Results {
     const headline = t(summit ? 'ui.result.summit' : result.outcome === 'abandoned' ? 'ui.result.abandoned' : 'ui.result.fellTitle');
     let end = 0.4;
     if (report) end = this.pages(report);
-    else this.partyTally(0);
     this.summary();
+    // Ended by the host: what the party did is the news, so it stands first.
+    if (!report) this.partyTally(0, true);
 
     const near = h('div', 'sk-nearly');
     if (report?.nearMisses.length) {
@@ -296,10 +297,12 @@ export class Results {
    * Everyone's part in a shared run (src/ui/party/tally.ts). Alone there is none. It also stands when
    * the host ended the climb, which brings no other pages.
    */
-  private partyTally(at: number): number {
+  private partyTally(at: number, first = false): number {
     const shared = this.kit.party?.results();
     if (!shared) return at;
-    this.turnTo(this.section(this.kit.t('party.tally'), 'is-party', shared.tally), at);
+    const page = this.section(this.kit.t('party.tally'), 'is-party', shared.tally);
+    if (first) this.side.prepend(page);
+    this.turnTo(page, at);
     return at + 2.4;
   }
 

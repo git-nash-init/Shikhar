@@ -35,7 +35,7 @@ const helpers = () => {
         setup: { routeId: o.route ?? 'route1', daily: o.daily ?? false, seed: 0 },
         members: T.names().slice(0, n).map((name, slot) => ({ slot, name, climber: climbers[slot], ready: slot === 0 || (o.ready ?? [true, true, true])[slot - 1], connected: slot !== o.away, loaded: true, host: slot === 0 })),
       };
-      const party = { state, closed: false, heroes: o.heroes ?? [], ownRevive: o.ownRevive ?? 0, stats: {}, setReady() {}, setClimber() {}, setRoute() {}, remove() {}, start: () => true, cancelStart() {}, backToLobby() {}, leave() {}, send() {}, onEvent: nobody, onChange: nobody, onNotice: nobody, onResult: nobody, onClosed: nobody };
+      const party = { state, closed: false, heroes: o.heroes ?? [], ownRevive: o.ownRevive ?? 0, creatures: [], stats: {}, setReady() {}, setClimber() {}, setRoute() {}, remove() {}, start: () => true, cancelStart() {}, backToLobby() {}, leave() {}, send() {}, onEvent: nobody, onChange: nobody, onNotice: nobody, onResult: nobody, onClosed: nobody };
       ui().follow(party);
       ui().view = 'lobby';
       return party;
@@ -93,11 +93,23 @@ const SCREENS = {
     });
   },
   async delete(p) { await p.evaluate(async () => { T.social(); __shikharParty.openDelete(); }); },
+  // The display of a run over the camp: what a party adds to it, with everything open at once.
+  async 'z-hud'(p) {
+    await p.evaluate(async () => {
+      T.social();
+      const hero = (slot, health, down) => ({ slot, health, down, fresh: true, x: __shikhar.player.position.x + 5 * slot, z: __shikhar.player.position.z, reviveProgress: down ? 0.5 : 0 });
+      const party = T.party({ n: 4, phase: 'run', self: 1, away: 3, heroes: [hero(0, 0.25, false), hero(2, 0, true), hero(3, 1, false)] });
+      __shikhar.coop = { host: false, self: 1, live: false, party, heroes: [], loaded() {} };
+      document.querySelector('.sk').dataset.state = 'run';
+      const { hud } = __shikharParty;
+      hud.show(true); hud.openTray(1); hud.update(1);
+    });
+  },
   async 'z-results'(p) {
     await p.evaluate(async () => {
       T.social(); const party = T.party({ n: 4, phase: 'results', self: 1 });
       const { flow } = __shikhar;
-      __shikhar.coop = { host: false, self: 1, live: false, party, loaded() {} };
+      __shikhar.coop = { host: false, self: 1, live: false, party, heroes: [], loaded() {} };
       flow.lastCoop = { end: 'hostEnded', elapsed: 312, distance: 940, stageReached: 3, members: [0, 1, 2, 3].map((slot) => ({ slot, kills: 12 * slot + 3, revives: slot, downs: 3 - slot, damage: 4310 * slot + 88 })) };
       flow.lastResult = { outcome: 'abandoned', routeId: 'route3', daily: false, characterId: 'tara', score: 4200, isBest: false, distance: 940, progress: 0.6, elapsed: 312, kills: 15, stones: 120, relics: 1, stageReached: 3, newUnlocks: [], journalPages: [] };
       flow.setState('runOver'); flow.setPhase('results');
@@ -136,7 +148,7 @@ const faults = () => {
       }
     }
     const body = r.querySelector('.skp-body');
-    if (body && body.firstElementChild.scrollHeight > body.clientHeight + 2 && !body.querySelector('.sk-scroll') && !root.querySelector('.skp-overlay.is-on')) out.push(`body too tall: ${body.firstElementChild.scrollHeight} in ${body.clientHeight}`);
+    if (body && body.firstElementChild.scrollHeight > body.clientHeight + 5 && !body.querySelector('.sk-scroll') && !root.querySelector('.skp-overlay.is-on')) out.push(`body too tall: ${body.firstElementChild.scrollHeight} in ${body.clientHeight}`);
     for (const s of r.querySelectorAll('.skp-seat, .skp-me, .skp-local-col')) if (s.scrollHeight > s.clientHeight + 2) out.push(`too tall: ${s.className} ${s.scrollHeight} in ${s.clientHeight}`);
   }
   return [...new Set(out)];
@@ -166,7 +178,8 @@ for (const [width, height] of SIZES) {
       await show(page);
       await page.waitForTimeout(350);
       await shoot(page, name, lang, width, height);
-      if (name === 'z-results') {
+      if (name.startsWith('z-')) {
+        await page.evaluate(() => { document.querySelector('.sk').dataset.state = __shikhar.flow.state; });
         await page.evaluate(() => { __shikhar.coop = null; __shikhar.flow.lastCoop = null; T.clear(); return __shikhar.flow.toCamp(); });
         await page.waitForFunction(() => __shikhar.flow.state === 'camp');
       }

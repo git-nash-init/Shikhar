@@ -617,6 +617,8 @@ export class PartyUi {
     // Presence first: friends should see "on the mountain" at once.
     this.tellFriends();
     this.meetInLobby();
+    // Opened by an invitation: on from the title, once it stands.
+    if (to === 'menu' && this.waitingForCamp) setTimeout(() => void this.kit.ctx.flow.toCamp());
     if (to !== 'camp') return;
     const waiting = this.waitingForCamp;
     this.waitingForCamp = null;

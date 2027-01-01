@@ -238,9 +238,16 @@ export class Social implements SocialApi {
   }
 
   async deleteAccount(): Promise<void> {
-    await this.need().deleteAccount();
-    this.storage?.removeItem(KNOWN_KEY);
+    const next = this.nextSync;
+    // Nothing may be asked in the name of someone who is just being deleted.
     this.nextSync = Infinity;
+    try {
+      await this.need().deleteAccount();
+    } catch (error) {
+      this.nextSync = next;
+      throw error;
+    }
+    this.storage?.removeItem(KNOWN_KEY);
     this.set(empty('signedOut'));
   }
 
