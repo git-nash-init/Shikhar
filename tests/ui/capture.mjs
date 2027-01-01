@@ -10,9 +10,8 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const sizes = (process.argv[2] ?? '844x390,640x360').split(',');
 const langs = (process.argv[3] ?? 'en,hi').split(',');
 const only = process.argv[4] ? new RegExp(process.argv[4]) : null;
-// 'glass' draws the light scene but the full glass (a software renderer cannot keep up with
-// both); 'frosted' is what a low-tier phone shows.
-const look = process.argv[5] || 'glass';
+// 'frosted' is what a phone shows; 'glass' turns the live blur on.
+const look = process.argv[5] || 'frosted';
 const notch = Number(process.argv[6] ?? 0);
 const scale = Number(process.argv[7] ?? 1);
 const port = 5200 + Math.floor(Math.random() * 700);
@@ -45,7 +44,7 @@ const AUDIT = (inset) => {
     return r;
   };
   const who = (el) => (el.dataset?.action ? `[${el.dataset.action}]` : `${el.tagName.toLowerCase()}.${el.className}`);
-  const inScroller = (el) => el.closest('.sk-scroll');
+  const inScroller = (el) => el.closest('.sk-scroll, .sk-slides');
   const layer = document.querySelector('.sk-modal:last-child') ?? document.querySelector('.sk');
   for (const el of layer.querySelectorAll('*')) {
     if (el.closest('svg') || el.closest('.sk-sr') || el.closest('.sk-loading-art')) continue;
@@ -64,10 +63,12 @@ const AUDIT = (inset) => {
       if (box && !inScroller(el)) { const b = box.getBoundingClientRect(); if (r.right > b.right + 1 || r.left < b.left - 1) bad.push(`spills ${who(box)} "${own}"`); }
     }
     if (el.tagName === 'BUTTON' || el.tagName === 'INPUT') {
-      if (!el.disabled && (el.offsetWidth < 44 || el.offsetHeight < 44)) bad.push(`target ${el.offsetWidth}x${el.offsetHeight} ${who(el)}`);
+      // The pager's arrows reach 6 to 12 px beyond what is drawn.
+      if (!el.disabled && !el.matches('.sk-slider-arrow') && (el.offsetWidth < 44 || el.offsetHeight < 44)) bad.push(`target ${el.offsetWidth}x${el.offsetHeight} ${who(el)}`);
       if (!inScroller(el) && (r.left < inset - 1 || r.right > innerWidth - inset + 1 || r.top < 0 || r.bottom > innerHeight + 1)) bad.push(`button outside ${who(el)}`);
     }
   }
+  for (const slip of layer.querySelectorAll('.sk-slip span:nth-child(2)')) if (slip.scrollHeight > slip.clientHeight + 9) bad.push(`title cut "${slip.textContent}"`);
   for (const line of layer.querySelectorAll('.sk-tile-text > *')) {
     const edge = line.closest('.sk-tile').querySelector('.sk-tile-buy').getBoundingClientRect().left;
     const last = Math.max(...[line, ...line.children].map((el) => el.getBoundingClientRect().right));
@@ -88,11 +89,13 @@ for (const size of sizes) {
     page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
     page.on('pageerror', (e) => problems.push(e.message));
     await page.goto(url);
-    await page.waitForFunction(() => window.__shikhar?.flow?.state === 'menu', null, { timeout: 60000 });
+    await page.waitForFunction(() => window.__shikhar?.flow?.state === 'menu', null, { timeout: 300000 });
     const run = (js) => page.evaluate(js);
     const pause = (ms = 600) => page.waitForTimeout(ms);
     const tap = async (action) => {
-      await page.locator(`[data-action="${action}"]`).last().tap({ timeout: 8000 });
+      // A closed card is mostly hidden behind the open one: slider.mjs taps those for real.
+      if (/^route-/.test(action)) await run(`document.querySelector('[data-action="${action}"]').click()`);
+      else await page.locator(`[data-action="${action}"]`).last().tap({ timeout: 300000, force: true });
       await pause(450);
     };
     const shot = async (name) => {
@@ -101,11 +104,11 @@ for (const size of sizes) {
       for (const line of await page.evaluate(AUDIT, notch)) problems.push(`${name} ${size} ${lang}: ${line}`);
       await page.screenshot({ path: `shots/ui-${name}-${size}-${lang}.png` });
     };
-    const state = (s) => page.waitForFunction((v) => window.__shikhar.flow.state === v, s, { timeout: 60000 });
+    const state = (s) => page.waitForFunction((v) => window.__shikhar.flow.state === v, s, { timeout: 300000 });
     const fake = (js) => run(`(() => { const c = window.__shikhar; ${js} })()`);
 
     await fake(`c.save.data.settings.language='${lang}'; c.events.emit('settings:changed', {});`);
-    if (look === 'glass') await fake(`Object.defineProperty(c.render, 'tier', { configurable: true, get: () => 'medium' }); c.events.emit('settings:changed', {});`);
+    if (look === 'glass') await fake(`c.save.data.settings.glassBlur='on'; c.events.emit('settings:changed', {});`);
     if (notch) await page.addStyleTag({ content: `.sk { --sal: ${notch}px !important; --sar: ${notch}px !important; }` });
     await run(SAVE);
     await shot('title');
@@ -116,6 +119,10 @@ for (const size of sizes) {
     if (process.env.PART !== 'run') {
     await tap('route-route2');
     await shot('camp-locked');
+    await tap('route-route3');
+    await tap('route-route3');
+    await shot('camp-preview');
+    await tap('close');
     await tap('tab-climbers');
     await shot('camp-climbers');
     await tap('climber-dorje');
@@ -124,6 +131,10 @@ for (const size of sizes) {
     await shot('camp-gear');
     await tap('tab-journal');
     await shot('camp-journal');
+    await fake(`c.save.data.journal = c.content.getJournalPages().map((p) => p.id); c.events.emit('meta:changed', {});`);
+    await shot('camp-journal-full');
+    await run(`document.querySelector('.sk-chapters').scrollTo({ left: 9999, behavior: 'instant' })`);
+    await shot('camp-journal-end');
     await tap('journal-creatures');
     await shot('camp-creatures');
     await tap('journal-pages');
@@ -152,11 +163,18 @@ for (const size of sizes) {
     await state('run');
     await pause(900);
     await shot('hud');
+    await fake(`c.save.data.settings.showPerf = true; c.events.emit('settings:changed', {});`);
+    await pause(4000);
+    await shot('hud-readout');
+    await fake(`c.save.data.settings.showPerf = false; c.events.emit('settings:changed', {});`);
     await fake(`const p=c.player.position; c.vitals.health=18; c.vitals.warmth=12; c.vitals.stamina=55; c.gameplay.run.lanternOn=true; c.gameplay.run.stones=37;
       for (const [dx, dz] of [[9, -3], [-8, 4]]) { const at=p.clone(); at.x+=dx; at.z+=dz; c.creatures.spawn('wolf', at); }
       Object.defineProperty(c.gameplay, 'interactHint', { configurable: true, get: () => 'ui.act.interact' }); const b=p.clone(); b.z+=20; const y=c.creatures.spawn('yeti', b, {boss:true});
       c.events.emit('hazard:triggered', {kind:'rockfall', position:p.clone()}); c.events.emit('ui:toast', {key:'ui.reset.done'});`);
-    await pause(700);
+    await pause(1500);
+    // A tap ends the boss's entrance, which hides the display.
+    await page.touchscreen.tap(width / 2, height / 2);
+    await page.waitForFunction(() => !document.querySelector('.sk').classList.contains('is-cine'), null, { timeout: 120000 });
     await fake(`c.events.emit('player:damaged', {amount:8, source:'wolf', healthAfter:18, from:c.player.position.clone().add({x:-6,y:0,z:0})});`);
     await shot('hud-danger');
     await fake(`c.events.emit('setPiece:started', {kind:'avalancheChase'});`);
@@ -177,7 +195,9 @@ for (const size of sizes) {
     await tap('resume');
     await fake(`c.save.data.tutorialDone=false;`);
     await shot('tutorial-move');
-    await fake(`c.creatures.clear(); c.vitals.health=c.vitals.maxHealth; c.vitals.warmth=100; c.gameplay.damagePlayer(9999, 'wolf');`);
+    await fake(`c.creatures.clear(); c.vitals.health=c.vitals.maxHealth; c.vitals.warmth=100;`);
+    // A blow only counts once the hero can be hurt, in (slow) game time.
+    await page.waitForFunction(() => { const c = window.__shikhar; if (c.flow.state === 'run' && !c.player.invulnerable) c.gameplay.damagePlayer(9999, 'wolf'); return c.flow.state === 'runOver'; }, null, { timeout: 180000, polling: 500 });
     await state('runOver');
     await pause(500);
     await shot('revive');

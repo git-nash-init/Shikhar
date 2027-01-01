@@ -21,7 +21,21 @@ export interface ButtonOptions {
   onTap: () => void;
 }
 
+interface FaceJob {
+  id: CharacterId | NpcId;
+  size: number;
+  expression?: ExpressionId;
+  /** Where the picture goes; none when it is only being made ahead of time. */
+  frame: HTMLElement | null;
+}
+
 export class Kit {
+  /** The last thing used was a mouse or a keyboard, not a finger. */
+  keyboard = false;
+  private known = new Set<string>();
+  private jobs: FaceJob[] = [];
+  private jobWait = 0;
+  private lastTick = 0;
   /** Route whose vista the loading screen shows; null means the way back to camp. */
   loadingRoute: RouteId | null = null;
 
@@ -50,8 +64,16 @@ export class Kit {
     return this.ctx.save.module<UiPrefs>('ui', { sprintToggle: false });
   }
 
-  play(id: SfxId): void {
-    this.ctx.audio.play(id);
+  play(id: SfxId, volume = 1): void {
+    this.ctx.audio.play(id, volume === 1 ? undefined : { volume });
+  }
+
+  /** The small click of a counter, a slider step or a card going by. Never a buzz. */
+  tick(volume = 1): void {
+    const now = performance.now();
+    if (now - this.lastTick < 55) return;
+    this.lastTick = now;
+    this.play('uiTick', volume);
   }
 
   haptic(ms: number | number[] = 10): void {
@@ -107,17 +129,50 @@ export class Kit {
     }
   }
 
+  /**
+   * A framed picture. One that has not been made yet costs a moment (a whole figure is built
+   * for it), so at camp it is queued and drawn one per frame instead of holding up the screen.
+   */
   portrait(id: CharacterId | NpcId, className = '', size = 160): HTMLElement {
     const frame = h('span', `sk-portrait ${className}`);
-    const url = this.portraitUrl(id, size);
-    if (url) {
-      const img = h('img');
-      img.src = url;
-      img.alt = '';
-      img.draggable = false;
-      frame.append(img);
-    } else frame.innerHTML = drawnFace(id);
+    const state = this.ctx.flow.state;
+    if ((state === 'camp' || state === 'menu') && !this.known.has(`${id}|${size}|`)) this.jobs.push({ id, size, frame });
+    else this.fillFrame(frame, id, this.portraitUrl(id, size));
     return frame;
+  }
+
+  private fillFrame(frame: HTMLElement, id: CharacterId | NpcId, url: string | null): void {
+    if (!url) {
+      frame.innerHTML = drawnFace(id);
+      return;
+    }
+    const img = h('img');
+    img.src = url;
+    img.alt = '';
+    img.draggable = false;
+    frame.replaceChildren(img);
+  }
+
+  /** Asks for a picture that will be wanted later (the run cannot make its own). */
+  prepareFace(id: CharacterId, size: number, expression?: ExpressionId): void {
+    if (!this.known.has(`${id}|${size}|${expression ?? ''}`)) this.jobs.push({ id, size, expression, frame: null });
+  }
+
+  /** Makes at most one waiting picture. Called once a frame at camp. */
+  drawNextFace(): void {
+    if (this.jobs.length === 0 || this.jobWait-- > 0) return;
+    // What is on screen comes first; what is only being prepared waits for quiet frames.
+    let at = this.jobs.findIndex((job) => job.frame?.isConnected);
+    if (at < 0) {
+      this.jobs = this.jobs.filter((job) => job.frame === null);
+      at = 0;
+      if (this.jobs.length === 0) return;
+      this.jobWait = 12;
+    }
+    const [job] = this.jobs.splice(at, 1);
+    const url = this.portraitUrl(job.id, job.size, job.expression);
+    if (url) this.known.add(`${job.id}|${job.size}|${job.expression ?? ''}`);
+    if (job.frame) this.fillFrame(job.frame, job.id, url);
   }
 
   /** Runs a number up to its value. Ends exactly on `to`, and at once when motion is reduced. */
@@ -126,12 +181,18 @@ export class Kit {
       element.textContent = format(to);
       return;
     }
-    element.textContent = format(from);
+    let shown = format(from);
+    element.textContent = shown;
     const start = performance.now() + delay;
     const step = (now: number) => {
       if (!element.isConnected && now > start + 100) return;
       const k = Math.max(0, Math.min(1, (now - start) / ms));
-      element.textContent = format(k === 1 ? to : from + (to - from) * (1 - Math.pow(1 - k, 3)));
+      const text = format(k === 1 ? to : from + (to - from) * (1 - Math.pow(1 - k, 3)));
+      if (text !== shown) {
+        shown = text;
+        element.textContent = text;
+        this.tick(0.4);
+      }
       if (k < 1) requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
@@ -151,19 +212,35 @@ export class Modals {
   constructor(
     private host: HTMLElement,
     private changed: () => void,
+    /** Heard when a panel is closed by tapping beside it. */
+    private closed?: () => void,
   ) {}
 
   get open(): boolean {
     return this.stack.length > 0;
   }
 
-  push(build: () => Child, onClose?: () => void): void {
+  /** Only the top panel is drawn; glass over glass would be hard to read and cost twice. */
+  private stackUp(): void {
+    this.stack.forEach((modal, i) => modal.layer.classList.toggle('is-under', i < this.stack.length - 1));
+    this.changed();
+  }
+
+  /** `light` panels also close with a tap beside them. */
+  push(build: () => Child, onClose?: () => void, light = false): void {
     const layer = h('div', 'sk-modal');
+    if (light) {
+      layer.addEventListener('click', (e) => {
+        if (e.target !== layer) return;
+        this.closed?.();
+        this.pop();
+      });
+    }
     const content = build();
     if (content) layer.append(content);
     this.host.append(layer);
     this.stack.push({ layer, build, onClose });
-    this.changed();
+    this.stackUp();
   }
 
   pop(): void {
@@ -171,7 +248,7 @@ export class Modals {
     if (!modal) return;
     modal.layer.remove();
     modal.onClose?.();
-    this.changed();
+    this.stackUp();
   }
 
   clear(): void {

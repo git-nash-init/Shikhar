@@ -3,12 +3,16 @@ import {
   TUTORIAL_STEPS,
   TutorialProgress,
   backAction,
+  blurWanted,
   difficultyPips,
   formatNumber,
   formatTime,
   joystickVector,
   percent,
   prettifyId,
+  restingIndex,
+  rubberBand,
+  snapTo,
   projectThreat,
   flashesOnDamage,
   hitAngle,
@@ -175,5 +179,36 @@ describe('combat feedback', () => {
     expect(wantsThreatMarker('wolf', true, true, true)).toBe(false);
     expect(wantsThreatMarker('yak', false, true, true)).toBe(false);
     expect(wantsThreatMarker('leopard', false, true, true)).toBe(true);
+  });
+});
+
+describe('glass blur', () => {
+  it('leaves blur off on phones unless the player asks for it', () => {
+    expect(blurWanted('auto', true)).toBe(false);
+    expect(blurWanted('auto', false)).toBe(true);
+    expect(blurWanted('on', true)).toBe(true);
+    expect(blurWanted('off', false)).toBe(false);
+  });
+});
+
+describe('sliding rows', () => {
+  it('stretches less and less and never past the limit', () => {
+    expect(rubberBand(0, 90)).toBe(0);
+    expect(rubberBand(40, 90)).toBeGreaterThan(20);
+    expect(rubberBand(80, 90)).toBeLessThan(2 * rubberBand(40, 90));
+    expect(rubberBand(1e6, 90)).toBeLessThanOrEqual(90);
+    expect(rubberBand(-40, 90)).toBeCloseTo(-rubberBand(40, 90));
+    expect(rubberBand(NaN, 90)).toBe(0);
+  });
+  it('comes to rest on the nearest card, or further with a fling', () => {
+    expect(restingIndex(190, 0, 187, 6)).toBe(1);
+    expect(restingIndex(190, 1.2, 187, 6)).toBe(2);
+    expect(restingIndex(190, -9, 187, 6)).toBe(0);
+    expect(restingIndex(900, 9, 187, 6)).toBe(5);
+    expect(restingIndex(10, 0, 0, 6)).toBe(0);
+  });
+  it('pulls a slider onto a mark only when it is close', () => {
+    expect(snapTo(0.52, [0, 0.5, 1], 0.03)).toBe(0.5);
+    expect(snapTo(0.55, [0, 0.5, 1], 0.03)).toBe(0.55);
   });
 });
