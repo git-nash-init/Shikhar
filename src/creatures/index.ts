@@ -27,6 +27,8 @@ export const VIEW: Record<QualityTier, { show: number; max: number; near: number
 };
 /** The boss is seen from further away: it is what the whole trek leads to. */
 const BOSS_SHOW = 1.4;
+/** So is a herd that comes thundering down the trail: it has to be seen in time. */
+const HERD_SHOW = 1.4;
 /** Bodies thin out over the last metres before they are gone. */
 const THIN_OVER = 5;
 /** Bodies beyond these distances move their limbs every second or every third frame. */
@@ -318,7 +320,7 @@ export function createCreatures(ctx: GameContext): PreparedCreatures {
   /** `rank` 0 is the nearest body. */
   const showBody = (c: Creature, rank: number, dt: number, view: (typeof VIEW)[QualityTier]) => {
     let figure = figures.get(c);
-    const show = c.boss ? view.show * BOSS_SHOW : view.show;
+    const show = view.show * (c.boss ? BOSS_SHOW : c.driven || c.boltFor > 6 ? HERD_SHOW : 1);
     if (c.removed || rank >= view.max || c.distance > show) {
       if (figure) release(c, figure);
       return;
@@ -461,12 +463,14 @@ export function createCreatures(ctx: GameContext): PreparedCreatures {
 
   const draw = (dt: number) => {
     frame++;
-    if (tier !== ctx.render.tier) {
-      if (tier !== null) dropBodies();
+    if (tier === null) {
       tier = ctx.render.tier;
       fillPools(tier);
     }
-    const view = VIEW[tier];
+    // Quality changed on the way: sculpting new bodies now would stop the game for seconds. The ones
+    // built for this run stay, seen as the cheaper of the two tiers allows, and the next run gets new ones.
+    const asked = VIEW[ctx.render.tier];
+    const view = asked.max < VIEW[tier].max ? asked : VIEW[tier];
     readSky(dt);
     // Bodies of creatures that were removed quietly go back to the pool.
     figures.forEach(releaseRemoved);

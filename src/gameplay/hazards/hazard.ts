@@ -36,6 +36,10 @@ export abstract class Hazard {
   readonly damage: number;
   /** For checks and tests: idle, warning, active, spent. */
   phase: 'idle' | 'warning' | 'active' | 'spent' = 'idle';
+  /** It has hurt the hero. */
+  touched = false;
+  /** The hero is past it. */
+  cleared = false;
   protected readonly ctx: GameContext;
   protected warnedFor = 0;
   private readonly owned: (THREE.BufferGeometry | THREE.InstancedMesh)[] = [];

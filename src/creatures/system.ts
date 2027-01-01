@@ -69,7 +69,11 @@ const JUMP_CLEARS = 0.7;
 /** While the hero crosses a bridge, creatures keep this far from them. */
 const BRIDGE_ROOM = 9;
 /** A herd driven along the trail runs this much faster than a lone frightened yak. */
-const DRIVEN = 1.4;
+const DRIVEN = 1.55;
+/** Metres a second away from a creature that count as running from it. */
+const RUNS_AWAY = 3.5;
+/** Speed of a wolf or leopard gathering itself to leap at someone who runs: between the hero's run and sprint. */
+const PACE_KEPT = 7;
 /** Pause between the blocks of a volley. */
 const VOLLEY_GAP = 0.45;
 
@@ -480,7 +484,12 @@ export class CreatureSystem {
     c.lastAttack = def.id;
     this.lastAttackStart.set(c.kind, this.host.now);
     this.aim(c, def);
+    this.keepPace(c);
     this.host.emit('attack', c, 0);
+  }
+
+  private keepPace(c: Creature): void {
+    if (c.distance > 2 && this.pursues(c)) this.approach(c, PACE_KEPT);
   }
 
   /** Works out where the blow or leap will land if nothing changes. */
@@ -498,15 +507,18 @@ export class CreatureSystem {
       c.aimZ = c.position.z;
       return;
     }
-    const left = Math.max(0, c.stateSpan - c.stateTime) + def.travel;
-    const hx = host.heroPosition.x + host.heroVelocity.x * left * def.lead;
-    const hz = host.heroPosition.z + host.heroVelocity.z * left * def.lead;
+    // Someone who only runs straight on is read well; a turn, a dodge or a sprint still gets clear.
+    const pursuit = this.pursues(c);
+    const crouch = Math.max(0, c.stateSpan - c.stateTime);
+    const left = (crouch + def.travel) * (pursuit ? Math.max(def.lead, 0.9) : def.lead);
+    const hx = host.heroPosition.x + host.heroVelocity.x * left;
+    const hz = host.heroPosition.z + host.heroVelocity.z * left;
     const dx = hx - c.position.x;
     const dz = hz - c.position.z;
     const d = Math.hypot(dx, dz) || 1;
     // Stop short of the hero by a body length; a ring attack lands right on the spot.
     const stand = def.shape === 'ring' ? 0.5 : c.def.radius + HERO_RADIUS + 0.25;
-    const go = Math.min(def.leap, Math.max(0, d - stand));
+    const go = Math.min(def.leap + (pursuit ? PACE_KEPT * crouch : 0), Math.max(0, d - stand));
     c.aimX = c.position.x + (dx / d) * go;
     c.aimZ = c.position.z + (dz / d) * go;
     // Leaping creatures turn towards the intercept, not the hero's current spot.
@@ -546,6 +558,8 @@ export class CreatureSystem {
       const tx = def.leap > 0 ? c.goalX : c.toHeroX;
       const tz = def.leap > 0 ? c.goalZ : c.toHeroZ;
       if (c.stateTime < c.stateSpan * AIM_UNTIL) this.turn(c, Math.atan2(tx, tz), dt, 1.3);
+      // A hunter crouches on the run behind fleeing prey: fast enough for a run, not for a sprint.
+      this.keepPace(c);
       if (c.stateTime >= c.stateSpan) {
         c.fromX = c.position.x;
         c.fromZ = c.position.z;
@@ -803,6 +817,17 @@ export class CreatureSystem {
     c.wantSpeed = speed;
   }
 
+  /** Is the hero running away from this creature? Then it gives chase instead of circling. */
+  private runsAway(c: Creature): boolean {
+    const v = this.host.heroVelocity;
+    return v.x * c.toHeroX + v.z * c.toHeroZ > RUNS_AWAY;
+  }
+
+  /** Wolves and leopards run their prey down. */
+  private pursues(c: Creature): boolean {
+    return (c.kind === 'wolf' || c.kind === 'leopard') && this.runsAway(c);
+  }
+
   private approach(c: Creature, speed: number): void {
     this.go(c, c.toHeroX, c.toHeroZ, speed);
   }
@@ -858,7 +883,8 @@ export class CreatureSystem {
           return;
         }
         const lunge = c.def.attacks.lunge;
-        if (c.distance <= lunge.maxRange) {
+        // Closer behind a runner, who is a few steps further on when it lands.
+        if (c.distance <= lunge.maxRange * (this.runsAway(c) ? 0.8 : 1)) {
           if (this.mayAttack(c)) this.beginAttack(c, lunge);
           else c.faceHero = true;
         } else this.approach(c, c.def.run);
@@ -867,7 +893,7 @@ export class CreatureSystem {
       default: {
         if (c.state !== 'circle') c.setState('circle');
         c.alerted = true;
-        if (c.distance > 10.5) this.approach(c, c.def.run);
+        if (c.distance > (this.runsAway(c) ? 5 : 10.5)) this.approach(c, c.def.run);
         else this.orbit(c, 5.6 + (c.id % 3) * 0.6, 4.2);
         if (c.stateTime > 3 + (c.id % 4)) {
           c.stateTime = 0;
@@ -956,12 +982,12 @@ export class CreatureSystem {
         return;
       case 'chase':
         // Commits to the run-up for the pounce.
-        if (c.distance >= pounce.minRange && c.distance <= pounce.maxRange - 0.6 && this.mayAttack(c)) {
+        if (c.distance >= pounce.minRange && c.distance <= (this.runsAway(c) ? 4 : pounce.maxRange - 0.6) && this.mayAttack(c)) {
           this.beginAttack(c, pounce);
           return;
         }
         if (c.distance < pounce.minRange) this.go(c, -c.toHeroX, -c.toHeroZ, c.def.run * 0.7);
-        else this.approach(c, c.def.run * 0.75);
+        else this.approach(c, c.def.run * (this.runsAway(c) ? 1 : 0.75));
         if (c.stateTime > 5) {
           c.timer = 2;
           c.setState('stalk');
@@ -982,7 +1008,8 @@ export class CreatureSystem {
         // Stalk: low and slow at the edge of sight, drifting round behind the hero.
         if (c.state !== 'stalk') c.setState('stalk');
         c.alerted = true;
-        if (c.distance > 17) this.approach(c, c.distance > 26 ? c.def.run * 0.7 : 3.6);
+        if (c.distance > 9 && this.runsAway(c)) this.approach(c, c.def.run * 0.85);
+        else if (c.distance > 17) this.approach(c, c.distance > 26 ? c.def.run * 0.7 : 3.6);
         else this.orbit(c, 13, 2.1);
         if (c.timer <= 0 && c.cooldown <= 0) c.setState('chase');
     }

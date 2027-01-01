@@ -15,6 +15,7 @@ varying vec3 vRest;
 varying vec4 vFx;
 varying vec4 vMore;
 varying float vLayer;
+varying float vNearer;
 `;
 // Bone slot 0 carries per-figure values, so every creature can share one material.
 // Column 0: flash, dissolve, eye glow, seam glow. Column 1: fur shells on, snow on the coat.
@@ -30,6 +31,20 @@ vRest = position;
 #else
   vFx = vec4( 0.0, 0.0, 0.5, 0.0 );
   vMore = vec4( 0.0 );
+#endif
+// Eyes, teeth and tongue are closed shapes, seen from behind through a head that has faded away:
+// they fade by the nearest part of the head round them, not by their own distance.
+// The far side of a coat does the same, or its tufts would hang in the air.
+vNearer = 0.0;
+#ifdef USE_SKINNING
+vNearer = max( 0.0, -normalize( transformedNormal ).z ) * min( 1.5, 0.9 * position.y );
+if ( aSurf.x > 0.02 || ( aSurf.y < 0.015 && aSurf.w < 0.05 && aSurf.z < 1.5 ) ) {
+  mat4 fxView = modelViewMatrix * skinMatrix;
+  float back = ( fxView * vec4( 0.0, 0.0, -0.27 * position.y, 0.0 ) ).z;
+  float across = ( fxView * vec4( -2.0 * position.x, 0.0, 0.0, 0.0 ) ).z;
+  // From the front the brow and the muzzle go first: never later than those.
+  vNearer = max( max( vNearer, 0.07 * position.y ), max( back, across ) );
+}
 #endif
 // Fur: the body is drawn several times, each copy a little further out along the hair.
 vLayer = aLayer * uShell;
@@ -48,7 +63,10 @@ varying vec3 vRest;
 varying vec4 vFx;
 varying vec4 vMore;
 varying float vLayer;
+varying float vNearer;
 uniform vec3 uRim;
+uniform mediump sampler3D uNoise;
+uniform float uNoiseSize;
 float cHash( vec3 p ) {
   p = fract( p * 0.3183099 + 0.1 );
   p *= 17.0;
@@ -58,10 +76,8 @@ float cNoise( vec3 x ) {
   vec3 i = floor( x );
   vec3 f = fract( x );
   f = f * f * ( 3.0 - 2.0 * f );
-  return mix(
-    mix( mix( cHash( i ), cHash( i + vec3( 1.0, 0.0, 0.0 ) ), f.x ), mix( cHash( i + vec3( 0.0, 1.0, 0.0 ) ), cHash( i + vec3( 1.0, 1.0, 0.0 ) ), f.x ), f.y ),
-    mix( mix( cHash( i + vec3( 0.0, 0.0, 1.0 ) ), cHash( i + vec3( 1.0, 0.0, 1.0 ) ), f.x ), mix( cHash( i + vec3( 0.0, 1.0, 1.0 ) ), cHash( i + vec3( 1.0 ) ), f.x ), f.y ),
-    f.z );
+  // One look-up in a block of random numbers; the hardware blends the eight corners.
+  return texture( uNoise, ( i + f + 0.5 ) / uNoiseSize ).r;
 }
 `;
 const FRAGMENT_COLOR = /* glsl */ `
@@ -71,7 +87,7 @@ float cIce = step( 1.5, vSurf.z );
 float cGrain = 0.5;
 {
   // A body that brushes past the lens thins out instead of filling the screen with its hair.
-  float near = 1.0 - smoothstep( 0.8, 1.9, vViewPosition.z );
+  float near = 1.0 - smoothstep( 0.8, 1.9, vViewPosition.z - vNearer );
   if ( near > 0.01 && fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) < near * 1.02 ) discard;
   float dissolve = vFx.y;
   if ( dissolve > 0.002 && cNoise( vRest * 13.0 ) < dissolve * 1.08 ) discard;
@@ -136,7 +152,7 @@ float cGrain = 0.5;
 }
 `;
 /**
- * The same coats on a phone: no layers, one or two look-ups of noise per pixel instead of up to eight, and
+ * The same coats on a phone: no layers, one or two look-ups of noise per pixel, and
  * the leopard's rosettes from one cell instead of eight.
  */
 const FRAGMENT_COLOR_PLAIN = /* glsl */ `
@@ -144,7 +160,7 @@ const FRAGMENT_COLOR_PLAIN = /* glsl */ `
 float cFur = smoothstep( 0.015, 0.09, vSurf.y );
 float cIce = step( 1.5, vSurf.z );
 {
-  float near = 1.0 - smoothstep( 0.7, 1.5, vViewPosition.z );
+  float near = 1.0 - smoothstep( 0.7, 1.5, vViewPosition.z - vNearer );
   if ( near > 0.01 && fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) < near * 1.02 ) discard;
   // Locks of hair hang down and back; stone and ice are speckled evenly.
   vec3 grainAt = vSurf.w > 0.05 ? vRest * 11.0 : cIce > 0.5 ? vRest * 15.0 : vRest * vec3( 44.0, 13.0, 21.0 ) + vRest.zxy * 7.0;
@@ -237,7 +253,7 @@ const WRAITH_COLOR = /* glsl */ `
 #include <color_fragment>
 {
   // A body that brushes past the lens thins out instead of filling the screen with its hair.
-  float near = 1.0 - smoothstep( 0.9, 2.2, vViewPosition.z );
+  float near = 1.0 - smoothstep( 0.9, 2.2, vViewPosition.z - vNearer );
   if ( near > 0.01 && fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) < near * 1.02 ) discard;
   // aSurf.y: how torn the cloth is here; aSurf.z runs across a strip of cloth.
   float torn = cNoise( vRest * vec3( 15.0, 3.4, 15.0 ) );
@@ -286,10 +302,26 @@ export interface CreatureMaterials {
   dispose(): void;
 }
 
+/** The random numbers behind `cNoise`, repeating every `size` cells: working them out per pixel was the dearest part of a coat. */
+export function createNoiseBlock(size: number): THREE.Data3DTexture {
+  const data = new Uint8Array(size ** 3);
+  let seed = 48271;
+  for (let i = 0; i < data.length; i++) data[i] = (seed = (seed * 16807) % 2147483647) >>> 23;
+  const block = new THREE.Data3DTexture(data, size, size, size);
+  block.format = THREE.RedFormat;
+  block.type = THREE.UnsignedByteType;
+  block.minFilter = block.magFilter = THREE.LinearFilter;
+  block.wrapS = block.wrapT = block.wrapR = THREE.RepeatWrapping;
+  block.unpackAlignment = 1;
+  block.needsUpdate = true;
+  return block;
+}
+
 export function createCreatureMaterials(library: MaterialLibrary, shells: number, plain = false): CreatureMaterials {
   // Slightly unusual colours: if the library caches by options, these instances stay ours to adjust.
   const rim = new THREE.Color(0, 0, 0);
-  const uniforms = { uShell: { value: shells > 0 ? 1 / shells : 0 }, uRim: { value: rim } };
+  const noise = createNoiseBlock(plain ? 32 : 64);
+  const uniforms = { uNoise: { value: noise }, uNoiseSize: { value: noise.image.width }, uShell: { value: shells > 0 ? 1 / shells : 0 }, uRim: { value: rim } };
   const solid = library.standard({ color: 0xfffefd, roughness: 0.86 });
   solid.vertexColors = true;
   patch(solid, plain ? 'creature-plain' : 'creature-solid', uniforms, VERTEX_BODY, (shader) => {
@@ -321,6 +353,7 @@ export function createCreatureMaterials(library: MaterialLibrary, shells: number
     dispose() {
       solid.dispose();
       mist.dispose();
+      noise.dispose();
     },
   };
 }

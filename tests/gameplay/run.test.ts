@@ -303,6 +303,32 @@ describe('obstacles', () => {
     });
   }
 
+  it('says once that an obstacle is behind the hero, and whether it hurt them', () => {
+    for (const harm of [false, true]) {
+      const h = harness();
+      const layouts: number[] = [];
+      h.ctx.events.on('run:layout', ({ relics }) => layouts.push(relics));
+      h.start();
+      expect(layouts).toHaveLength(1);
+      const place = placeHazard(h.ctx.world, 'crevasse', h.gameplay.run!.plan.stages[0], 100, new Rng(5))!;
+      const visuals = new Visuals();
+      const field = new HazardField({
+        ctx: h.ctx, visuals, marks: new WarningMarks(visuals), heroActive: true,
+        hurt: () => 0, fallIn() {}, chill() {}, drain() {}, knock() {}, brush() {},
+      });
+      field.build([place]);
+      const log: unknown[] = [];
+      h.ctx.events.on('hazard:cleared', (e) => log.push(e));
+      for (let z = 80; z < 125; z += 0.5) {
+        h.player.position.set(place.x + 12, 0, z);
+        if (harm && z === 98) h.ctx.events.emit('player:damaged', { amount: 5, source: 'crevasse', healthAfter: 90 });
+        field.update(1 / 30);
+      }
+      expect(log).toEqual([{ kind: 'crevasse', untouched: !harm }]);
+      field.clear();
+    }
+  });
+
   it('a hidden crevasse catches a steady walker and puts them at its edge', () => {
     const r = walkInto('crevasse', 5, false, true);
     expect(r.hurt - r.warned).toBeGreaterThanOrEqual(0.79);
@@ -352,9 +378,9 @@ describe('balance', () => {
     const p = h.player.position;
     for (let t = 0; t < 420 && !h.gameplay.run!.down && h.count('run:summit') === 0; t += 1 / 30) {
       if (h.player.control) {
-        p.z += 4.8 / 30;
+        p.z += 6.4 / 30;
         p.x += (h.ctx.world.pathCenterX(p.z) - p.x) * 0.1;
-        h.player.velocity.set(0, 0, 4.8);
+        h.player.velocity.set(0, 0, 6.4);
       }
       h.ctx.clock.now += 1 / 30;
       h.gameplay.update?.(1 / 30);
