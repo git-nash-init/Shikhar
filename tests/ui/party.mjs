@@ -101,6 +101,7 @@ const SCREENS = {
       const party = T.party({ n: 4, phase: 'run', self: 1, away: 3, heroes: [hero(0, 0.25, false), hero(2, 0, true), hero(3, 1, false)] });
       __shikhar.coop = { host: false, self: 1, live: false, party, heroes: [], loaded() {} };
       document.querySelector('.sk').dataset.state = 'run';
+      document.querySelector('.sk-screen-host').style.visibility = 'hidden';
       const { hud } = __shikharParty;
       hud.show(true); hud.openTray(1); hud.update(1);
     });
@@ -179,7 +180,7 @@ for (const [width, height] of SIZES) {
       await page.waitForTimeout(350);
       await shoot(page, name, lang, width, height);
       if (name.startsWith('z-')) {
-        await page.evaluate(() => { document.querySelector('.sk').dataset.state = __shikhar.flow.state; });
+        await page.evaluate(() => { document.querySelector('.sk').dataset.state = __shikhar.flow.state; document.querySelector('.sk-screen-host').style.visibility = ''; });
         await page.evaluate(() => { __shikhar.coop = null; __shikhar.flow.lastCoop = null; T.clear(); return __shikhar.flow.toCamp(); });
         await page.waitForFunction(() => __shikhar.flow.state === 'camp');
       }

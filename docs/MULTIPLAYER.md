@@ -224,10 +224,11 @@ The simulation half is done and lives in `src/coop/` (session, teammates' signs)
 - [x] `creatures`: targets among all heroes, stable ids, strikes, blows, boulders, boss; guests draw and simulate nothing
 - [x] obstacles that move for everyone (rockfall, avalanche, covered crevasse) and the set pieces, by event
 - [x] map: teammates; colour per slot in `SLOT_COLOURS` (`src/coop/types.ts`)
-- [x] pings and emotes in the 3D scene (the *buttons* for them are missing)
-- [ ] `ui`: everything in the table below, and a HUD with the teammates' health. Results show each player's own run; the party's tally is in `flow.lastCoop.members`
-- [ ] `audio`: sounds for joining, countdown, ping, emote, invitation. Teammates' steps and blows are heard
-- [ ] coming back after the game was closed (`net.rejoin()`): built, not yet tried in a browser
+- [x] pings and emotes in the 3D scene and their buttons
+- [x] `ui`: every screen in the table below (`src/ui/party/`), the display in a run, and the party's tally in the results
+- [x] `audio`: joining, leaving, ready, countdown, ping, down, helped up (`src/audio/sfxParty.ts`). Teammates' steps and blows are heard
+- [x] `meta`: `coop:party` and `coop:revivedTeammate` are sent, so the achievements for climbing with friends can be reached
+- [ ] coming back after the game was closed (`net.rejoin()`): built, offered as a notice in the menus, not yet tried in a browser
 - [ ] the dog runs only with the host and guests do not see it. Thin ice, icicles, planks, spikes and rivers are each player's own, and so is the falling bridge
 
 **Without menus**, in two windows *side by side* of one browser (a window in the background gets no frames and stands still):
@@ -352,7 +353,14 @@ The largest piece of work.
 
 ### `ui`
 
-All words come from `NetErrorCode`, `PartyNotice`, `PingKind` and so on; add strings in English and Hindi for each.
+**Built.** `gate.ts` is the only part that is always loaded: the two entries (title screen, and beside "Set out" at camp) and the
+mount points. The first tap loads `index.ts` (what is going on, what a button does), `panel.ts` (name, three ways, lobby, QR),
+`hud.ts`, `tally.ts`, `trouble.ts` (each failure with its message and ways on), `strings.ts` and `party.css`. A device that already
+has an identity loads them at the start, so that invitations arrive. Closing the lobby keeps the party: the camp's button then shows
+"2 / 4". Inside another page's frame there is no camera and no share sheet; paste and copy work.
+Check with `node scripts/party-test.mjs` (live service, cleans up after itself) and `node tests/ui/party.mjs` (pictures of everything).
+
+What was asked for. All words come from `NetErrorCode`, `PartyNotice`, `PingKind` and so on; add strings in English and Hindi for each.
 
 | Screen | Needs |
 |---|---|
@@ -394,17 +402,17 @@ New sounds: friend joined, countdown, ping, emote, teammate down, helping up, in
 **Ads.** Only at the end of a run, after `onResult`, by the same policy as today. Never in lobby, countdown or run. No revive ad in co-op. An ad is full-screen and stops the game: the host's lobby falls silent for its length, so show the ad *before* "Again" can be pressed, and let guests see "Binod is still looking at the results" (not ready).
 **Purchases.** Per player. "Remove ads" removes that player's ads only; nobody else's.
 
-**The privacy policy is wrong the day this ships.** It says that there are no accounts, that nothing is sent to the developer and that there are no network requests for gameplay. It must now say:
+**The privacy policy** (`docs/PRIVACY_POLICY.md`, and the short text in Settings) says:
 
 - Playing together is optional. It creates an anonymous identity (a random number) on the developer's Supabase project in Mumbai, India.
 - Stored there: the name the player typed, friend code, friends, blocks, reports, invitations (two minutes), when last seen, and party size. Not: e-mail, phone, contacts, location, messages.
 - Supabase, as processor, also sees and logs the internet address and the browser's description when a player signs in or connects.
 - **Friends in a direct connection learn each other's internet address.** A STUN server of Cloudflare or Google sees it too. Nothing in the relay is stored.
 - The camera, if used, only reads the QR code. No picture leaves the phone.
-- Deleting: in the game ("Delete my online identity"), at once. Otherwise after 365 days without use.
+- Deleting: in the game ("Delete my multiplayer data" in Settings), at once. Otherwise after 365 days without use.
 
 **Play Console, Data safety:** declare *Name* and *User IDs* (collected, optional, app functionality, encrypted in transit, can be deleted), and *Other actions / app interactions* for presence. Data is shared with other players at the user's own action. Because identities can be created in the app, Google asks for deletion **in the app and through a web
-address**: the web version can serve as the latter if the policy says how.
+address**: the web version deletes only the identity of that browser, so the policy also offers an e-mail with the friend code.
 **Content rating:** answer "users can interact" with yes (names, pings; no chat). User-generated content rules ask for a way to report and to block: both exist for friends and requests. A stranger in a room can only be removed by the host; they have no identity there that could be reported.
 **Permissions:** `INTERNET` is there. `CAMERA` only with QR.
 
@@ -416,10 +424,11 @@ address**: the web version can serve as the latter if the policy says how.
 | `node scripts/net-test.mjs` | Two real browser pages over real WebRTC, by room code and by the two local texts (`--slow`: the answer is scanned 40 s later). No special browser flags |
 | the same with `--no-network` | A real browser without any network address: falls back to the relay; local mode says why it cannot work |
 | `node scripts/coop-test.mjs` (`--players 4` measures traffic and cost) | The whole game in two or four pages: same mountain and creatures, blows, kills, falling and helping up, rockfall, stampede, yeti, all down, summit, back to the lobby |
+| `node scripts/party-test.mjs` | The same through the menus only, in two separate browsers on the **live** service: name, room code, link, a run with its results, friends, invitation, request to join, the two local texts; then both players delete themselves and the service is asked whether anyone remains |
 | `tests/coop/` | The same rules with two games and the loopback transport, without pictures |
 | `bash supabase/tests/run.sh` | The database rules: 49 checks as strangers, friends and blocked players |
 
 The third needs Linux and root: `unshare -n sh -c '<bring up lo>; node scripts/net-test.mjs --no-network'`.
 
-**Not proven:** anything on real phones or real mobile networks; how often Indian carriers allow a direct connection; every "unsure" in the local table; scanning with a real camera in the WebView; the real Supabase service (section 5 D);
+**Not proven:** anything on real phones or real mobile networks; how often Indian carriers allow a direct connection; every "unsure" in the local table; scanning with a real camera in the WebView; the relay on a real network;
 that Android WebView, Chrome, Firefox and Safari build the same mountain from the same seed (the hash will tell).

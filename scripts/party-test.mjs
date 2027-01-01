@@ -1,10 +1,11 @@
 /**
  * Playing together through the MENUS, by two players in two separate browsers on the LIVE online
- * service: node scripts/party-test.mjs [room] [friends] [local]   (all three when none is named)
+ * service: node scripts/party-test.mjs [room] [friends] [local] [failures]   (all when none is named)
  *
  *   room     a name, a room code, the invitation link, ready, a whole run, the results with the tally, the lobby again
  *   friends  a friend code is added and accepted, an invitation, a request to join
  *   local    two texts are copied from one page and pasted into the other
+ *   failures removed by the host, the host leaves, no internet: each with its message and a way on
  *
  * Nothing is called in the game to get there: everything is pressed and typed. Only the run itself
  * is cut short. Both test players are deleted in the end through Settings; whatever was left by a
@@ -133,6 +134,7 @@ try {
   await room();
   if (wants('friends')) await friends();
   if (wants('local')) await local();
+  if (wants('failures')) await failures();
 } catch (error) {
   check('the test ran to its end', false, error.stack.slice(0, 900));
   for (const page of [a, b]) await page.screenshot({ path: `shots/party-live-failed-${page.who}.png` }).catch(() => undefined);
@@ -303,4 +305,43 @@ async function local() {
   check('pasted back, both stand in one lobby', (await until(a, inLobby(2))) && (await until(b, inLobby(2))), `${await words(a, '.skp-say, .skp-problem')} / ${await words(b, '.skp-say, .skp-problem')}`);
   const stats = await a.evaluate(() => ({ mode: __shikhar.net.party.state.mode, route: __shikhar.net.party.stats }));
   check('over a direct connection', stats.mode === 'local', JSON.stringify(stats));
+}
+
+/** Begins with both in one party, whatever came before. */
+async function failures() {
+  const trouble = async (page, name, word) => {
+    const shown = await sees(page, '.skp-say.is-trouble', 40_000);
+    const text = await words(page, '.skp-say p');
+    check(name, shown && word.test(text), `${text} [${await words(page, '.skp-say .sk-btn-label')}]`);
+    return shown;
+  };
+  await press(a, 'party-remove');
+  await press(a, 'party-remove-yes');
+  await trouble(b, 'who is removed is told so', /removed you/);
+  await press(b, 'party-trouble-close');
+  await until(a, inLobby(1));
+  await press(a, 'party-leave');
+  await press(a, 'party-tab-room');
+  await press(a, 'party-host');
+  await until(a, inLobby(1));
+  const code = await a.evaluate(() => document.querySelector('.skp-strip').dataset.code);
+  await press(b, 'party-tab-room');
+  await type(b, 'party-room-code', code);
+  await press(b, 'party-join');
+  await until(b, inLobby(2));
+  await press(a, 'party-leave');
+  await trouble(b, 'when the host leaves, the guest is told so', /host left/);
+  await press(b, 'party-trouble-close');
+  await b.context().setOffline(true);
+  await type(b, 'party-room-code', code);
+  await press(b, 'party-join');
+  await trouble(b, 'without the internet it says so', /internet/i);
+  await b.context().setOffline(false);
+  await press(b, 'party-way-retry');
+  await trouble(b, 'and trying again really tries again', /No room with this code|No answer/);
+  await press(b, 'party-trouble-close');
+  await press(b, 'party-host');
+  check('back on the internet, a room can be made again', await until(b, inLobby(1)), await words(b, '.skp-say'));
+  // What the browser itself wrote about the missing internet is no fault of the game.
+  b.problems = b.problems.filter((p) => !/ERR_INTERNET_DISCONNECTED/.test(p));
 }

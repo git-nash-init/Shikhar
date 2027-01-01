@@ -123,6 +123,9 @@ every contract gap or cross-module assumption, and any dependency you added.
   a run that moves for everyone draws its chance from the seed at the moment it starts, never from a counter of frames. Use
   `onTheMountain(ctx)` (`src/core/shared.ts`) instead of `flow.state === 'run'`: the pause screen does not stop a shared run.
   Check with `node scripts/coop-test.mjs`.
+- **`src/ui/party/`** is what the player sees of it. Only `gate.ts` belongs to the main bundle; everything else, `src/net/` included,
+  is loaded at the first tap on "Play with friends". Other screens reach it through `kit.party`, which is null until then, and
+  import from it with `import type` only. Check with `node scripts/party-test.mjs` and `node tests/ui/party.mjs`.
 - **`src/meta/`** (flow and score, missions, streak, ranks, chests; see docs/RETENTION.md) reaches the game as
   `ctx.progress`, made once in `src/main.ts` by `connectProgress`. It listens to the event bus; screens read
   `progress.hud`, `progress.report` (the run that just ended) and `progress.camp(progress.today())`, and never
