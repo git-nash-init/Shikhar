@@ -109,7 +109,7 @@ export const KINDS: Record<CreatureKind, KindDef> = {
   leopard: {
     kind: 'leopard', health: 64, radius: 0.55, halfLength: 0.65, height: 0.85,
     walk: 1.7, run: 9.7, accel: 18, turn: 6, sense: 30, giveUp: 52,
-    poise: 0, staggerTime: 0.35, deathTime: 1.1, maxAttackers: 1, attackGap: 1.2,
+    poise: 0, staggerTime: 0.35, deathTime: 1.1, maxAttackers: 1, attackGap: 5,
     attacks: {
       pounce: attack('pounce', { windup: 0.9, travel: 0.42, leap: 7.5, hop: 1.25, active: 0.16, recover: 0.55, minRange: 2.5, maxRange: 8, shape: 'ring', reach: 1.45, damage: 12, knock: 5, lead: 0.75, heavy: true, marker: 'ring', cooldown: 9 }),
     },
