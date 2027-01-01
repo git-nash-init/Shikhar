@@ -273,3 +273,38 @@ describe('save: damaged settings', () => {
     expect(i18n.t('a')).toBe('A');
   });
 });
+
+describe('flow: advertisements and a party', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  async function shared(end: 'summit' | 'allDown' | 'hostEnded' | 'hostLost') {
+    const h = harness({ canRevive: true });
+    const party = { state: { phase: 'run', isHost: false }, leave: vi.fn(), backToLobby: vi.fn() };
+    (h.ctx as unknown as { coop: unknown }).coop = { host: false, self: 1, live: true, party, loaded: () => {} };
+    (h.flow as unknown as { state: string }).state = 'run';
+    expect(h.ads).toEqual([]);
+    h.flow.endCoopRun({ end, elapsed: 200, distance: 400, stageReached: 2, members: [] } as never);
+    h.play(6);
+    await vi.advanceTimersByTimeAsync(6000);
+    return h;
+  }
+
+  it('asks for one only when the whole party has finished', async () => {
+    for (const end of ['summit', 'allDown'] as const) expect((await shared(end)).ads.map((a) => a.allowAd)).toEqual([true]);
+  });
+
+  it('asks for none when the host left or was lost', async () => {
+    for (const end of ['hostEnded', 'hostLost'] as const) expect((await shared(end)).ads.map((a) => a.allowAd)).toEqual([false]);
+  });
+
+  it('never offers a revive for an advertisement to a party', async () => {
+    expect((await shared('allDown')).phases).not.toContain('reviveOffer');
+  });
+});

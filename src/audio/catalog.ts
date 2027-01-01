@@ -17,6 +17,7 @@ export const TAKES: Partial<Record<AnySfxId, number>> = {
 /** Sounds with detail above 7 kHz that matters: the interface, the feet, snaps and edges. */
 const BRIGHT: ReadonlySet<AnySfxId> = new Set<AnySfxId>([
   'uiTap', 'uiBack', 'uiBuy', 'uiError', 'uiTab', 'uiOpen', 'uiClose', 'uiSelect', 'uiTick', 'uiLocked', 'uiToast', 'uiBest', 'flowToken', 'medalTap',
+  'partyJoin', 'partyLeave', 'partyReady', 'partyCount', 'partyPing',
   'stepGrass', 'stepSnow', 'stepRock', 'stepIce', 'stepWood', 'stepWater',
   'axeSwing', 'axeHit', 'iceCrack', 'trap', 'lantern', 'hitStop', 'nearMiss', 'crackRun', 'plankCrack',
 ]);

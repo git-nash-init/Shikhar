@@ -20,6 +20,7 @@
 .sk-btn.sk-begin { position: absolute; right: max(28px, var(--r)); bottom: max(26px, var(--b)); min-height: 62px; padding: 0 34px 0 28px; animation: sk-rise 0.4s 0.15s var(--ease) both; }
 .sk-begin .sk-btn-label { font-size: 27px; }
 .sk-begin .sk-icon { width: 26px; height: 26px; }
+.sk-btn.sk-party-title { position: absolute; right: max(28px, var(--r)); bottom: calc(max(26px, var(--b)) + 74px); min-height: 50px; padding: 0 24px 0 20px; background: var(--pill); box-shadow: var(--pill-edge); animation: sk-rise 0.4s 0.22s var(--ease) both; }
 .sk-version { position: absolute; left: max(28px, var(--l)); bottom: max(20px, var(--b)); font-size: 13px; color: var(--parch); opacity: 0.86; }
 
 .sk-loading { background: var(--slate); pointer-events: auto; overflow: hidden; }

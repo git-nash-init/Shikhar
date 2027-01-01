@@ -1,7 +1,7 @@
 /** The run a party is on, as the rest of the game sees it. */
 import * as THREE from 'three';
 import type { GameContext } from '../core/types';
-import { COOP, layoutHash, packSize, partyScale, type HeroView, type PartyApi, type Slot } from '../net';
+import { COOP, layoutHash, packSize, partyScale, type EmoteKind, type HeroView, type PartyApi, type PingKind, type Slot } from '../net';
 import { SLOT_COLOURS, type CoopHero, type CoopRun } from './types';
 
 /** Metres between two climbers at the start. */
@@ -17,6 +17,8 @@ export class SharedRun implements CoopRun {
   /** Set by the session: builds what stands for the teammates. */
   onPrepare: () => void = () => undefined;
   onLoaded: () => void = () => undefined;
+  onPing: CoopRun['ping'] = () => undefined;
+  onEmote: CoopRun['emote'] = () => undefined;
   /** This player dropped out of the run and came back to it. */
   readonly late: boolean;
   private readonly known = new Map<Slot, CoopHero>();
@@ -66,6 +68,14 @@ export class SharedRun implements CoopRun {
 
   prepare(): void {
     this.onPrepare();
+  }
+
+  ping(kind: PingKind, x: number, z: number): void {
+    this.onPing(kind, x, z);
+  }
+
+  emote(kind: EmoteKind): void {
+    this.onEmote(kind);
   }
 
   loaded(layout: readonly string[]): void {

@@ -5,7 +5,7 @@
  */
 import type * as THREE from 'three';
 import type { CharacterId, PlayerMoveState } from '../core/types';
-import type { PartyApi, Slot } from '../net';
+import type { EmoteKind, PartyApi, PingKind, Slot } from '../net';
 
 /** A teammate as the rules see them: the newest state the host has, the smoothed one on guests. */
 export interface CoopHero {
@@ -43,6 +43,9 @@ export interface CoopRun {
   startAt(out: THREE.Vector3): THREE.Vector3;
   /** Builds the teammates' figures. Called while the loading screen is up. */
   prepare(): void;
+  /** Marks a place for everyone, this player included. */
+  ping(kind: PingKind, x: number, z: number): void;
+  emote(kind: EmoteKind): void;
   /** Tells the host that the mountain stands. */
   loaded(layout: readonly string[]): void;
 }

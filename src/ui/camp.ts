@@ -10,6 +10,7 @@ import { Goals, perkRibbon } from './goals';
 import { dialog, type Kit, type Modals } from './kit';
 import { difficultyPips } from './logic';
 import { journey } from './menus';
+import type { PartyGate } from './party/gate';
 import type { SettingsUi } from './settings';
 import { Slider } from './slider';
 import { Wardrobe } from './wardrobe';
@@ -91,6 +92,7 @@ export class CampScreen {
     private kit: Kit,
     private modals: Modals,
     private settings: SettingsUi,
+    private party: PartyGate,
   ) {
     this.goals = new Goals(kit, modals, (enter) => this.refresh(false, enter));
     this.wardrobe = new Wardrobe(kit, () => this.refresh(false), () => {
@@ -533,7 +535,7 @@ export class CampScreen {
         h('p', '', locked ? this.lockReason(route, choice) : text),
       ),
       journey(kit, route.biomes),
-      this.setOut('set-out', choice, route, locked),
+      h('div', 'sk-brief-go', this.party.entry('camp'), this.setOut('set-out', choice, route, locked)),
     );
   }
 

@@ -93,6 +93,12 @@ Write down any problem with the phone model and Android version.
 | App interactions | yes | advertising, analytics, fraud prevention |
 | Crash logs and diagnostics | yes | analytics, fraud prevention |
 | Device or other IDs (advertising ID, app set ID) | yes | advertising, analytics, fraud prevention |
+| Name (the name typed for playing with friends) | collected, not shared; optional | app functionality |
+| User IDs (random identity, friend code) | collected, not shared; optional | app functionality |
+| Other actions (friends, presence, reports, invitations) | collected, not shared; optional | app functionality |
+
+- [ ] **Data deletion**: in the app under Settings; as web address give the privacy policy.
+- [ ] **Content rating**: "users can interact" is yes (names and ready-made signs, no chat).
 
 - [ ] Check Google's current "Data safety" guidance for the Mobile Ads SDK and Play Billing before
       you submit.

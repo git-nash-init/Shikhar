@@ -114,6 +114,8 @@ export class Results {
     let end = 0.4;
     if (report) end = this.pages(report);
     this.summary();
+    // Ended by the host: what the party did is the news, so it stands first.
+    if (!report) this.partyTally(0, true);
 
     const near = h('div', 'sk-nearly');
     if (report?.nearMisses.length) {
@@ -123,6 +125,7 @@ export class Results {
     const score = report ? this.scoreRow(report) : null;
     this.steps.sort((a, b) => a.at - b.at);
 
+    const again = kit.party?.results()?.again;
     let used = false;
     const once = (fn: () => Promise<void>) => () => {
       if (used) return;
@@ -154,11 +157,11 @@ export class Results {
           kit.button({ action: 'to-camp', icon: 'tent', label: t('ui.result.camp'), onTap: once(() => kit.ctx.flow.toCamp()) }),
           kit.button({
             action: 'retry',
-            icon: 'replay',
-            label: t('ui.result.retry'),
+            icon: again ? 'friends' : 'replay',
+            label: again ?? t('ui.result.retry'),
             className: 'sk-primary sk-hero',
             onTap: once(() => {
-              kit.loadingRoute = result.routeId;
+              if (!kit.ctx.coop) kit.loadingRoute = result.routeId;
               return kit.ctx.flow.retry();
             }),
           }),
@@ -291,11 +294,16 @@ export class Results {
   }
 
   /**
-   * The place for the party's page after a shared run: build a `section` from `flow.lastCoop.members`,
-   * `turnTo` it at `at`, and return when the next page may come. Until there is one, nothing is shown.
+   * Everyone's part in a shared run (src/ui/party/tally.ts). Alone there is none. It also stands when
+   * the host ended the climb, which brings no other pages.
    */
-  private partyTally(at: number): number {
-    return at;
+  private partyTally(at: number, first = false): number {
+    const shared = this.kit.party?.results();
+    if (!shared) return at;
+    const page = this.section(this.kit.t('party.tally'), 'is-party', shared.tally);
+    if (first) this.side.prepend(page);
+    this.turnTo(page, at);
+    return at + 2.4;
   }
 
   private rank(report: RunReport, at: number): number {

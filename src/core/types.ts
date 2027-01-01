@@ -709,7 +709,14 @@ export type SfxId =
   | 'wraith'
   | 'stoneWake'
   | 'checkpoint'
-  | 'summit';
+  | 'summit'
+  | 'partyJoin'
+  | 'partyLeave'
+  | 'partyReady'
+  | 'partyCount'
+  | 'partyPing'
+  | 'partyDowned'
+  | 'partyRevived';
 
 export type MusicState = 'silent' | 'menu' | 'camp' | 'explore' | 'danger' | 'boss' | 'victory' | 'defeat';
 

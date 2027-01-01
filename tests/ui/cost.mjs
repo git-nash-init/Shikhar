@@ -6,7 +6,7 @@
 import { createRequire } from 'node:module';
 import { createServer } from 'vite';
 const { chromium } = createRequire(import.meta.url)('playwright');
-const scenes = (process.argv[2] ?? 'camp,walk,fight').split(',');
+const scenes = (process.argv[2] ?? 'camp,walk,fight,party').split(',');
 const throttle = Number(process.argv[3] ?? 4);
 const seconds = Number(process.argv[4] ?? 8);
 const server = await createServer({ server: { port: 5200 + Math.floor(Math.random() * 700), host: '127.0.0.1', hmr: false, watch: null }, logLevel: 'error' });
@@ -17,6 +17,7 @@ const QUERY = {
   camp: '&scene=camp',
   walk: '&autostart=route1&god=1',
   fight: '&autostart=route1&god=1&creaturetest=wolf,wolf,bear&creatureattack=1',
+  party: '&autostart=route1&god=1&creaturetest=wolf,wolf,bear&creatureattack=1',
   boss: '&autostart=route1&god=1&creaturetest=yeti&creatureattack=1',
 };
 for (const scene of scenes) {
@@ -54,6 +55,38 @@ for (const scene of scenes) {
     let t = 0;
     setInterval(() => { t += 0.1; c.input.addLook(Math.sin(t) * 6, 0); }, 33);
   }, !['camp', 'menu'].includes(scene));
+  // The fight again with three made-up teammates whose health, distance and being helped up change
+  // all the time. The rest of the game stays alone: they exist only while the interface is updated.
+  if (scene === 'party') {
+    await page.evaluate(() => void window.__shikhar.openNet());
+    await page.waitForFunction(() => window.__shikharParty);
+    await page.evaluate(() => {
+      const c = window.__shikhar;
+      const heroes = [1, 2, 3].map((slot) => ({ slot, x: 0, z: 0, health: 1, down: slot === 2, fresh: true, reviveProgress: 0 }));
+      const nobody = () => () => {};
+      const members = [0, 1, 2, 3].map((slot) => ({ slot, name: `Player ${slot}`, climber: 'tara', ready: true, connected: true, loaded: true, host: slot === 0 }));
+      const party = { state: { phase: 'run', mode: 'local', code: '', self: 0, isHost: true, partySize: 4, members, secondsLeft: 0, setup: { routeId: 'route1' } }, heroes, ownRevive: 0, leave() {}, onEvent: nobody, onChange: nobody, onNotice: nobody, onClosed: nobody };
+      const coop = { host: true, self: 0, live: true, party, heroes: [], ping() {}, emote() {} };
+      window.__shikharParty.follow(party);
+      c.coop = coop;
+      window.__shikharParty.hud.show(true);
+      c.coop = null;
+      const update = c.ui.update;
+      let t = 0;
+      c.ui.update = (dt) => {
+        t += dt;
+        for (const v of heroes) {
+          v.x = c.player.position.x + 9 + 5 * Math.sin(t + v.slot);
+          v.z = c.player.position.z;
+          v.health = 0.5 + 0.5 * Math.sin(t * 2 + v.slot);
+          v.reviveProgress = (t / 3) % 1;
+        }
+        c.coop = coop;
+        update(dt);
+        c.coop = null;
+      };
+    });
+  }
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle });
   await page.waitForTimeout(1500);
   const metrics = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]));

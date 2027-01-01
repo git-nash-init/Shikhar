@@ -15,6 +15,7 @@ const ALL: Record<SfxId, true> = {
   iceCrack: true, rockfall: true, avalanche: true, bridgeSnap: true, trap: true,
   growl: true, roar: true, howl: true, wraith: true, stoneWake: true,
   checkpoint: true, summit: true,
+  partyJoin: true, partyLeave: true, partyReady: true, partyCount: true, partyPing: true, partyDowned: true, partyRevived: true,
 };
 
 const hazards: Record<HazardKind, true> = {

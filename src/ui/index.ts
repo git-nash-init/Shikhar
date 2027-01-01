@@ -20,6 +20,7 @@ import { backAction, blurWanted } from './logic';
 import { loadingScreen, pauseScreen, titleScreen } from './menus';
 import { Readout } from './readout';
 import { RunOverUi } from './runover';
+import { PartyGate } from './party/gate';
 import { RotateCover } from './screenmode';
 import { SettingsUi } from './settings';
 import { UI_STRINGS } from './strings';
@@ -113,8 +114,9 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
     tutorial.relabel();
   };
   const cover = new RotateCover(kit, () => app.classList.toggle('is-upright', cover.shown));
-  const settings = new SettingsUi(kit, modals, toast);
-  const camp = new CampScreen(kit, modals, settings);
+  const party = new PartyGate(kit, modals);
+  const settings = new SettingsUi(kit, modals, toast, party);
+  const camp = new CampScreen(kit, modals, settings, party);
   let hud: Hud;
   let touch: TouchControls;
   let tutorial: Tutorial;
@@ -143,7 +145,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
     app.classList.toggle('is-lefty', ctx.save.data.settings.leftHanded);
     syncLook();
     let screen: HTMLElement | null = null;
-    if (state === 'menu') screen = titleScreen(kit, settings);
+    if (state === 'menu') screen = titleScreen(kit, settings, party);
     else if (state === 'camp') screen = camp.build();
     else if (state === 'boot') screen = loadingScreen(kit, loadingTip);
     else if (state === 'paused') screen = pauseScreen(kit, modals, settings);
@@ -173,6 +175,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
     if (to === 'run') touch.build();
     if (to === 'run') tutorial.relabel();
     render();
+    party.ui?.stateChanged(from, to);
   };
 
   const onBack = (): boolean => {
@@ -211,7 +214,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
         if (id === 'jump' || id === 'attack' || id === 'dodge' || id === 'tea') tutorial.record(id);
       };
       touch.onLook = (px) => tutorial.record('look', px);
-      app.append(hud.effects, touch.element, keys.element, hud.element, tutorial.element, hud.over, screenHost, modalHost, toastHost, readout.element, cover.element);
+      app.append(hud.effects, touch.element, keys.element, hud.element, tutorial.element, hud.over, party.host, screenHost, modalHost, toastHost, party.notices, readout.element, cover.element);
       root.replaceChildren(app);
 
       const on = ctx.events.on.bind(ctx.events);
@@ -261,6 +264,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
           tutorial.relabel();
           render(true);
           modals.refresh();
+          party.ui?.relabel();
         }),
       );
 
@@ -302,11 +306,13 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
       shownState = ctx.flow.state;
       pickTip();
       render();
+      party.start();
     },
     update(dt) {
       const state = ctx.flow.state;
       if (state !== shownState) onState({ from: shownState ?? 'boot', to: state });
       readout.update(dt);
+      party.update(dt);
       // Nobody can play an upright phone, so the run waits until it is turned.
       if (cover.shown && state === 'run') {
         ctx.flow.pause();

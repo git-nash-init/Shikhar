@@ -8,13 +8,14 @@ import { goalBar } from './metaParts';
 import { formatTime } from './logic';
 import { fullscreenButton } from './screenmode';
 import { keyLine, type KeyId } from './keys';
+import type { PartyGate } from './party/gate';
 import type { SettingsUi } from './settings';
 
 
 declare const __APP_VERSION__: string;
 export const VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev';
 
-export function titleScreen(kit: Kit, settings: SettingsUi): HTMLElement {
+export function titleScreen(kit: Kit, settings: SettingsUi, party: PartyGate): HTMLElement {
   return h(
     'div',
     'sk-screen sk-title',
@@ -43,6 +44,7 @@ export function titleScreen(kit: Kit, settings: SettingsUi): HTMLElement {
         void kit.ctx.flow.toCamp();
       },
     }),
+    party.entry('title'),
     h('div', 'sk-version', kit.t('ui.title.version', { v: VERSION })),
   );
 }
@@ -85,6 +87,7 @@ export function loadingScreen(kit: Kit, tipKey: string | null): HTMLElement {
 
 export function pauseScreen(kit: Kit, modals: Modals, settings: SettingsUi): HTMLElement {
   const flow = kit.ctx.flow;
+  const shared = kit.party?.pauseNotes();
   const confirm = () =>
     modals.push(() =>
       dialog(
@@ -92,7 +95,7 @@ export function pauseScreen(kit: Kit, modals: Modals, settings: SettingsUi): HTM
         kit.t('ui.pause.abandonTitle'),
         'sk-confirm',
         () => modals.pop(),
-        h('p', '', kit.t('ui.pause.abandonBody')),
+        h('p', '', shared?.leave ?? kit.t('ui.pause.abandonBody')),
         h(
           'div',
           'sk-actions',
@@ -153,7 +156,8 @@ export function pauseScreen(kit: Kit, modals: Modals, settings: SettingsUi): HTM
         kit.button({ action: 'settings', icon: 'gear', label: kit.t('ui.settings'), onTap: () => settings.openSettings() }),
         kit.button({ action: 'abandon', icon: 'tent', label: kit.t('ui.pause.abandonYes'), aria: kit.t('ui.pause.abandon'), onTap: confirm }),
       ),
-      kit.keyboard ? h('div', 'sk-key-list', ...PAUSE_KEYS.map((id) => keyLine(kit, id))) : h('p', 'sk-help', iconEl('hand'), h('span', '', kit.t('ui.pause.controls'))),
+      shared ? h('p', 'sk-help', iconEl('friends'), h('span', '', shared.note)) : null,
+      kit.keyboard ? h('div', 'sk-key-list', ...PAUSE_KEYS.map((id) => keyLine(kit, id))) : shared ? null : h('p', 'sk-help', iconEl('hand'), h('span', '', kit.t('ui.pause.controls'))),
     ),
     soFar,
   );

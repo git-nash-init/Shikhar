@@ -551,4 +551,5 @@ to `MIGRATIONS`. Players from before this layer get names for their relics, cred
 - Gestures: wave, sit and the salute play at camp. The dance and the snowball have no movement; the
   wardrobe says so and does not let them be worn.
 - A hat replaces the climber's own headwear; hair on top is left out under it.
-- Gestures during a run and everything in 3.11 wait for co-op.
+- Gestures during a run. What friends see of each other (clothes, title, rank) is not sent yet; `coop:party` and
+  `coop:revivedTeammate` are, by `src/ui/party/`.
