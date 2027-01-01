@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 import { clamp, damp, lerp, smoothstep } from '../core/noise';
-import type { CharacterId, CharacterRig, CreatureInfo, GameContext, NpcId, PlayerApi, PlayerMoveState } from '../core/types';
+import type { CharacterId, CharacterRig, CreatureInfo, GameContext, NpcId, PlayerApi, PlayerMoveState, RemoteHero } from '../core/types';
 import { CameraRig, type CameraSubject } from './cameraRig';
 import { Camp } from './camp';
 import { Companion } from './companion';
@@ -19,6 +19,7 @@ import {
   angleDelta, approach, dampAngle, dodgeSpeed, fall, gradeFactor, jumpVelocity, shouldSlide, slopeAngle, wadeFactor, type Axis,
 } from './movement';
 import { Portraits } from './portraits';
+import { TeammateFigure } from './remoteHero';
 
 const HURT_SECONDS = 0.3;
 const VAULT_SECONDS = 0.34;
@@ -41,7 +42,9 @@ export function createPlayer(ctx: GameContext): PlayerApi {
   const camp = new Camp(ctx, getMaterials);
   const companion = new Companion(ctx, getMaterials);
   const portraits = new Portraits(ctx, getMaterials);
-  const extraRigs = new Set<CharacterRig>();
+  const extraRigs = new Set<{ dispose(): void }>();
+  /** Counts one-shot movements, for teammates to see each of them start. */
+  let moves = 0;
 
   let rig: HumanRig | null = null;
   let rigKey = '';
@@ -307,6 +310,7 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     if (dodgeBuffer > 0 && dodgeTime < 0 && dodgeCooldown <= 0 && (grounded || coyote > 0) && stamina >= DODGE.stamina) {
       dodgeBuffer = 0;
       dodgeTime = 0;
+      moves++;
       dodgeYaw = yaw;
       strikeTime = -1;
       sliding = false;
@@ -324,6 +328,7 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     if (attackBuffer > 0 && strikeTime < 0 && dodgeTime < 0 && !sliding && stamina >= ATTACK.stamina) {
       attackBuffer = 0;
       strikeTime = 0;
+      moves++;
       struck = false;
       pickTarget(yaw);
     }
@@ -350,7 +355,9 @@ export function createPlayer(ctx: GameContext): PlayerApi {
 
   function move(dt: number): void {
     const { world, input } = ctx;
-    const active = control && deadTime < 0 && riseTime < 0 && summit < 0 && !camera.directing && ctx.flow.state === 'run';
+    const active = control && deadTime < 0 && riseTime < 0 && summit < 0 && ctx.flow.state === 'run'
+      // In a shared run a directed moment is something to look at; nobody stands still for it while others fight.
+      && (!camera.directing || !!ctx.coop);
     let ix = active ? input.moveX : 0;
     let iy = active ? input.moveY : 0;
     let push = Math.hypot(ix, iy);
@@ -642,6 +649,7 @@ export function createPlayer(ctx: GameContext): PlayerApi {
       ctx.render.scene.add(lantern);
       const { events } = ctx;
       events.on('player:died', () => api.playDeath());
+      events.on('player:downed', () => api.playDeath());
       events.on('player:damaged', ({ amount, source, from }) => {
         // Cold and exhaustion drain in small steps; they do not knock anyone about.
         if (source === 'cold' || source === 'exhaustion' || amount < 1) return;
@@ -649,7 +657,8 @@ export function createPlayer(ctx: GameContext): PlayerApi {
       });
       events.on('run:started', () => {
         camp.hide();
-        if ((ctx.save.data.upgrades['sheruTraining'] ?? 0) > 0) companion.show(position, facing);
+        // Playing together there is one dog: the host's. Only the host sees it so far.
+        if ((ctx.save.data.upgrades['sheruTraining'] ?? 0) > 0 && (!ctx.coop || ctx.coop.host)) companion.show(position, facing);
         else companion.hide();
       });
       events.on('run:summit', () => {
@@ -752,6 +761,30 @@ export function createPlayer(ctx: GameContext): PlayerApi {
       state = 'idle';
       control = true;
     },
+    createRemoteHero(id: CharacterId): RemoteHero {
+      const made = new TeammateFigure(ctx, id, getMaterials());
+      const dispose = made.dispose.bind(made);
+      made.dispose = () => {
+        extraRigs.delete(made);
+        dispose();
+      };
+      extraRigs.add(made);
+      return made;
+    },
+    sample(out) {
+      out.x = position.x;
+      out.y = position.y;
+      out.z = position.z;
+      out.vx = velocity.x;
+      out.vy = velocity.y;
+      out.vz = velocity.z;
+      out.facing = facing;
+      // A blow in mid-air is a blow: `grounded` tells the rest.
+      out.state = deadTime >= 0 ? 'dead' : dodgeTime >= 0 ? 'dodge' : strikeTime >= 0 ? 'attack' : state;
+      out.stateSeq = moves & 15;
+      out.grounded = grounded;
+      out.invulnerable = api.invulnerable;
+    },
     setCameraMode(mode, target) {
       camera.setMode(mode, target);
     },
@@ -811,6 +844,7 @@ export function createPlayer(ctx: GameContext): PlayerApi {
   function flinchFrom(from: THREE.Vector3 | undefined, amount: number): void {
     if (deadTime >= 0) return;
     const k = clamp(amount / 18, 0.45, 1.3);
+    if (strikeTime < 0 && dodgeTime < 0) moves++;
     hurtTime = HURT_SECONDS;
     shake(clamp(amount / 45, 0.12, 0.7));
     if (!rig) return;

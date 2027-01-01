@@ -189,7 +189,7 @@ class Net implements NetApi {
     return party;
   }
 
-  async host(opts: { mode: ConnectMode; name: string; climber: CharacterId; routeId: RouteId }): Promise<PartyApi> {
+  async host(opts: { mode: ConnectMode; name: string; climber: CharacterId; routeId: RouteId; code?: string }): Promise<PartyApi> {
     this.free(opts.name);
     const self = this.token();
     if (opts.mode === 'local') {
@@ -201,21 +201,23 @@ class Net implements NetApi {
       return party;
     }
     for (let tries = 0; ; tries++) {
-      const code = makeCode(ROOM_CODE_LENGTH, this.random);
+      // Two windows on one desk agree on a room beforehand; anywhere else a code is never chosen.
+      const wished = opts.mode === 'dev' && this.can.dev ? opts.code : undefined;
+      const code = wished ?? makeCode(ROOM_CODE_LENGTH, this.random);
       try {
         const signalling = await this.meet('host', opts.mode, code, self);
         const party = this.begin('host', opts.mode, code, self, signalling, opts);
         this.parties.emit(party);
         return party;
       } catch (error) {
-        if (!(error instanceof NetError) || error.code !== 'codeTaken' || tries >= 3) throw error;
+        if (!(error instanceof NetError) || error.code !== 'codeTaken' || wished || tries >= 3) throw error;
       }
     }
   }
 
   async join(text: string, opts: { mode?: 'online' | 'dev'; name: string; climber: CharacterId; token?: string }): Promise<PartyApi> {
     this.free(opts.name);
-    const code = readInvite(text);
+    const code = readInvite(text) ?? (opts.mode === 'dev' && this.can.dev && /^[A-Z0-9]{6}$/.test(text) ? text : null);
     if (!code) throw new NetError('badCode');
     const mode = opts.mode ?? 'online';
     const self = this.token();

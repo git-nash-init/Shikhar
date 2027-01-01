@@ -31,7 +31,7 @@ export class Creature implements CreatureInfo {
   readonly home: THREE.Vector3;
   readonly rng: Rng;
   health: number;
-  readonly maxHealth: number;
+  maxHealth: number;
   alerted = false;
 
   state: StateName = 'idle';
@@ -100,7 +100,13 @@ export class Creature implements CreatureInfo {
   flash = 0;
   /** The boss's new attack that is still to be shown after a turn of the fight. */
   opener = '';
+  /** To the hero it goes for. */
   distance = 999;
+  /** To the hero in front of this screen: how it is drawn. The same one when alone. */
+  viewDistance = 999;
+  /** The seat of the hero it goes for, and how long it stays with them. */
+  target = 0;
+  targetUntil = -99;
   toHeroX = 0;
   toHeroZ = 1;
   /** Time saved up for the next thought, for creatures far from the hero. */
@@ -120,8 +126,9 @@ export class Creature implements CreatureInfo {
     readonly kind: CreatureKind,
     at: THREE.Vector3,
     seed: number,
-    difficulty: number,
+    readonly difficulty: number,
     readonly boss: boolean,
+    healthScale = 1,
   ) {
     this.def = KINDS[kind];
     this.position = new THREE.Vector3().copy(at);
@@ -130,6 +137,7 @@ export class Creature implements CreatureInfo {
     this.damageScale = boss ? 1 + 0.45 * (powerScale(difficulty) - 1) : powerScale(difficulty);
     this.cadence = cadenceScale(difficulty);
     this.maxHealth = boss ? bossHealth(difficulty) : Math.round(this.def.health * this.damageScale);
+    if (healthScale !== 1) this.maxHealth = Math.round(this.maxHealth * healthScale);
     this.health = this.maxHealth;
     this.heading = this.rng.range(-Math.PI, Math.PI);
     this.side = this.rng.chance(0.5) ? 1 : -1;

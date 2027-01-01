@@ -21,11 +21,10 @@ export class Stampede extends SetPiece {
   start(): void {
     const { ctx, plan } = this;
     const towards = plan.side < 0;
-    const hero = ctx.player.position;
-    const z0 = hero.z + (towards ? STAMPEDE.ahead : -STAMPEDE.behind);
+    const z0 = this.origin.z + (towards ? STAMPEDE.ahead : -STAMPEDE.behind);
     this.from.set(this.centre(z0), this.ground(this.centre(z0), z0), z0);
     const count = herdSize(ctx.render.tier === 'low', plan.difficulty);
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < count && !this.guest; i++) {
       const z = z0 + Math.floor(i / 3) * 4.4 * (towards ? 1 : -1) + this.rng.range(-0.8, 0.8);
       const x = this.centre(z) + ((i % 3) - 1) * 3.1 + this.rng.range(-0.6, 0.6);
       const spot = settle(ctx.world, x, z, 1.1);
@@ -39,6 +38,10 @@ export class Stampede extends SetPiece {
     this.time += dt;
     const { ctx, plan } = this;
     const hero = ctx.player.position;
+    if (this.guest) {
+      this.herd.length = 0;
+      for (const c of ctx.creatures.list()) if (c.kind === 'yak') this.herd.push(c);
+    }
     if (!this.bolted && this.time > STAMPEDE.warning) {
       this.bolted = true;
       // Startled from the far side, so the whole herd takes the trail towards the hero.

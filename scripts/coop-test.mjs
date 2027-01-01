@@ -1,0 +1,294 @@
+/**
+ * The whole game, played by two (or more) pages of one headless Chromium over real WebRTC data
+ * channels that meet through BroadcastChannel. Nothing leaves this computer.
+ *
+ *   node scripts/coop-test.mjs                 the story below, about three minutes
+ *   node scripts/coop-test.mjs --players 4     measures what four players send and what it costs
+ *   ... --quality medium                       another tier (default low)
+ *
+ * The story: both set off on the same mountain; the host walks and the guest sees it; wolves go for
+ * the guest and only the guest is hurt; the guest strikes back; the guest falls and the host helps
+ * them up; rocks set off by one fall for both; both are down and the run ends for both.
+ * Pictures of both pages go to shots/coop-*.png and together to shots/coop-sheet.png.
+ *
+ * Pages are stepped at 30 frames a second in real time and only draw when a picture is taken,
+ * because drawing in software would be too slow for the network's clock.
+ */
+import { createRequire } from 'node:module';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const here = dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const opt = (name, fallback) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : fallback);
+const players = Number(opt('players', 2));
+const quality = opt('quality', 'low');
+const seed = 20260;
+mkdirSync('shots', { recursive: true });
+
+const checks = [];
+const check = (name, good, detail = '') => {
+  checks.push(!!good);
+  console.log(`${good ? 'ok  ' : 'FAIL'} ${name}${detail !== '' ? `  (${detail})` : ''}`);
+  return good;
+};
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+const server = await createServer({ server: { port: 5700 + Math.floor(Math.random() * 90), host: '127.0.0.1', hmr: false, watch: null }, logLevel: 'error' });
+await server.listen();
+const base = `http://127.0.0.1:${server.httpServer.address().port}/`;
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const context = await browser.newContext({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
+const requests = [];
+context.on('request', (r) => {
+  if (!r.url().startsWith(base) && !/^(data|blob):/.test(r.url())) requests.push(r.url());
+});
+
+async function openPage(role) {
+  const page = await context.newPage();
+  page.setDefaultTimeout(240_000);
+  page.problems = [];
+  page.on('console', (m) => m.type() === 'error' && page.problems.push(m.text()));
+  page.on('pageerror', (e) => page.problems.push(`pageerror: ${e.message}`));
+  await page.addInitScript({ path: resolve(here, 'playtest-bot.js') });
+  await page.goto(`${base}?coop=${role}&room=TEST01&party=${players}&autostart=route1&seed=${seed}&mute=1&quality=${quality}`, { waitUntil: 'load' });
+  await page.waitForFunction(() => window.__shikhar && !document.getElementById('boot-splash'), null, { polling: 200 });
+  await page.evaluate(() => {
+    window.__timer = setInterval(() => __bot.frames(1), 33);
+  });
+  return page;
+}
+
+/** Waits until an expression is true in the page. */
+const until = async (page, condition, ms = 60_000) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await page.evaluate(`!!(${condition})`)) return true;
+    await wait(80);
+  }
+  return false;
+};
+const both = (fn, arg) => Promise.all(pages.map((p) => p.evaluate(fn, arg)));
+const pictures = [];
+async function shoot(name) {
+  for (const [i, page] of pages.slice(0, 2).entries()) {
+    await page.evaluate(() => {
+      __bot.draw = true;
+      __bot.frames(2);
+      __bot.draw = false;
+    });
+    const path = `shots/coop-${name}-${i === 0 ? 'host' : 'guest'}.png`;
+    await page.screenshot({ path });
+    pictures.push({ path, label: `${name} · ${i === 0 ? 'host' : 'guest'}` });
+  }
+}
+const pages = [];
+
+try {
+  pages.push(await openPage('host'));
+  while (pages.length < players) pages.push(await openPage('join'));
+  const [host, guest] = pages;
+  const started = (await Promise.all(pages.map((p) => until(p, '__shikhar.coop?.live', 240_000)))).every(Boolean);
+  check('everyone is on the mountain', started, started ? '' : JSON.stringify(await both(() => [__shikhar.flow.state, __shikhar.net?.party?.state])));
+  if (!started) throw new Error('no run');
+
+  const ground = await both(() => {
+    const { world, gameplay } = __shikhar;
+    const heights = [];
+    for (let z = 10; z < gameplay.run.plan.length; z += 23) heights.push(world.heightAt(world.pathCenterX(z) + 3, z));
+    return { heights, parts: gameplay.layoutParts(), seed: gameplay.run.plan.seed };
+  });
+  const apart = Math.max(...ground[0].heights.map((h, i) => Math.abs(h - ground[1].heights[i])));
+  check('the same mountain', ground[0].seed === ground[1].seed && apart < 1e-6 && ground[0].parts.join() === ground[1].parts.join(), `${ground[0].heights.length} heights, ${ground[0].parts.length} parts`);
+
+  if (players > 2) await measure();
+  else await story(host, guest);
+
+  check('nothing was asked of the internet', requests.length === 0, requests.slice(0, 3).join(' '));
+  const problems = pages.flatMap((p) => p.problems);
+  check('no errors in any page', problems.length === 0, problems.slice(0, 4).join(' | '));
+} catch (error) {
+  check('the test ran to its end', false, error.stack);
+  console.log(pages.map((p) => p.problems.slice(0, 5)));
+} finally {
+  await browser.close();
+  await server.close();
+}
+console.log(`${checks.filter(Boolean).length} of ${checks.length} checks passed`);
+process.exit(checks.every(Boolean) ? 0 : 1);
+
+/** Holds the stick of a page in a direction of the world. */
+function steer(page, dx, dz, amount = 1) {
+  return page.evaluate(([x, z, a]) => {
+    clearInterval(window.__steer);
+    if (a > 0) window.__steer = setInterval(() => __bot.push(x, z, a), 33);
+    else __shikhar.input.setMove(0, 0);
+  }, [dx, dz, amount]);
+}
+
+async function story(host, guest) {
+  await wait(700);
+  await shoot('1-start');
+  const before = await guest.evaluate(() => ({ z: __shikhar.net.party.heroes[0].z, fresh: __shikhar.net.party.heroes[0].fresh }));
+  await steer(host, 0, 1);
+  await wait(2500);
+  const clips = await guest.evaluate(() => __shikhar.net.party.heroes[0].state);
+  const seen = await guest.evaluate(() => {
+    const figure = __shikhar.render.scene.children.find((o) => o.name.startsWith('teammate:'));
+    const v = __shikhar.net.party.heroes[0];
+    return { z: v.z, figure: figure.position.z, off: figure.position.y - __shikhar.world.heightAt(figure.position.x, figure.position.z), shown: figure.visible };
+  });
+  await shoot('2-walk');
+  await steer(host, 0, 1, 0);
+  const real = await host.evaluate(() => __shikhar.player.position.z);
+  check('the guest sees the host walk', before.fresh && seen.z > before.z + 5 && Math.abs(seen.figure - seen.z) < 0.01 && /walk|sprint/.test(clips), `from ${before.z.toFixed(1)} to ${seen.z.toFixed(1)}, ${clips}; the host is at ${real.toFixed(1)}`);
+  check('the figure stands on the ground', seen.shown && Math.abs(seen.off) < 0.05, `${seen.off.toFixed(3)} m`);
+
+  // Side by side further on, and a pack is let loose next to the guest.
+  await Promise.all([host.evaluate(() => __bot.teleport(64, -7)), guest.evaluate(() => __bot.teleport(64, 5))]);
+  await wait(900);
+  await host.evaluate(() => {
+    const { world, creatures, player } = __shikhar;
+    for (const dx of [1, -1]) {
+      const at = player.position.clone();
+      at.set(world.pathCenterX(70) + 6 + dx, 0, 71);
+      creatures.spawn('wolf', at, { difficulty: 0.3 });
+    }
+  });
+  const hurt = await until(guest, "__bot.log.some((e) => e.type === 'damage' && e.source === 'wolf')", 25_000);
+  const list = await both(() => __shikhar.creatures.list().map((c) => ({ id: c.id, kind: c.kind, x: c.position.x, z: c.position.z, health: c.health, target: c.target })).sort((a, b) => a.id - b.id));
+  const far = Math.max(0, ...list[0].map((c) => {
+    const twin = list[1].find((o) => o.id === c.id);
+    return twin && twin.kind === c.kind ? Math.hypot(twin.x - c.x, twin.z - c.z) : 99;
+  }));
+  check('the same creatures in the same places', list[0].length > 0 && list[0].length === list[1].length && far < 3, `${list[0].length} creatures, at most ${far.toFixed(2)} m apart while running`);
+  check('the wolves went for the guest', hurt && list[0].some((c) => c.target === 1), JSON.stringify(list[0].map((c) => c.target)));
+  await shoot('3-wolves');
+  const healths = await both(() => ({ own: __shikhar.vitals.health / __shikhar.vitals.maxHealth, other: __shikhar.net.party.heroes[0].health, bites: __bot.log.filter((e) => e.type === 'damage').length }));
+  check('only the guest is hurt, on both pages', healths[1].own < 1 && healths[0].own === 1 && healths[0].other < 1 && healths[1].other === 1, JSON.stringify(healths));
+
+  // The guest strikes back until the pack is gone.
+  await guest.evaluate(() => {
+    window.__fight = setInterval(() => {
+      const { creatures, player, input } = __shikhar;
+      __shikhar.vitals.health = Math.max(__shikhar.vitals.health, 60);
+      __shikhar.vitals.stamina = 100;
+      const c = [...creatures.list()].sort((a, b) => a.position.distanceTo(player.position) - b.position.distanceTo(player.position))[0];
+      if (!c) return input.setMove(0, 0);
+      const d = c.position.distanceTo(player.position);
+      if (d > 1.6) __bot.push(c.position.x - player.position.x, c.position.z - player.position.z);
+      else input.setMove(0, 0);
+      if (d < 2.6) input.press('attack');
+    }, 60);
+  });
+  const swung = await until(host, "__shikhar.net.party.heroes[0].state === 'attack'", 20_000);
+  await shoot('4-strike');
+  const cleared = await until(host, '__shikhar.creatures.list().length === 0', 60_000);
+  await guest.evaluate(() => clearInterval(window.__fight));
+  await wait(600);
+  const kills = await both(() => ({ kills: __shikhar.gameplay.run.kills, left: __shikhar.creatures.list().length, ids: __bot.log.filter((e) => e.type === 'killed').length }));
+  check('the guest brings them down for both', swung && cleared && kills[1].kills === 2 && kills[0].kills === 0 && kills[1].left === 0 && kills[0].ids === 2, JSON.stringify(kills));
+
+  // The guest falls.
+  await Promise.all([host.evaluate(() => __bot.teleport(64, -4)), guest.evaluate(() => __bot.teleport(64, 1))]);
+  await wait(500);
+  await guest.evaluate(() => __shikhar.gameplay.damagePlayer(999, 'fall'));
+  const fell = await until(host, '__shikhar.net.party.heroes[0].down', 5_000);
+  await wait(1500);
+  const lying = await both(() => ({ down: __shikhar.gameplay.run.down, state: __shikhar.flow.state }));
+  check('the guest is down and the run goes on', fell && lying[1].down && !lying[0].down && lying.every((l) => l.state === 'run'), JSON.stringify(lying));
+  await shoot('5-down');
+  await host.evaluate(() => __bot.teleport(64, 0.2));
+  await until(guest, '__shikhar.net.party.ownRevive > 0.4', 8_000);
+  await shoot('6-reviving');
+  const up = await until(guest, '!__shikhar.gameplay.run.down', 8_000);
+  const after = await guest.evaluate(() => __shikhar.vitals.health / __shikhar.vitals.maxHealth);
+  check('the host helps them up', up && Math.abs(after - 0.4) < 0.02, `${Math.round(after * 100)}% health`);
+  await wait(1400);
+  await shoot('7-up');
+  check('and the host sees them stand', await until(host, '!__shikhar.net.party.heroes[0].down', 3_000));
+
+  // One obstacle that moves for everyone.
+  const index = await guest.evaluate(() => __shikharGameplay.hazards.list.findIndex((h) => h.kind === 'rockfall' || h.kind === 'avalanche'));
+  if (index >= 0) {
+    await both(() => (__shikhar.vitals.health = 100));
+    const z = await guest.evaluate((i) => __shikharGameplay.hazards.list[i].place.z, index);
+    await host.evaluate((at) => __bot.teleport(at - 45), z);
+    await guest.evaluate((at) => __bot.teleport(at - 4), z);
+    const fired = await until(host, `__shikharGameplay.hazards.list[${index}].phase !== 'idle'`, 6_000);
+    await wait(1700);
+    const rocks = await both((i) => {
+      const h = __shikharGameplay.hazards.list[i];
+      return { kind: h.kind, phase: h.phase, time: h.time, first: h.boulders ? [h.boulders[0].x, h.boulders[0].z] : [0, 0] };
+    }, index);
+    const gap = Math.hypot(rocks[0].first[0] - rocks[1].first[0], rocks[0].first[1] - rocks[1].first[1]);
+    check('what the guest sets off falls on both pages', fired && Math.abs(rocks[0].time - rocks[1].time) < 0.5 && gap < 4, `${rocks[0].kind}, ${Math.abs(rocks[0].time - rocks[1].time).toFixed(2)} s and ${gap.toFixed(1)} m apart`);
+  }
+
+  // A set piece, begun by the guest who is ahead.
+  const piece = await host.evaluate(() => __shikharGameplay.layout.setPieces.findIndex((p) => p.kind !== 'bridgeCollapse'));
+  if (piece >= 0) {
+    const z = await host.evaluate((i) => __shikharGameplay.layout.setPieces[i].z, piece);
+    await host.evaluate((at) => __bot.teleport(at - 9), z);
+    await guest.evaluate((at) => __bot.teleport(at + 1), z);
+    const on = await Promise.all(pages.map((p) => until(p, '__shikharGameplay.pieces.current', 6_000)));
+    const kinds = await both(() => __shikharGameplay.pieces.current?.plan.kind);
+    check('a set piece begins for both', on.every(Boolean) && kinds[0] === kinds[1], kinds.join());
+    await wait(2500);
+    await shoot('8-setpiece');
+  }
+
+  const cost = await both(() => ({ ...__shikhar.net.party.stats, coop: __shikhar.perf.sample.modules.coop }));
+  console.log('     traffic now', JSON.stringify(cost));
+
+  // Everyone falls.
+  await both(() => __shikhar.gameplay.damagePlayer(9999, 'fall'));
+  const ended = await Promise.all(pages.map((p) => until(p, "__shikhar.flow.state === 'runOver' && __shikhar.flow.runOverPhase === 'results'", 20_000)));
+  const results = await both(() => __shikhar.flow.lastCoop);
+  check('the run ends for both', ended.every(Boolean) && results.every((r) => r?.end === 'allDown') && JSON.stringify(results[0].members) === JSON.stringify(results[1].members), JSON.stringify(results[1]));
+  await wait(1200);
+  await shoot('9-results');
+
+  // And the same party again.
+  await host.evaluate(() => __shikhar.flow.retry());
+  await guest.evaluate(() => __shikhar.flow.retry());
+  const lobby = (await Promise.all(pages.map((p) => until(p, "__shikhar.flow.state === 'camp' && __shikhar.net.party?.state.phase === 'lobby' && __shikhar.coop === null", 30_000)))).every(Boolean);
+  check('back at camp the party is in its lobby again', lobby, JSON.stringify(await both(() => [__shikhar.flow.state, __shikhar.net.party?.state.phase])));
+  await sheet();
+}
+
+async function measure() {
+  await both(() => __shikhar.save.data.settings);
+  await Promise.all(pages.map((p, i) => p.evaluate((k) => __bot.teleport(64, k * 2 - 3), i)));
+  await pages[0].evaluate(() => {
+    const { world, creatures, player } = __shikhar;
+    for (let i = 0; i < 10; i++) {
+      const at = player.position.clone();
+      creatures.spawn('wolf', at.set(world.pathCenterX(80) + (i % 5) * 3 - 6, 0, 80 + i), { difficulty: 0.3 });
+    }
+  });
+  for (const p of pages) await p.evaluate(() => setInterval(() => (__shikhar.vitals.health = 100), 100));
+  for (const p of pages) await steer(p, 1, 0, 0.4);
+  await wait(6000);
+  const taken = [];
+  for (let i = 0; i < 5; i++) {
+    taken.push(await both(() => ({ out: __shikhar.net.party.stats.bytesOutPerSecond, in: __shikhar.net.party.stats.bytesInPerSecond, coop: __shikhar.perf.sample.modules.coop, creatures: __shikhar.perf.sample.modules.creatures, n: __shikhar.creatures.list().length })));
+    await wait(1000);
+  }
+  for (let i = 0; i < pages.length; i++) {
+    const mean = (key) => taken.reduce((a, t) => a + (t[i][key] ?? 0), 0) / taken.length;
+    console.log(`     player ${i}: out ${(mean('out') / 1000).toFixed(1)} kB/s, in ${(mean('in') / 1000).toFixed(1)} kB/s, co-op code ${mean('coop').toFixed(2)} ms a frame, creatures ${mean('creatures').toFixed(2)} ms, ${mean('n')} creatures`);
+  }
+  await shoot('four');
+}
+
+/** All pictures on one sheet, the host on the left and the guest on the right. */
+async function sheet() {
+  const page = await browser.newPage({ viewport: { width: 1240, height: Math.ceil(pictures.length / 2) * 310 } });
+  const cells = pictures.map((p) => `<figure><img src="data:image/png;base64,${readFileSync(p.path).toString('base64')}"><figcaption>${p.label}</figcaption></figure>`).join('');
+  await page.setContent(`<style>body{margin:0;background:#111;display:grid;grid-template-columns:1fr 1fr;gap:6px;font:14px sans-serif;color:#fff}figure{margin:0}img{width:100%;display:block}</style>${cells}`);
+  await page.screenshot({ path: 'shots/coop-sheet.png', fullPage: true });
+}

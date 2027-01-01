@@ -25,6 +25,10 @@ const SIMULATE = 30;
 /** How far past an obstacle's edge the hero has to be for it to count as cleared. */
 const PAST = 3;
 
+/** The longest that anything set off by a teammate goes on, and the step in which a late start is made up. */
+const RUNS_ON = 12;
+const CATCH_UP = 0.05;
+
 /** Builds the run's obstacles while loading; draws and updates only those near the hero. */
 export class HazardField {
   readonly root = new THREE.Group();
@@ -58,12 +62,22 @@ export class HazardField {
       const reach = hazard.place.size;
       hazard.show(ahead < view + reach && ahead > -behind - reach);
       const busy = hazard.phase === 'warning' || hazard.phase === 'active';
-      if (Math.abs(ahead) < (busy ? SIMULATE + 20 : SIMULATE) + reach) hazard.update(dt);
+      if (hazard.running > 0) hazard.running -= dt;
+      if (Math.abs(ahead) < (busy ? SIMULATE + 20 : SIMULATE) + reach || hazard.running > 0) hazard.update(dt);
       if (!hazard.cleared && ahead < -reach - PAST && this.world.heroActive) {
         hazard.cleared = true;
         this.world.ctx.events.emit('hazard:cleared', { kind: hazard.kind, untouched: !hazard.touched });
       }
     }
+  }
+
+  /** Playing together: a teammate set this one off `late` seconds ago. */
+  spring(index: number, x: number, z: number, late: number): void {
+    const hazard = this.list[index];
+    if (!hazard || hazard.phase !== 'idle') return;
+    hazard.spring(x, z);
+    hazard.running = RUNS_ON;
+    for (let left = Math.min(late, RUNS_ON); left > 1e-3; left -= CATCH_UP) hazard.update(Math.min(left, CATCH_UP));
   }
 
   clear(): void {

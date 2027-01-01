@@ -64,28 +64,50 @@ export class Rockfall extends Hazard {
     if (this.phase === 'idle') {
       // Early enough that someone running arrives with the rocks and someone alert does not.
       if (!this.world.heroActive || this.place.z - hero.z > 20 * ((1.15 + (2.1 * this.reach) / 23 / this.haste) / 3.25) || this.place.z - hero.z < -4 || Math.abs(hero.x - this.position.x) > 22) return;
-      this.warn(this.from.set(this.source.x, this.source.y, this.source.z));
-      const { side } = this.place;
-      for (let i = 0; i < this.boulders.length; i++) {
-        const b = this.boulders[i];
-        b.x = this.source.x + this.rng.range(-2, 2);
-        b.z = this.source.z + this.rng.range(-3, 3);
-        b.y = this.ground(b.x, b.z) + 1.5 + b.r;
-        b.vx = -side * this.rng.range(9.5, 12.5) * this.haste;
-        b.vz = this.rng.range(-1.6, 1.6);
-        b.vy = this.rng.range(0, 3);
-        const mark = this.position.x + this.rng.range(-3, 3);
-        const travel = Math.abs(b.x - mark) / Math.abs(b.vx);
-        if (i < 2) {
-          // The first two are aimed at where a steady runner will be when they cross.
-          const meet = clamp(hero.z + this.ctx.player.velocity.z * (b.start + travel) + this.rng.range(-0.6, 0.6), this.place.z - 7, this.place.z + 7);
-          b.vz = clamp((meet - b.z) / travel, -5.3, 5.3);
-        }
-        const z = b.z + b.vz * travel;
-        this.world.marks.add(mark, this.ground(mark, z), z, b.r + 0.9, b.start + travel);
-      }
+      const { sprung } = this.world;
+      if (sprung) {
+        // Together the rocks are aimed at one point that everyone is told, where this hero is about to be.
+        const z = hero.z + this.ctx.player.velocity.z * (Rockfall.WARNING + this.reach / (11 * this.haste));
+        this.spring(hero.x, z);
+        sprung(this, hero.x, z);
+      } else this.release(null);
       return;
     }
+    this.roll(dt);
+  }
+
+  override spring(_x: number, z: number): void {
+    this.reseed();
+    this.release(z);
+  }
+
+  /** `aim`: where a runner will cross; null works it out for each rock from the own hero. */
+  private release(aim: number | null): void {
+    const hero = this.ctx.player.position;
+    this.warn(this.from.set(this.source.x, this.source.y, this.source.z));
+    const { side } = this.place;
+    for (let i = 0; i < this.boulders.length; i++) {
+      const b = this.boulders[i];
+      b.x = this.source.x + this.rng.range(-2, 2);
+      b.z = this.source.z + this.rng.range(-3, 3);
+      b.y = this.ground(b.x, b.z) + 1.5 + b.r;
+      b.vx = -side * this.rng.range(9.5, 12.5) * this.haste;
+      b.vz = this.rng.range(-1.6, 1.6);
+      b.vy = this.rng.range(0, 3);
+      const mark = this.position.x + this.rng.range(-3, 3);
+      const travel = Math.abs(b.x - mark) / Math.abs(b.vx);
+      if (i < 2) {
+        // The first two are aimed at where a steady runner will be when they cross.
+        const meet = clamp((aim ?? hero.z + this.ctx.player.velocity.z * (b.start + travel)) + this.rng.range(-0.6, 0.6), this.place.z - 7, this.place.z + 7);
+        b.vz = clamp((meet - b.z) / travel, -5.3, 5.3);
+      }
+      const z = b.z + b.vz * travel;
+      this.world.marks.add(mark, this.ground(mark, z), z, b.r + 0.9, b.start + travel);
+    }
+  }
+
+  private roll(dt: number): void {
+    const hero = this.ctx.player.position;
     this.time += dt;
     this.trickle -= dt;
     if (this.time < Rockfall.WARNING + 0.3 && this.trickle <= 0) {
@@ -237,6 +259,12 @@ export class Avalanche extends Hazard {
     this.group.add(poles);
   }
 
+  override spring(): void {
+    this.warn(this.p.set(this.position.x + this.place.side * Avalanche.START, this.position.y + 12, this.position.z));
+    this.snow.visible = true;
+    this.powder.visible = true;
+  }
+
   /** Behind a boulder, on the side away from the slope. */
   private sheltered(x: number, z: number): boolean {
     for (const b of this.shelters) {
@@ -261,9 +289,8 @@ export class Avalanche extends Hazard {
     if (this.phase === 'spent') return;
     if (this.phase === 'idle') {
       if (!this.world.heroActive || Math.abs(hero.z - this.place.z) > this.place.size - 5 || Math.abs(hero.x - this.position.x) > 20) return;
-      this.warn(this.p.set(this.position.x + this.place.side * Avalanche.START, this.position.y + 12, this.position.z));
-      this.snow.visible = true;
-      this.powder.visible = true;
+      this.spring();
+      this.world.sprung?.(this, hero.x, hero.z);
     }
     this.time += dt;
     this.puffIn -= dt;

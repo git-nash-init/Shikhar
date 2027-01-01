@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Rng } from '../../core/rng';
+import { Rng, hash32 } from '../../core/rng';
 import type { DamageSource, GameContext, HazardKind, ParticleKind } from '../../core/types';
 import { hazardDamage } from '../balance';
 import type { HazardPlacement } from '../layout';
@@ -22,6 +22,8 @@ export interface HazardWorld {
   /** Costs stamina. */
   drain(amount: number): void;
   knock(x: number, y: number, z: number): void;
+  /** Playing together: this hero has set off something that moves for everyone. Null when alone. */
+  readonly sprung?: ((hazard: Hazard, x: number, z: number) => void) | null;
 }
 
 /**
@@ -32,7 +34,7 @@ export interface HazardWorld {
 export abstract class Hazard {
   readonly group = new THREE.Group();
   readonly position: THREE.Vector3;
-  readonly rng: Rng;
+  rng: Rng;
   readonly damage: number;
   /** For checks and tests: idle, warning, active, spent. */
   phase: 'idle' | 'warning' | 'active' | 'spent' = 'idle';
@@ -40,6 +42,8 @@ export abstract class Hazard {
   touched = false;
   /** The hero is past it. */
   cleared = false;
+  /** A teammate set it off: it runs on for this many seconds, however far away the own hero is. */
+  running = 0;
   protected readonly ctx: GameContext;
   protected warnedFor = 0;
   private readonly owned: (THREE.BufferGeometry | THREE.InstancedMesh)[] = [];
@@ -65,6 +69,17 @@ export abstract class Hazard {
   }
 
   abstract update(dt: number): void;
+
+  /**
+   * Playing together: starts the same way on every machine, from the one place it was set off at.
+   * Only for what moves for everyone; what gives way under one pair of boots stays that hero's own.
+   */
+  spring(_x: number, _z: number): void {}
+
+  /** The chance in it is drawn anew from its own seed, not from wherever the counting had got to. */
+  protected reseed(): void {
+    this.rng = new Rng(hash32(this.place.seed, 0x5eed));
+  }
 
   /** Called as the hero comes and goes. */
   show(on: boolean): void {

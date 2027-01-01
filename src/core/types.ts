@@ -13,6 +13,8 @@ import type { InputState } from './input';
 import type { SaveStore } from './save';
 import type { I18n } from './i18n';
 import type { DebugOptions } from './debug';
+import type { CoopResult, HeroSample, IncomingEvent, NetApi } from '../net';
+import type { CoopRun } from '../coop/types';
 
 // ---------------------------------------------------------------- identifiers
 
@@ -226,6 +228,8 @@ export interface GameEvents {
   'player:damaged': { amount: number; source: DamageSource; healthAfter: number; from?: THREE.Vector3 };
   'player:healed': { amount: number };
   'player:died': { cause: DamageSource };
+  /** Playing together: down and waiting for a teammate. There is no 'player:died' then; 'run:revived' follows when helped up. */
+  'player:downed': { cause: DamageSource };
   'player:attack': {
     origin: THREE.Vector3;
     direction: THREE.Vector3;
@@ -242,7 +246,8 @@ export interface GameEvents {
   'creature:alert': { kind: CreatureKind; position: THREE.Vector3 };
   'creature:attack': { kind: CreatureKind; position: THREE.Vector3 };
   'creature:hit': { kind: CreatureKind; position: THREE.Vector3; damage: number };
-  'creature:died': { kind: CreatureKind; position: THREE.Vector3 };
+  /** `by`: playing together, the seat of the player who struck the last blow. */
+  'creature:died': { kind: CreatureKind; position: THREE.Vector3; by?: number };
   'hazard:triggered': { kind: HazardKind; position: THREE.Vector3 };
   /** Once per obstacle, when the hero is past it. `untouched`: it did them no harm. */
   'hazard:cleared': { kind: HazardKind; untouched: boolean };
@@ -494,6 +499,19 @@ export interface CharacterRig {
   setGaze?(point: THREE.Vector3 | null): void;
 }
 
+/** The figure of a teammate. */
+export interface RemoteHero {
+  readonly group: THREE.Object3D;
+  /** Draws the newest smoothed state. The view is only read, never kept. */
+  update(dt: number, view: HeroSample, fresh: boolean): void;
+  /** Waves the arm for a moment, for a preset greeting. */
+  gesture(kind: 'wave' | 'cheer'): void;
+  endGesture(): void;
+  /** Puts it somewhere before the first state has arrived. */
+  place(x: number, y: number, z: number, facing: number): void;
+  dispose(): void;
+}
+
 export interface PlayerApi extends Module {
   readonly object: THREE.Object3D;
   readonly position: THREE.Vector3;
@@ -519,6 +537,10 @@ export interface PlayerApi extends Module {
    */
   setCameraMode(mode: 'follow' | 'orbit' | 'showcase', target?: THREE.Vector3): void;
   createRig(id: CharacterId | NpcId): CharacterRig;
+  /** Playing together: a teammate's figure, driven by what the network says. */
+  createRemoteHero?(id: CharacterId): RemoteHero;
+  /** Playing together: fills in what teammates need to see of this hero. */
+  sample?(out: HeroSample): void;
   /**
    * A head-and-shoulders picture of a climber or camp character, rendered from the real
    * figure, as an image address usable in <img src>. Cached per id and expression.
@@ -547,6 +569,8 @@ export interface CreaturesApi extends Module {
   /** Lantern light: wraiths inside the radius are held back while it is on. */
   setLantern(on: boolean, radius: number): void;
   clear(): void;
+  /** Playing together: news from the party. */
+  receive?(event: IncomingEvent): void;
 }
 
 export interface UpgradeView {
@@ -605,6 +629,12 @@ export interface GameplayApi extends Module {
   finalizeRun(outcome: RunOutcome): RunResult;
   /** Removes everything spawned for the run. */
   clearRun(): void;
+  /** Playing together: news from the party. */
+  receive?(event: IncomingEvent): void;
+  /** Playing together: what this run is made of, to check that every game built the same one. */
+  layoutParts?(): string[];
+  /** Playing together: the party has reached the shrine. */
+  partySummit?(): void;
 }
 
 export interface UiApi extends Module {
@@ -728,6 +758,12 @@ export interface FlowApi {
    * offer ended: no ad follows a 'back' press.
    */
   declineRevive(reason?: 'button' | 'timeout' | 'back'): Promise<void>;
+  /** The party's result of the run that just finished; null after a run alone. */
+  readonly lastCoop?: CoopResult | null;
+  /** Called by the co-op session when the party sets off (or this player comes back to it). */
+  startCoopRun?(run: CoopRun): Promise<void>;
+  /** Called by the co-op session: the run is over for the party. */
+  endCoopRun?(result: CoopResult): void;
 }
 
 export interface GameClock {
@@ -759,4 +795,10 @@ export interface GameContext {
   audio: AudioApi;
   monetization: MonetizationApi;
   content: ContentApi;
+  /** Playing together, menus included. Null until `openNet` has been called. */
+  net: NetApi | null;
+  /** The run the party is on. Null alone, in the lobby and at camp. */
+  coop: CoopRun | null;
+  /** Loads the network code on first use. Nothing else in the game does. */
+  openNet(): Promise<NetApi>;
 }

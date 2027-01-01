@@ -165,6 +165,10 @@ export class Crevasse extends Hazard {
   private covered: boolean;
   private rest = 0;
 
+  override spring(): void {
+    this.warn();
+  }
+
   constructor(world: HazardWorld, place: HazardPlacement) {
     super(world, place);
     const v = world.visuals;
@@ -191,6 +195,8 @@ export class Crevasse extends Hazard {
       const reach = this.covered ? 4.2 : 7;
       if (Math.abs(this.p.v) < reach && Math.abs(this.p.u) < this.crack.length / 2 + 0.5) {
         this.warn();
+        // Under snow it opens for everyone; an open one is plain to see anyway.
+        if (this.covered) this.world.sprung?.(this, hero.x, hero.z);
         this.puff('snowPuff', hero.x + this.crack.sin * -this.p.v, this.position.y + 0.1, hero.z + this.crack.cos * -this.p.v, 6, 0.6);
       }
       return;
