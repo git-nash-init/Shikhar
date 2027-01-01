@@ -148,6 +148,10 @@ try {
       await tap('wear-pack.rust');
       await page.waitForTimeout(2500);
       await shot('camp-wardrobe-pack');
+      await run(`c.save.data.modules.meta.xp = 400000; c.events.emit('meta:changed', {});`);
+      await run(`c.progress.camp(c.progress.today()); for (const [s, p] of [['jacket', 'jacket.glacier'], ['hat', 'hat.woolRed']]) c.progress.equip(s, p); c.events.emit('meta:changed', {});`);
+      await page.waitForTimeout(4000);
+      await shot('camp-wardrobe-dressed');
       await tap('wardrobe-close');
       await shot('camp-climbers');
       await tap('tab-gear');
