@@ -39,6 +39,16 @@ export function classToggler(element: Element, name: string): (on: boolean) => v
   };
 }
 
+/** Moves something along x by a whole-number share of its size (0..100); writes only on a change. */
+export function fillSetter(element: HTMLElement): (percent: number) => void {
+  let last = -1;
+  return (percent) => {
+    if (percent === last) return;
+    last = percent;
+    element.style.transform = `scaleX(${percent / 100})`;
+  };
+}
+
 export function styleSetter(element: HTMLElement | SVGElement, property: string): (value: string) => void {
   let last: string | null = null;
   return (value) => {
@@ -58,9 +68,17 @@ export function attrSetter(element: Element, name: string): (value: string) => v
   };
 }
 
-/** Replays a CSS animation held by a class (one reflow). */
-export function replay(element: HTMLElement, className = 'is-on'): void {
-  element.classList.remove(className);
-  void element.offsetWidth;
-  element.classList.add(className);
+/**
+ * A short animation that can be played again and again. Uses the animation API rather than a
+ * class, so a replay needs no forced layout. Keep the keyframes to transform and opacity.
+ */
+export function moment(element: Element, frames: Keyframe[], duration: number, easing = 'ease-out'): () => void {
+  let animation: Animation | null = null;
+  return () => {
+    if (typeof element.animate !== 'function') return;
+    if (animation) {
+      animation.currentTime = 0;
+      animation.play();
+    } else animation = element.animate(frames, { duration, easing });
+  };
 }

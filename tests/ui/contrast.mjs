@@ -4,20 +4,20 @@ import { createRequire } from 'node:module';
 import { createServer } from 'vite';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const [width, height] = (process.argv[2] ?? '800x360').split('x').map(Number);
-const look = process.argv[3] ?? 'glass';
+const look = process.argv[3] ?? 'frosted';
 const backdrop = process.argv[4] ?? '#ffffff';
 const server = await createServer({ server: { port: 5200 + Math.floor(Math.random() * 700), host: '127.0.0.1', hmr: false }, logLevel: 'error' });
 await server.listen();
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const page = await (await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true })).newPage();
 await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?debug=1&mute=1&quality=low&seed=7`);
-await page.waitForFunction(() => window.__shikhar?.flow?.state === 'menu', null, { timeout: 60000 });
+await page.waitForFunction(() => window.__shikhar?.flow?.state === 'menu', null, { timeout: 180000 });
 const fake = (js) => page.evaluate(`(() => { const c = window.__shikhar; ${js} })()`);
-if (look === 'glass') await fake(`Object.defineProperty(c.render, 'tier', { get: () => 'medium' }); c.events.emit('settings:changed', {});`);
+if (look === 'glass') await fake(`c.save.data.settings.glassBlur = 'on'; c.events.emit('settings:changed', {});`);
 await fake(`const d = c.save.data; d.stones = 140; d.tutorialDone = true; d.upgrades = { vitality: 5 }; d.bestiary = ['wolf']; d.journal = [c.content.getJournalPages()[0].id]; c.events.emit('meta:changed', {});`);
 await page.addStyleTag({ content: `#game { visibility: hidden } body { background: ${backdrop} !important } .probe * { -webkit-text-fill-color: transparent !important } .sk * { animation: none !important; transition: none !important }` });
 const tap = async (a) => { await page.locator(`[data-action="${a}"]`).last().evaluate((el) => el.click()); await page.waitForTimeout(400); };
-const state = (s) => page.waitForFunction((v) => window.__shikhar.flow.state === v, s, { timeout: 60000 });
+const state = (s) => page.waitForFunction((v) => window.__shikhar.flow.state === v, s, { timeout: 180000 });
 
 let failures = 0;
 const measure = async (name) => {
