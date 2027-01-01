@@ -463,12 +463,14 @@ export function createCreatures(ctx: GameContext): PreparedCreatures {
 
   const draw = (dt: number) => {
     frame++;
-    if (tier !== ctx.render.tier) {
-      if (tier !== null) dropBodies();
+    if (tier === null) {
       tier = ctx.render.tier;
       fillPools(tier);
     }
-    const view = VIEW[tier];
+    // Quality changed on the way: sculpting new bodies now would stop the game for seconds. The ones
+    // built for this run stay, seen as the cheaper of the two tiers allows, and the next run gets new ones.
+    const asked = VIEW[ctx.render.tier];
+    const view = asked.max < VIEW[tier].max ? asked : VIEW[tier];
     readSky(dt);
     // Bodies of creatures that were removed quietly go back to the pool.
     figures.forEach(releaseRemoved);

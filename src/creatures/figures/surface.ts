@@ -65,6 +65,8 @@ varying vec4 vMore;
 varying float vLayer;
 varying float vNearer;
 uniform vec3 uRim;
+uniform mediump sampler3D uNoise;
+uniform float uNoiseSize;
 float cHash( vec3 p ) {
   p = fract( p * 0.3183099 + 0.1 );
   p *= 17.0;
@@ -74,10 +76,8 @@ float cNoise( vec3 x ) {
   vec3 i = floor( x );
   vec3 f = fract( x );
   f = f * f * ( 3.0 - 2.0 * f );
-  return mix(
-    mix( mix( cHash( i ), cHash( i + vec3( 1.0, 0.0, 0.0 ) ), f.x ), mix( cHash( i + vec3( 0.0, 1.0, 0.0 ) ), cHash( i + vec3( 1.0, 1.0, 0.0 ) ), f.x ), f.y ),
-    mix( mix( cHash( i + vec3( 0.0, 0.0, 1.0 ) ), cHash( i + vec3( 1.0, 0.0, 1.0 ) ), f.x ), mix( cHash( i + vec3( 0.0, 1.0, 1.0 ) ), cHash( i + vec3( 1.0 ) ), f.x ), f.y ),
-    f.z );
+  // One look-up in a block of random numbers; the hardware blends the eight corners.
+  return texture( uNoise, ( i + f + 0.5 ) / uNoiseSize ).r;
 }
 `;
 const FRAGMENT_COLOR = /* glsl */ `
@@ -152,7 +152,7 @@ float cGrain = 0.5;
 }
 `;
 /**
- * The same coats on a phone: no layers, one or two look-ups of noise per pixel instead of up to eight, and
+ * The same coats on a phone: no layers, one or two look-ups of noise per pixel, and
  * the leopard's rosettes from one cell instead of eight.
  */
 const FRAGMENT_COLOR_PLAIN = /* glsl */ `
@@ -302,10 +302,26 @@ export interface CreatureMaterials {
   dispose(): void;
 }
 
+/** The random numbers behind `cNoise`, repeating every `size` cells: working them out per pixel was the dearest part of a coat. */
+export function createNoiseBlock(size: number): THREE.Data3DTexture {
+  const data = new Uint8Array(size ** 3);
+  let seed = 48271;
+  for (let i = 0; i < data.length; i++) data[i] = (seed = (seed * 16807) % 2147483647) >>> 23;
+  const block = new THREE.Data3DTexture(data, size, size, size);
+  block.format = THREE.RedFormat;
+  block.type = THREE.UnsignedByteType;
+  block.minFilter = block.magFilter = THREE.LinearFilter;
+  block.wrapS = block.wrapT = block.wrapR = THREE.RepeatWrapping;
+  block.unpackAlignment = 1;
+  block.needsUpdate = true;
+  return block;
+}
+
 export function createCreatureMaterials(library: MaterialLibrary, shells: number, plain = false): CreatureMaterials {
   // Slightly unusual colours: if the library caches by options, these instances stay ours to adjust.
   const rim = new THREE.Color(0, 0, 0);
-  const uniforms = { uShell: { value: shells > 0 ? 1 / shells : 0 }, uRim: { value: rim } };
+  const noise = createNoiseBlock(plain ? 32 : 64);
+  const uniforms = { uNoise: { value: noise }, uNoiseSize: { value: noise.image.width }, uShell: { value: shells > 0 ? 1 / shells : 0 }, uRim: { value: rim } };
   const solid = library.standard({ color: 0xfffefd, roughness: 0.86 });
   solid.vertexColors = true;
   patch(solid, plain ? 'creature-plain' : 'creature-solid', uniforms, VERTEX_BODY, (shader) => {
@@ -337,6 +353,7 @@ export function createCreatureMaterials(library: MaterialLibrary, shells: number
     dispose() {
       solid.dispose();
       mist.dispose();
+      noise.dispose();
     },
   };
 }
