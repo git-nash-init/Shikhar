@@ -7,7 +7,7 @@ import { clamp } from '../../core/noise';
 import { Rng } from '../../core/rng';
 import type { Bridge } from '../terrain';
 import type { RuinKind } from '../sites';
-import { BARK_GAIN, WOOD_GAIN, MeshBuilder, type P3 } from './builder';
+import { BARK_GAIN, LEFT, RIGHT, TOP, WOOD_GAIN, MeshBuilder, type P3 } from './builder';
 
 /** `glow` is for flames in lamps and live coals. */
 export type KitMaterial = 'stone' | 'wood' | 'bark' | 'rock' | 'painted' | 'ice' | 'snow' | 'glow';
@@ -80,7 +80,18 @@ function blockWall(mb: MeshBuilder, source: Rng, a: readonly [number, number], b
         if (!inOpening) {
           // Damp and soot darken the footing; the top courses are bleached.
           mb.paint(STONES[rng.int(0, 3)], rng.range(0.78, 1.08) * (0.72 + 0.28 * clamp(y / 1.6, 0, 1)));
-          mb.box(x + w / 2, y, rng.range(-0.05, 0.05), w - 0.03, h - 0.018, thickness * rng.range(0.9, 1.12), rng, 0.03);
+          let hidden = 0;
+          if (size > 1) {
+            // Only two of a stone's five faces show where others lie beside and above it.
+            const solid = (at: number, up: number) => {
+              const k = at / length;
+              return k > 0.002 && k < 0.998 && up < options.height(k) - 0.2 && !options.openings?.some(([from, to]) => k > from - 0.04 && k < to + 0.04);
+            };
+            if (solid(x - 0.25, y + h)) hidden += LEFT;
+            if (solid(x + w + 0.25, y + h)) hidden += RIGHT;
+            if (solid(x, y + h + 0.25) && solid(x + w / 2, y + h + 0.25) && solid(x + w, y + h + 0.25)) hidden += TOP;
+          }
+          mb.box(x + w / 2, y, rng.range(-0.05, 0.05), w - 0.03, h - 0.018, thickness * rng.range(0.9, 1.12), rng, 0.03, false, hidden);
         }
       }
       x += w;
@@ -120,7 +131,7 @@ function rubble(mb: MeshBuilder, rng: Rng, x: number, z: number, spread: number,
     mb.paint(STONES[rng.int(0, 3)], rng.range(0.75, 1.02));
     if (i % 2) {
       const s = rng.range(0.12, 0.42) * (1.2 - (0.5 * r) / spread);
-      mb.at(px, s * 0.25, pz, rng.range(0, 6), [s * 1.2, s * 0.8, s], rng.range(-0.4, 0.4), 0).rock(i % 5, 1, 9, 0.16, 0.85, { round: 0.05 });
+      mb.at(px, s * 0.25, pz, rng.range(0, 6), [s * 1.2, s * 0.8, s], rng.range(-0.4, 0.4), 0).rock(i % 5, masonry.size > 1.3 ? 0 : 1, 9, 0.16, 0.85, { round: 0.05 });
     } else {
       mb.at(px, -0.06, pz, rng.range(0, 6), 1, rng.range(-0.45, 0.45), rng.range(-0.4, 0.4));
       mb.box(0, 0, 0, rng.range(0.35, 0.9), rng.range(0.22, 0.42), rng.range(0.32, 0.6), rng, 0.05);

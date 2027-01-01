@@ -7,6 +7,7 @@
  *   shading.ts   albedo, snow / rock / wetness and baked occlusion
  *   ground.ts    chunked terrain meshes with levels of detail
  *   scenery.ts   instanced props, grass, buildings, fire
+ *   rehearsal.ts draws everything once behind the loading screen
  *   water.ts, backdrop.ts, weather.ts, collision.ts
  *
  * Everything up to layout.ts is plain maths and runs without WebGL.
@@ -15,11 +16,13 @@ import * as THREE from 'three';
 import { CORRIDOR_HALF_WIDTH } from '../core/constants';
 import { smoothstep } from '../core/noise';
 import type { EnvironmentState, GameContext, RunPlan, SpawnKind, SurfaceKind, WorldApi, WorldFeature } from '../core/types';
-import { buildBackdrop, placeBackdrop, type Backdrop } from './backdrop';
+import { buildBackdrop, placeBackdrop, trimBackdrop, type Backdrop } from './backdrop';
 import { Ground } from './ground';
+import { roundness } from './models/builder';
 import { masonry } from './models/structures';
 import { LayoutBuilder, findSpawnPoints, type Layout } from './layout';
 import { SceneryLibrary } from './library';
+import { Rehearsal } from './rehearsal';
 import { Scenery } from './scenery';
 import { TerrainField } from './terrain';
 import type { TerrainSpec } from './sites';
@@ -28,8 +31,8 @@ import { WeatherSystem } from './weather';
 
 /** Longest stretch of work between frames while building, in milliseconds. */
 const SLICE_MS = 24;
-/** Terrain finished before `buildRun` resolves; the rest streams in. */
-const READY_AHEAD = 150;
+/** Real time per frame for terrain that is somehow still missing once the run has begun. */
+const PLAY_SLICE_MS = 1.5;
 const CAMP_HOUR = 6.9;
 
 interface Built {
@@ -40,6 +43,7 @@ interface Built {
   water: WaterPiece[];
   ice: THREE.Mesh[];
   backdrop: Backdrop | null;
+  rehearsal: Rehearsal;
 }
 
 const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -47,6 +51,7 @@ const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 export function createWorld(ctx: GameContext): WorldApi {
   const root = new THREE.Group();
   root.name = 'world';
+  root.matrixAutoUpdate = false;
   const features: WorldFeature[] = [];
   const bounds = { minZ: -20, maxZ: 60, halfWidth: CORRIDOR_HALF_WIDTH };
   const weather = new WeatherSystem();
@@ -95,7 +100,9 @@ export function createWorld(ctx: GameContext): WorldApi {
     ticket++;
     features.length = 0;
     if (!built) return;
-    const { ground, scenery, water, ice, backdrop } = built;
+    const { ground, scenery, water, ice, backdrop, rehearsal } = built;
+    rehearsal.before();
+    rehearsal.end();
     ground.dispose();
     scenery.dispose();
     for (const piece of water) {
@@ -145,7 +152,10 @@ export function createWorld(ctx: GameContext): WorldApi {
     }
     field.finish();
 
-    masonry.size = ctx.render.tier === 'low' ? 1.5 : 1;
+    const { tier } = ctx.render;
+    masonry.size = tier === 'low' ? 1.5 : tier === 'medium' ? 1.2 : 1;
+    roundness.value = tier === 'low' ? 0.45 : tier === 'medium' ? 0.7 : 1;
+    roundness.rocks = tier === 'low' ? 2 : tier === 'medium' ? 1 : 0;
     const dresser = new LayoutBuilder(field);
     for (const step of dresser.run()) {
       void step;
@@ -164,7 +174,7 @@ export function createWorld(ctx: GameContext): WorldApi {
 
     const ground = new Ground(field, layout.shade, ctx.render.materials.terrain(), () => ctx.render.tier);
     ground.begin(0);
-    while (!ground.work(SLICE_MS, 0, READY_AHEAD)) {
+    while (!ground.work(SLICE_MS)) {
       await nextTask();
       if (mine !== ticket) {
         ground.dispose();
@@ -173,15 +183,19 @@ export function createWorld(ctx: GameContext): WorldApi {
       }
     }
 
+    scenery.readFrom(ground.sample);
+
     const waters = new THREE.Group();
+    waters.matrixAutoUpdate = false;
     waters.name = 'water';
     const water = buildWater(ctx, field, waters);
-    const ice = buildIce(ctx, field, waters);
-    const segments = ctx.render.tier === 'low' ? 104 : ctx.render.tier === 'medium' ? 160 : 210;
+    const ice = buildIce(ctx, field, waters, tier === 'low' ? 0.5 : tier === 'medium' ? 0.75 : 1);
+    const segments = tier === 'low' ? 100 : tier === 'medium' ? 150 : 210;
     const backdrop = spec.flat ? null : buildBackdrop(spec.seed, library.backdrop, library.plume, segments, spec.camp === true);
     root.add(ground.group, scenery.group, waters);
     if (backdrop) root.add(backdrop.mesh);
-    built = { field, layout, ground, scenery, water, ice, backdrop };
+    const rehearsal = new Rehearsal(root, ground.group, ctx.render.materials.stone());
+    built = { field, layout, ground, scenery, water, ice, backdrop, rehearsal };
     features.push(...layout.features);
     workZ = 0;
     return true;
@@ -228,16 +242,19 @@ export function createWorld(ctx: GameContext): WorldApi {
     update(dt, focus) {
       if (!built) return;
       const at = focus ?? origin;
-      const { field, ground, scenery, water, backdrop } = built;
+      const { field, ground, scenery, water, backdrop, rehearsal } = built;
       const { camera } = ctx.render;
+      if (rehearsal.active) rehearsal.before();
 
-      // Streaming: re-sort the queue when the hero has moved on, then spend a small slice.
-      if (Math.abs(at.z - workZ) > 40) {
-        workZ = at.z;
-        ground.begin(at.z);
+      // Everything is built while loading, so this normally finds nothing to do.
+      if (ground.built < ground.size) {
+        if (Math.abs(at.z - workZ) > 40) {
+          workZ = at.z;
+          ground.begin(at.z);
+        }
+        ground.work(PLAY_SLICE_MS);
       }
-      ground.work(3, at.z);
-      ground.update(at.z, camera);
+      ground.update(at.x, at.z, camera);
       scenery.update(dt, at);
       const reach = ctx.render.tier === 'low' ? 150 : 300;
       for (let i = 0; i < water.length; i++) water[i].object.visible = water[i].z0 < at.z + reach && water[i].z1 > at.z - 90;
@@ -245,12 +262,17 @@ export function createWorld(ctx: GameContext): WorldApi {
         // On the pass the climb is over, so the peaks sink to where a level view expects them.
         const { camp, length } = field.spec;
         const sink = camp ? 0 : 135 * smoothstep(length - 170, length - 20, at.z);
-        if (library) library.plumeTime.value = (library.plumeTime.value + dt) % 3600;
+        if (library) {
+          library.plumeTime.value = (library.plumeTime.value + dt) % 3600;
+          library.peakKeep.value = 0.5 * smoothstep(250, 800, weather.state.visibility);
+        }
         placeBackdrop(backdrop.mesh, anchor.set(at.x, field.trailAt(at.z) - sink, at.z), camera);
+        trimBackdrop(backdrop, camera);
       }
 
       if (weather.update(dt, at.z)) ctx.events.emit('weather:changed', { weather: weather.state });
       sendEnvironment(false, dt);
+      if (rehearsal.active) rehearsal.after();
     },
 
     heightAt: (x, z) => (built ? built.field.heightAt(x, z) : 0),

@@ -166,8 +166,8 @@ function needles(b: Brush, rng: Rng, x0: number, y0: number, x1: number, y1: num
 
 function spruceBough(b: Brush): void {
   const rng = new Rng(401);
-  const dark = rgb(0x1f3a22);
-  const light = rgb(0x5d8a4a);
+  const dark = rgb(0x223a1b);
+  const light = rgb(0x628539);
   const top = b.tall - 0.12;
   const spine = (t: number): [number, number] => [0.5 + 0.02 * Math.sin(t * 5), 0.01 + t * (top - 0.01)];
   for (let pass = 0; pass < 2; pass++) {
@@ -183,7 +183,7 @@ function spruceBough(b: Brush): void {
       b.line(x, y, ex, ey, 0.007, 0.004, rgb(0x4c3a28));
       needles(b, rng, x, y, ex, ey, 0.085, Math.round(reach * 135), dark, light, pass * 0.35);
       // Fresh tips are paler.
-      needles(b, rng, x + (ex - x) * 0.72, y + (ey - y) * 0.72, ex, ey, 0.06, 9, rgb(0x4f7d42), rgb(0x86a95c), pass * 0.2);
+      needles(b, rng, x + (ex - x) * 0.72, y + (ey - y) * 0.72, ex, ey, 0.06, 9, rgb(0x557b37), rgb(0x8aa64e), pass * 0.2);
     }
   }
   for (let i = 0; i < 24; i++) {
@@ -197,8 +197,8 @@ function spruceBough(b: Brush): void {
 
 function deodarBough(b: Brush): void {
   const rng = new Rng(733);
-  const dark = rgb(0x26443a);
-  const light = rgb(0x7f9f80);
+  const dark = rgb(0x27412c);
+  const light = rgb(0x78935c);
   const top = b.tall - 0.13;
   const wood = rgb(0x4d4034);
   for (let pass = 0; pass < 2; pass++) {
@@ -420,8 +420,8 @@ function bark(b: Brush, birch: boolean): void {
 /** A whole conifer in silhouette, painted from the back boughs to the front ones. */
 function farConifer(b: Brush, deodar: boolean): void {
   const rng = new Rng(deodar ? 300 : 200);
-  const dark = rgb(deodar ? 0x1f3830 : 0x182d1b);
-  const light = rgb(deodar ? 0x7d9c7f : 0x5f8a4c);
+  const dark = rgb(deodar ? 0x203622 : 0x1a2c16);
+  const light = rgb(deodar ? 0x75905a : 0x60863c);
   const top = b.tall - 0.04;
   b.line(0.5, 0, 0.5, top * 0.97, 0.024, 0.004, rgb(0x4a3a2c), 0.5);
   // Boughs in no strict order: each has its own height, length and hang.

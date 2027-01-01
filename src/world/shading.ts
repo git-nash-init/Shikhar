@@ -28,6 +28,8 @@ const ROCK = linear(0x79716a);
 const ROCK_DARK = linear(0x544f4c);
 const ROCK_WARM = linear(0x8c7a66);
 const DIRT = linear(0x86704f);
+const SOIL = linear(0x4c3d2a);
+const DUST = linear(0xa58f6b);
 const SHINGLE = linear(0x8b877e);
 const BED = linear(0x5c5f52);
 const TALUS = linear(0x8a8177);
@@ -164,11 +166,15 @@ export function shadeVertex(field: TerrainField, shade: Uint8Array | null, r: nu
   // The trail: trodden earth, paving in the ruins, a packed groove in snow.
   const edge = a + speck * 0.5 + fine * 0.5;
   const camp = weights.camp[r] > 0 ? 1 - smoothstep(3.5, 6.5, Math.hypot(x, z) + fine * 1.5) : 0;
-  const path = Math.max((1 - smoothstep(0.9, 2.5, edge)) * (weights.camp[r] > 0 ? 0.75 : 1), camp * 0.85);
+  const path = Math.max((1 - smoothstep(1.05, 2.15, edge)) * (weights.camp[r] > 0 ? 0.75 : 1), camp * 0.85);
   shaded.dirt = a < 8 ? path : 0;
   if (path > 0 && a < 8) {
     mix(DIRT, path * (wV + wF) * 0.85);
     mix(PAVING, path * wR * 0.9);
+    // Boots keep two lines bare; damp earth is thrown up at the edges, and dust lies pale in between.
+    const rim = (1 - Math.min(1, Math.abs(a - 1.9) / 0.95)) * (1 - wG) * (weights.camp[r] > 0 ? 0.4 : 1);
+    if (rim > 0) mix(SOIL, rim * (0.5 + 0.3 * speck));
+    if (a < 0.5) mix(DUST, path * (1 - wG) * (0.22 + 0.2 * fine));
     mix(SNOW_BLUE, path * wG * 0.6);
     snow *= 1 - path * 0.35 * (1 - wG);
   }

@@ -1,4 +1,6 @@
 /** Rock, ice and small stacked-stone landmarks. Forms come from `rockForm`. */
+import * as THREE from 'three';
+import { Noise2D, smoothstep } from '../../core/noise';
 import { Rng } from '../../core/rng';
 import { MeshBuilder, type P3 } from './builder';
 import type { RockOptions } from './rock';
@@ -11,9 +13,19 @@ export const BOULDERS: Record<string, { seed: number; cuts: number; rough: numbe
   outcrop: { seed: 41, cuts: 12, rough: 0.22, squash: 1.05, options: { round: 0.04, strata: 0.11, buried: true } },
 };
 
-export function boulder(kind: keyof typeof BOULDERS, detail: number): MeshBuilder {
+/** `mossy`: moss creeps up from the ground and lies in cushions on top. */
+export function boulder(kind: keyof typeof BOULDERS, detail: number, mossy = false): MeshBuilder {
   const { seed, cuts, rough, squash, options } = BOULDERS[kind];
-  return new MeshBuilder([1.1, 1.1, 1.1]).paint(0xf4ede2).rock(seed, detail, cuts, rough, squash, options);
+  const mb = new MeshBuilder([1.1, 1.1, 1.1]).paint(0xf4ede2).rock(seed, detail, cuts, rough, squash, options);
+  if (!mossy) return mb;
+  const noise = new Noise2D(seed + 500);
+  return mb.recolor((x, y, z, up, out) => {
+    const patch = noise.get(x * 1.9 + y, z * 1.9 - y) * 0.5 + 0.5;
+    const moss = Math.max(smoothstep(0.45, 0.8, up * 0.55 + patch * 0.6), smoothstep(0.3, -0.15, y + (patch - 0.5) * 0.5)) * 0.85;
+    out[0] = 1 - 0.56 * moss;
+    out[1] = 1 - 0.34 * moss;
+    out[2] = 1 - 0.76 * moss;
+  });
 }
 
 /** The snow that lies on that same rock. */
@@ -23,7 +35,7 @@ export function snowCap(kind: keyof typeof BOULDERS, detail: number): MeshBuilde
 }
 
 /** A spill of broken stones about 2.4 m across: a few large, many small. */
-export function scree(seed: number, count: number, detail: number): MeshBuilder {
+export function scree(seed: number, count: number, detail: number, plain = false): MeshBuilder {
   const mb = new MeshBuilder([1.2, 1.2, 1.2]);
   const rng = new Rng(seed);
   for (let i = 0; i < count; i++) {
@@ -32,7 +44,7 @@ export function scree(seed: number, count: number, detail: number): MeshBuilder 
     const s = (0.07 + 0.3 * Math.pow(rng.next(), 2.6)) * (1.15 - r * 0.3);
     mb.paint([0xf0e8dc, 0xd2cabf, 0xfff4e2, 0xdccfbe][i % 4], rng.range(0.85, 1.1));
     mb.at(Math.sin(a) * r, s * 0.22, Math.cos(a) * r, rng.range(0, 6), [s, s * rng.range(0.5, 0.9), s * rng.range(0.65, 1.25)], rng.range(-0.4, 0.4), rng.range(-0.3, 0.3));
-    mb.rock(seed + (i % 5), s > 0.17 ? detail + 1 : detail, 8, 0.18, 0.9, { round: 0.06 });
+    mb.rock(seed + (i % 5), s > 0.17 && !plain ? detail + 1 : detail, 8, 0.18, 0.9, { round: 0.06 });
   }
   return mb;
 }
@@ -52,7 +64,7 @@ export function cobbles(seed: number): MeshBuilder {
 }
 
 /** Trail cairn: flat stones stacked by hand. */
-export function cairn(seed: number, detail: number): MeshBuilder {
+export function cairn(seed: number, detail: number, small = 1): MeshBuilder {
   const mb = new MeshBuilder([1.2, 1.2, 1.2]);
   const rng = new Rng(seed);
   let y = -0.06;
@@ -69,7 +81,7 @@ export function cairn(seed: number, detail: number): MeshBuilder {
     const a = i * 0.785 + rng.range(-0.3, 0.3);
     const s = rng.range(0.1, 0.26);
     mb.paint(0xf0e6d8, rng.range(0.8, 1.05));
-    mb.at(Math.sin(a) * rng.range(0.6, 0.85), s * 0.3, Math.cos(a) * rng.range(0.6, 0.85), a, [s * 1.2, s * 0.7, s]).rock(seed + 40 + (i % 3), 1, 6, 0.2, 0.8);
+    mb.at(Math.sin(a) * rng.range(0.6, 0.85), s * 0.3, Math.cos(a) * rng.range(0.6, 0.85), a, [s * 1.2, s * 0.7, s]).rock(seed + 40 + (i % 3), small, 6, 0.2, 0.8);
   }
   return mb;
 }
@@ -125,7 +137,13 @@ export function sastrugi(seed: number, cols = 12, rows = 14): MeshBuilder {
     const f = w - Math.floor(w);
     const ridge = f < 0.7 ? Math.pow(f / 0.7, 1.6) : (1 - f) / 0.3;
     return [(s - 0.5) * 3.4, edge * 0.17 * ridge * (0.55 + 0.45 * Math.sin(Math.floor(w) * 2.1 + s * 6)) - 0.16 * (1 - Math.min(1, edge * 2.2)), (t - 0.5) * 2.6];
-  }, 0xffffff);
+  }, 0xe6edf6).recolor((x, _y, z, _up, out) => {
+    // The hem takes on the shade of the snow it runs into.
+    const hem = smoothstep(0.35, 1, Math.hypot(x / 1.7, z / 1.3));
+    out[0] = 1 - 0.2 * hem;
+    out[1] = 1 - 0.13 * hem;
+    out[2] = 1 - 0.05 * hem;
+  });
 }
 
 function surface(cols: number, rows: number, point: (i: number, j: number) => P3, tint: number): MeshBuilder {
@@ -141,34 +159,48 @@ export function crevasse(seed: number): { ice: MeshBuilder; snow: MeshBuilder } 
   const rng = new Rng(seed);
   const depth = new MeshBuilder();
   const snow = new MeshBuilder();
-  const n = 16;
-  const lip: { x: number; z0: number; z1: number; h: number }[] = [];
-  for (let i = 0; i <= n; i++) {
+  const n = 26;
+  // The lips wander in long bends: teeth would make the bands below zigzag.
+  const bends = [rng.range(0, 6), rng.range(0, 6), rng.range(0, 6)];
+  const lip = Array.from({ length: n + 1 }, (_, i) => {
     const t = i / n;
-    const open = Math.pow(Math.sin(Math.PI * Math.min(0.985, Math.max(0.015, t))), 0.6);
-    const c = 0.7 * Math.sin(t * 5.2 + seed) + rng.range(-0.18, 0.18);
-    lip.push({ x: (t - 0.5) * 11.5, z0: c - open * rng.range(0.7, 1.05), z1: c + open * rng.range(0.7, 1.05), h: 0.26 * open + 0.04 });
+    const open = Math.pow(Math.sin(Math.PI * Math.min(0.99, Math.max(0.01, t))), 0.7);
+    const c = 0.6 * Math.sin(t * 5.2 + seed) + 0.14 * Math.sin(t * 13 + bends[0]);
+    const wide = (k: number) => open * (0.86 + 0.12 * Math.sin(t * 9 + bends[k]) + 0.06 * Math.sin(t * 23 + bends[k] * 2));
+    return { x: (t - 0.5) * 11.5, z0: c - wide(1), z1: c + wide(2), h: 0.26 * open + 0.03 };
+  });
+  // From the far lip (seen best) towards the near one it only gets darker, without a line between.
+  const deep = [[0, 0xb4dcea], [0.1, 0x7dbbd6], [0.24, 0x3f87ab], [0.42, 0x1c4f70], [0.62, 0x0c2a40], [0.82, 0x061623], [1, 0x04101c]] as const;
+  const position: number[] = [];
+  const normal: number[] = [];
+  const color: number[] = [];
+  const index: number[] = [];
+  const tone = new THREE.Color();
+  for (const p of lip) {
+    for (const [t, hex] of deep) {
+      position.push(p.x, 0.035 + p.h * Math.max(0, 1 - t * 5) * 0.8, p.z1 + (p.z0 - p.z1) * t);
+      normal.push(0, 1, 0);
+      tone.set(hex);
+      color.push(tone.r, tone.g, tone.b);
+    }
   }
-  const up: P3 = [0, 1, 0];
-  const bands = [[0, 0x9fd0e4], [0.16, 0x4f9cc0], [0.4, 0x1d5478], [0.68, 0x0a2338], [1, 0x04101c]] as const;
+  const m = deep.length;
+  for (let i = 0; i < n; i++) for (let k = 0; k + 1 < m; k++) {
+    const q = i * m + k;
+    index.push(q, q + m, q + 1, q + 1, q + m, q + m + 1);
+  }
+  depth.mesh(position, normal, index, color);
   for (let i = 0; i < n; i++) {
     const a = lip[i];
     const b = lip[i + 1];
-    // From the far lip (seen best) towards the near one it only gets darker.
-    for (let k = 0; k + 1 < bands.length; k++) {
-      const at = (p: typeof a, t: number): P3 => [p.x, 0.035 + p.h * Math.max(0, 1 - t * 5) * 0.8, p.z1 + (p.z0 - p.z1) * t];
-      const [t0, c0] = bands[k];
-      const [t1, c1] = bands[k + 1];
-      depth.paint(c1).tri(at(a, t0), at(b, t0), at(b, t1), up);
-      depth.paint(k === 0 ? c0 : c1).tri(at(a, t0), at(b, t1), at(a, t1), up);
-    }
     // Rounded snow lips.
     for (const side of [1, -1]) {
       const edge = (p: typeof a) => (side > 0 ? p.z1 : p.z0);
-      const ring = (p: typeof a, k: number): P3 => [p.x, [p.h * 0.72, p.h * 1.15, p.h * 0.6, -0.03][k], edge(p) + side * [-0.02, 0.16, 0.62, 1.35][k]];
+      const ring = (p: typeof a, k: number): P3 => [p.x, [p.h * 0.72, p.h * 1.15, p.h * 0.6, -0.28][k], edge(p) + side * [-0.02, 0.16, 0.62, 1.7][k]];
       const nn: P3[] = [[0, 0.3, -side], [0, 1, -0.1 * side], [0, 0.95, 0.3 * side], [0, 1, 0]];
-      snow.paint(0xffffff);
       for (let k = 0; k < 3; k++) {
+        // The outer slope runs into the trodden, bluer snow around it.
+        snow.paint(k < 2 ? 0xffffff : 0xf4f8fc);
         const p = [ring(a, k), ring(b, k), ring(b, k + 1), ring(a, k + 1)];
         if (side > 0) snow.tri(p[0], p[2], p[1], nn[k], nn[k + 1], nn[k]).tri(p[0], p[3], p[2], nn[k], nn[k + 1], nn[k + 1]);
         else snow.tri(p[0], p[1], p[2], nn[k], nn[k], nn[k + 1]).tri(p[0], p[2], p[3], nn[k], nn[k + 1], nn[k + 1]);

@@ -36,6 +36,22 @@ export class PropList {
   count = 0;
   private pending: { z: number; matrix: number[]; tint: number[]; radius: number; outside: number }[] = [];
 
+  /** Several lists as one, each with its own share of the height. */
+  static merged(sources: readonly (readonly [PropList, number])[]): PropList {
+    const out = new PropList();
+    const m = new THREE.Matrix4();
+    const flat = new THREE.Matrix4();
+    for (const [list, height] of sources) {
+      flat.makeScale(1, height, 1);
+      for (let i = 0; i < list.count; i++) {
+        m.fromArray(list.matrices, i * 16).multiply(flat);
+        out.add(m, Array.from(list.tints.subarray(i * 3, i * 3 + 3)), list.radii[i], list.outside[i] === 1);
+      }
+    }
+    out.seal();
+    return out;
+  }
+
   add(matrix: THREE.Matrix4, tint: readonly number[], radius: number, outside: boolean): void {
     this.pending.push({ z: matrix.elements[14], matrix: matrix.toArray(), tint: [...tint], radius, outside: outside ? 1 : 0 });
   }
@@ -109,6 +125,7 @@ export class LayoutBuilder {
     else yield* this.stages();
     yield;
     yield* this.scatter();
+    if (!field.spec.camp) this.verges();
     for (const kind of PROP_KINDS) layout.props[kind].seal();
     layout.colliders.build();
   }
@@ -692,6 +709,52 @@ export class LayoutBuilder {
     }
   }
 
+  /**
+   * What stands beside the trail, where the eye is: small gardens of stone,
+   * shrubs, young trees and fallen wood, first on one side, then on the other.
+   * They draw from their own stream, so nothing further out depends on them.
+   */
+  private verges(): void {
+    const { field } = this;
+    const { weights, noise } = field;
+    const rng = (this.rng = new Rng(field.spec.seed).fork('verges'));
+    let side = rng.chance(0.5) ? 1 : -1;
+    for (let z = -26; z < field.spec.length - 20; z += rng.range(5.5, 10)) {
+      side = rng.chance(0.72) ? -side : side;
+      const r = field.rowOf(z);
+      const wF = weights.forest[r];
+      const wV = weights.valley[r];
+      const wG = weights.glacier[r];
+      const wR = weights.ruins[r];
+      const a = rng.range(5.2, 10.5);
+      const x = field.pathCenterX(z) + side * a;
+      if (!this.open(x, z, 1.1) || field.slopeAt(x, z) > 0.8) continue;
+      const pick = rng.next();
+      if (wG > 0.5) {
+        if (pick < 0.5) this.boulder(x, z, rng.range(0.3, 0.8));
+        continue;
+      }
+      if (pick < 0.36) {
+        // One stone that rolled down long ago, and the pieces it lost.
+        const s = rng.range(0.55, 1.15);
+        this.boulder(x, z, s);
+        for (let k = rng.int(1, 3); k > 0; k--) {
+          const t = rng.range(0, 6.283);
+          const d = s * rng.range(1.2, 2);
+          if (this.open(x + Math.sin(t) * d, z + Math.cos(t) * d, 0.4)) this.boulder(x + Math.sin(t) * d, z + Math.cos(t) * d, s * rng.range(0.25, 0.5));
+        }
+        if (wR < 0.5 && rng.chance(0.5)) this.shrub('juniper', x + side * s * 1.3, z + rng.range(-1, 1), rng.range(0.6, 0.95));
+      } else if (pick < 0.36 + 0.22 * wF + 0.05 * wV) {
+        if (this.open(x + side * 1.5, z, 2.6)) this.deadwood('log', x + side * 1.5, z);
+      } else if (pick < 0.74) {
+        this.shrub(rng.chance(0.35 + 0.3 * wF) ? 'rhododendron' : 'juniper', x, z, rng.range(0.6, 1));
+      } else if (wR < 0.5) {
+        const far = x + side * rng.range(1.5, 5);
+        if (this.open(far, z, 0.8)) this.tree(far, z, rng.range(0.3, 0.85), 0, 0, noise.fbm(x * 0.017 + 9, z * 0.017, 2) * 0.5 + 0.5);
+      }
+    }
+  }
+
   private shrub(kind: 'rhododendron' | 'juniper', x: number, z: number, s: number): void {
     const { rng, field } = this;
     const light = rng.range(0.82, 1.15);
@@ -736,7 +799,18 @@ export class LayoutBuilder {
     const tiltX = -Math.atan2(field.groundAt(x, z + 1.5) - field.groundAt(x, z - 1.5), 3);
     // Uneven ground would swallow one end.
     if (Math.abs(field.groundAt(x + c, z + n) + field.groundAt(x - c, z - n) - 2 * y) > 0.5) return;
-    this.prop('crevasse', x, y + 0.05, z, yaw, s, 6.5 * s, [1, 1, 1], tiltX, tiltZ);
+    // Nor may a hump of snow show through the dark in the middle: it lies as high as the highest of them.
+    let hump = 0;
+    for (let k = -4; k <= 4; k++) {
+      for (const off of [-0.9 * s, 0, 0.9 * s]) {
+        const px = x + (c * k) / 5 + Math.sin(yaw) * off;
+        const pz = z + (n * k) / 5 + Math.cos(yaw) * off;
+        const flat = y + ((field.groundAt(x + c, z + n) - field.groundAt(x - c, z - n)) * k) / 10 - Math.tan(tiltX) * off;
+        hump = Math.max(hump, field.groundAt(px, pz) - flat);
+      }
+    }
+    if (hump > 0.3) return;
+    this.prop('crevasse', x, y + 0.05 + hump, z, yaw, s, 6.5 * s, [1, 1, 1], tiltX, tiltZ);
     const w = 0.8;
     layout.colliders.wall(x - c * w, z - n * w, x + c * w, z + n * w, 0.9 * s, y - 3, y + 0.7);
   }
