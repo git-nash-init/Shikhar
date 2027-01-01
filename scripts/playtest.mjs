@@ -361,6 +361,8 @@ async function stutter() {
   const tier = opt('quality', 'low');
   for (const scene of opt('scenes', 'walk,boss').split(',')) {
     const game = await open({ query: `debug=1&mute=1&god=1&quality=${tier}`, size: [300, 140] });
+    // As in the real game, the first frames are drawn: they warm everything up behind the loading screen.
+    await game.page.evaluate(() => void (__bot.draw = true));
     await game.start(opt('route', 'route1'), Number(opt('seed', '7')));
     const r = await game.page.evaluate((what) => {
       const { render, player, gameplay, creatures } = __shikhar;

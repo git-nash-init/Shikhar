@@ -179,6 +179,10 @@ describe('set piece plan', () => {
 });
 
 describe('set piece fairness', () => {
+  it('a runner is no longer safe from the avalanche without a sprint', () => {
+    expect(heroArrival(AVALANCHE.shelter, HERO.walk)).toBeGreaterThan(avalancheArrival(AVALANCHE.shelter));
+  });
+
   it('the sums: a sprinter always makes it, the warning is long enough', () => {
     expect(heroArrival(AVALANCHE.shelter, HERO.sprint) + 1).toBeLessThan(avalancheArrival(AVALANCHE.shelter));
     expect(avalancheArrival(0)).toBeGreaterThan(AVALANCHE.look + 2);
@@ -320,7 +324,7 @@ describe('set piece fairness', () => {
   });
 
   it('rockslide: nothing lands before the warning is up, and even blundering through is survivable', () => {
-    const r = play('rockslide', (p) => ({ x: 0, speed: p.z < 108 ? HERO.walk : 0.6 }));
+    const r = play('rockslide', (p) => ({ x: 0, speed: p.z < 100 + ROCKSLIDE.laneGap ? HERO.walk : 0.6 }));
     expect(r.hits.length).toBeGreaterThan(0);
     expect(r.hits[0].t).toBeGreaterThan(ROCKSLIDE.warning + 0.8);
     expect(r.health).toBeGreaterThan(0);

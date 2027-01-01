@@ -28,7 +28,7 @@ export interface SetPiecePlan {
 }
 
 /** What the hero can do, for the fairness sums below. */
-export const HERO = { walk: 4.8, sprint: 7.8, react: 0.7 } as const;
+export const HERO = { walk: 6.4, sprint: 8.6, react: 0.7 } as const;
 
 export const AVALANCHE = {
   /** The camera looks back at the slope for this long. */
@@ -37,7 +37,7 @@ export const AVALANCHE = {
   warning: 2.7,
   /** The wall lets go this far behind the hero. */
   behind: 56,
-  speed: 13.4,
+  speed: 14.6,
   shelter: 50,
   /** A rock of the world stands beside the trail: the way round behind it is longer, so the run is shorter. */
   rock: 43,
@@ -46,11 +46,11 @@ export const AVALANCHE = {
   share: 0.45,
   halfWidth: 26,
 } as const;
-export const STAMPEDE = { warning: 1.1, ahead: 58, behind: 46, seconds: 13, clear: 6.5 } as const;
-export const BRIDGE = { trigger: 1 / 3, warning: 0.8, cross: 2.5 } as const;
-export const ROCKSLIDE = { warning: 1.4, period: 2.7, laneGap: 8, speed: 12, radius: 1.05, damage: 16 } as const;
-export const ICE = { warning: 1.5, behind: 9, speed: 4.1, gapHalf: 0.8, row: 2.4, damage: 12 } as const;
-export const BLIZZARD = { arrive: 5.5, hold: 24, warmthPerSecond: 2.4, shelterWarmth: 4, ahead: 80 } as const;
+export const STAMPEDE = { warning: 1.1, ahead: 68, behind: 28, seconds: 14, clear: 6.5 } as const;
+export const BRIDGE = { trigger: 1 / 3, warning: 0.8, cross: 1.85 } as const;
+export const ROCKSLIDE = { warning: 1.4, period: 2.7, laneGap: 10.6, speed: 12, radius: 1.05, damage: 16 } as const;
+export const ICE = { warning: 1.5, behind: 9, speed: 5.4, gapHalf: 0.95, row: 2.4, damage: 12 } as const;
+export const BLIZZARD = { arrive: 5.5, hold: 24, warmthPerSecond: 3, shelterWarmth: 4, ahead: 80 } as const;
 
 /** Seconds after the start at which the avalanche reaches a point `d` metres ahead of where the hero stood. */
 export function avalancheArrival(d: number): number {
@@ -76,7 +76,7 @@ export const BIOMES: Record<SetPieceKind, readonly BiomeId[]> = {
 };
 /** Trail each one takes up, from its start. */
 const LENGTH: Record<SetPieceKind, number> = {
-  avalancheChase: AVALANCHE.shelter + 14, stampede: 60, bridgeCollapse: 0, rockslide: 34, iceBreakup: 0, blizzardFront: 90,
+  avalancheChase: AVALANCHE.shelter + 14, stampede: 60, bridgeCollapse: 0, rockslide: ROCKSLIDE.laneGap * 4 + 2, iceBreakup: 0, blizzardFront: 90,
 };
 /** Room kept in front of the last shrine. */
 const BOSS_ROOM = 74;

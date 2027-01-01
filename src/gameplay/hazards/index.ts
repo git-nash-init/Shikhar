@@ -22,6 +22,8 @@ const VIEW = { low: 46, medium: 70, high: 95 } as const;
 const BEHIND = { low: 14, medium: 20, high: 26 } as const;
 /** Beyond this an obstacle sleeps, unless it is in the middle of something. */
 const SIMULATE = 30;
+/** How far past an obstacle's edge the hero has to be for it to count as cleared. */
+const PAST = 3;
 
 /** Builds the run's obstacles while loading; draws and updates only those near the hero. */
 export class HazardField {
@@ -30,6 +32,10 @@ export class HazardField {
 
   constructor(private readonly world: HazardWorld) {
     this.root.name = 'hazards';
+    world.ctx.events.on('player:damaged', ({ source }) => {
+      const { z } = world.ctx.player.position;
+      for (const h of this.list) if (h.kind === source && !h.cleared && Math.abs(h.position.z - z) < h.place.size + 12) h.touched = true;
+    });
   }
 
   build(places: readonly HazardPlacement[]): void {
@@ -53,6 +59,10 @@ export class HazardField {
       hazard.show(ahead < view + reach && ahead > -behind - reach);
       const busy = hazard.phase === 'warning' || hazard.phase === 'active';
       if (Math.abs(ahead) < (busy ? SIMULATE + 20 : SIMULATE) + reach) hazard.update(dt);
+      if (!hazard.cleared && ahead < -reach - PAST && this.world.heroActive) {
+        hazard.cleared = true;
+        this.world.ctx.events.emit('hazard:cleared', { kind: hazard.kind, untouched: !hazard.touched });
+      }
     }
   }
 

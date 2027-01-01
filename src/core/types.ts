@@ -244,6 +244,10 @@ export interface GameEvents {
   'creature:hit': { kind: CreatureKind; position: THREE.Vector3; damage: number };
   'creature:died': { kind: CreatureKind; position: THREE.Vector3 };
   'hazard:triggered': { kind: HazardKind; position: THREE.Vector3 };
+  /** Once per obstacle, when the hero is past it. `untouched`: it did them no harm. */
+  'hazard:cleared': { kind: HazardKind; untouched: boolean };
+  /** Right after `run:started`: what this run has to find. */
+  'run:layout': { relics: number };
   'item:collected': { kind: ItemKind; amount: number; position: THREE.Vector3 };
   'item:used': { kind: ToolId };
   'weather:changed': { weather: WeatherState };

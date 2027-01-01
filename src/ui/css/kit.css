@@ -12,17 +12,17 @@
   border: 0;
   border-radius: 999px;
   background: var(--raise);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), inset 0 0 0 1px rgba(255, 255, 255, 0.09), 0 3px 10px rgba(2, 6, 12, 0.3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), inset 0 0 0 1px rgba(255, 255, 255, 0.09), 0 1px 3px rgba(2, 6, 12, 0.3);
   color: var(--parch);
   font: inherit;
   text-align: center;
   cursor: pointer;
   touch-action: manipulation;
-  transition: transform 0.16s var(--ease), filter 0.16s, box-shadow 0.16s, background-color 0.16s;
+  transition: transform 0.16s var(--ease);
 }
 .sk-btn:focus { outline: none; }
 .sk-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-.sk-btn:active:not(:disabled) { transform: scale(0.955) translateY(1px); filter: brightness(1.12); transition-duration: 0.05s; }
+.sk-btn:active:not(:disabled) { transform: scale(0.955) translateY(1px); transition-duration: 0.05s; }
 .sk-btn:disabled { cursor: default; }
 .sk-btn-label { font-size: 18px; white-space: nowrap; padding-top: 1px; }
 .sk-hero { min-height: 50px; padding: 0 26px; overflow: hidden; }
@@ -31,16 +31,17 @@
   background: var(--warm);
   color: #fff8ee;
   text-shadow: 0 1px 1px rgba(90, 20, 5, 0.55);
-  box-shadow: inset 0 1px 0 rgba(255, 226, 200, 0.7), inset 0 -2px 0 rgba(90, 20, 6, 0.4), 0 8px 24px -4px rgba(230, 84, 44, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 226, 200, 0.7), inset 0 -2px 0 rgba(90, 20, 6, 0.4), 0 4px 10px -3px rgba(230, 84, 44, 0.55);
 }
-.sk-primary:active:not(:disabled) { box-shadow: inset 0 3px 8px rgba(80, 16, 4, 0.55), 0 2px 8px rgba(230, 84, 44, 0.4); }
+/* One sweep of light when the button arrives. An endless one would keep the whole screen compositing. */
 .sk-primary.sk-hero::after {
   content: '';
   position: absolute;
   inset: 0 auto 0 0;
   width: 34%;
   background: linear-gradient(90deg, transparent, rgba(255, 240, 220, 0.42), transparent);
-  animation: sk-sheen 5s 1.2s infinite;
+  transform: translateX(-130%);
+  animation: sk-sheen 1.5s 0.5s ease-in-out;
 }
 .sk-primary:disabled, .sk-hero:disabled {
   background: rgba(255, 255, 255, 0.07);
@@ -56,8 +57,8 @@
   width: 44px;
   height: 44px;
   padding: 0;
-  background: linear-gradient(155deg, rgba(58, 74, 90, 0.86), rgba(15, 22, 30, 0.84));
-  box-shadow: 0 6px 16px -4px rgba(2, 6, 12, 0.5);
+  background: var(--pill);
+  box-shadow: var(--pill-edge);
 }
 .sk-round:disabled { opacity: 0.4; }
 
@@ -69,8 +70,8 @@
   height: 36px;
   padding: 0 14px 0 11px;
   border-radius: 999px;
-  background: linear-gradient(155deg, rgba(58, 74, 90, 0.86), rgba(15, 22, 30, 0.84));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.09), 0 6px 16px -4px rgba(2, 6, 12, 0.5);
+  background: var(--pill);
+  box-shadow: var(--pill-edge);
 }
 .sk-stones .sk-ic { color: var(--gold); }
 .sk-stones b { font-size: 20px; line-height: 1; padding-top: 2px; }
@@ -101,7 +102,7 @@
 
 .sk-pips { display: inline-flex; gap: 3px; align-items: center; }
 .sk-pips i { width: 12px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.2); }
-.sk-pips i.on { background: var(--gold); box-shadow: 0 0 6px rgba(242, 193, 78, 0.5); }
+.sk-pips i.on { background: var(--gold); }
 .sk-pips.is-peaks i { width: 11px; height: 9px; border-radius: 0; background: rgba(255, 255, 255, 0.36); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .sk-pips.is-peaks i.on { background: var(--gold); }
 .sk-pips.is-claws i { width: 7px; height: 16px; border-radius: 1px 5px 6px 1px; transform: skewX(-12deg); }
@@ -127,3 +128,41 @@
 .sk-dim > .sk-glass + .sk-glass { animation-delay: 0.06s; }
 .sk-actions { display: flex; gap: 10px; }
 .sk-actions > .sk-btn { flex: 1 1 auto; }
+
+/* ---- a row that slides (see slider.ts) */
+.sk-slider { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.sk-slider-clip { flex: 1; min-height: 0; overflow: hidden; border-radius: 20px; }
+.sk-slides { display: flex; gap: 10px; height: 100%; overflow: auto hidden; overscroll-behavior: none; scroll-snap-type: x mandatory; touch-action: pan-x; pointer-events: auto; scrollbar-width: none; }
+.sk-slides::-webkit-scrollbar { display: none; }
+.sk-slides > * { flex: none; scroll-snap-align: start; }
+.sk-slides.is-dragging { scroll-snap-type: none; cursor: grabbing; }
+.sk-slides.is-dragging .sk-btn { pointer-events: none; }
+.sk-pager { flex: none; display: flex; align-items: center; justify-content: center; gap: 12px; height: 14px; padding-top: 4px; }
+.sk-pager.has-arrows { height: 38px; }
+.sk-dots { display: flex; align-items: center; gap: 7px; }
+.sk-dots i { width: 7px; height: 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.5); box-shadow: 0 0 0 1px rgba(5, 9, 14, 0.55); }
+.sk-dots i.on { background: var(--gold); transform: scale(1.35); }
+.sk-btn.sk-slider-arrow { width: 34px; height: 34px; min-width: 0; min-height: 0; overflow: visible; }
+/* Small to look at, full size to touch. */
+.sk-slider-arrow::before { content: ''; position: absolute; inset: -6px -12px; }
+.sk-slider-arrow.is-end { opacity: 0.35; pointer-events: none; }
+.is-still-row > .sk-pager { display: none; }
+
+/* ---- performance readout: plain text on a plain plate */
+.sk-perf { display: none; position: absolute; left: var(--l); top: calc(var(--t) + 64px); padding: 5px 9px 6px; border-radius: 8px; background: rgba(4, 7, 11, 0.84); color: #e6edf2; font: 500 12px/1.36 ui-monospace, 'Roboto Mono', 'Droid Sans Mono', monospace; white-space: pre; pointer-events: none; contain: layout paint style; }
+.sk-perf.is-on { display: grid; }
+.sk-perf b { font-size: 16px; line-height: 1.2; }
+.sk-perf .is-good { color: #9be0ae; }
+.sk-perf .is-fair { color: #ffd36b; }
+.sk-perf .is-poor { color: #ff9777; }
+.sk:not([data-state='run']) .sk-perf { top: auto; bottom: var(--b); }
+.sk.has-coach[data-state='run'] .sk-perf { top: auto; bottom: var(--b); }
+
+/* ---- a screen held upright */
+.sk-rotate { display: none; }
+.sk-rotate.is-on { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 8px; padding: 24px; text-align: center; background: var(--slate); pointer-events: auto; }
+.sk-rotate h2 { font-size: 28px; }
+.sk-rotate .sk-ic { margin-bottom: 14px; color: var(--gold); animation: sk-turn 2.4s var(--ease) infinite; }
+.sk-rotate .sk-icon { width: 76px; height: 76px; stroke-width: 1.4; }
+@keyframes sk-turn { 0%, 20% { transform: none; } 55%, 100% { transform: rotate(90deg); } }
+.sk.is-upright > :not(.sk-rotate) { visibility: hidden !important; }
