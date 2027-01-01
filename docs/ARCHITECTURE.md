@@ -54,7 +54,8 @@ the loop; `src/core/flow.ts` is the state machine. Both are frozen.
 9. Models, animation, sound and music are generated in code. The only bundled files are the scanned
    surface textures and skies in `public/assets/` (Poly Haven, CC0; see `docs/ASSETS.md`) and the two
    fonts in `public/fonts/` (SIL OFL). Code-generated textures stay as the instant fallback. No
-   network requests at runtime. No new npm dependencies without a strong reason (list them).
+   network requests at runtime, with one exception: playing with friends (`src/net/`, loaded only when the
+   player opens it) talks to the game's Supabase project and to the other players. A solo game stays offline. No new npm dependencies without a strong reason (list them).
 10. Clean up: `clear()`/`dispose()` must remove objects and dispose geometries, materials and
     textures you created. A run is rebuilt many times per session; leaks will crash phones.
 
@@ -103,3 +104,19 @@ Keys on desktop: WASD move, Shift sprint, Space jump, J attack, K dodge, E inter
 Commit your work on your branch with a clear message. In your final report give: what you built,
 how you verified it (commands and what the screenshots showed), anything unfinished or uncertain,
 every contract gap or cross-module assumption, and any dependency you added.
+
+## Quality, frame timing and the layers added in 0.3
+
+- **Automatic quality.** `detectTier()` only picks a start: phones on low, desktops on medium. With the
+  setting on Auto the renderer measures frames and adapts (`RenderApi.setAutoQuality`): expensive extras go
+  first, then the tier, and the internal resolution last, and never below a per-tier floor in megapixels, so
+  the picture stays sharp. What settled is remembered per device in the `render` save slot.
+- **Frame timing.** `ctx.perf.sample` is always on (per-module milliseconds, long frames). The on-screen
+  readout is in Settings, or `?perf=1`. `scripts/perf.mjs` measures main-thread cost with the CPU slowed.
+- **Nothing is built during play.** Terrain for the whole run, creature bodies, hazards and set pieces are
+  built behind the loading screen and every material is drawn once there, so no shader compiles mid-run.
+  Check with `node scripts/playtest.mjs stutter`. A shader that fails to compile fails no test: look at a
+  screenshot after every merge.
+- **`src/net/`** (co-op sessions, transports, friends; see docs/MULTIPLAYER.md) and **`src/meta/`** (flow and
+  score, missions, streak, ranks, chests; see docs/RETENTION.md) are built and tested but not yet wired into
+  the game.
