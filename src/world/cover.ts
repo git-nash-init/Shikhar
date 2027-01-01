@@ -358,6 +358,8 @@ export class GroundCover {
   readonly group = new THREE.Group();
   /** Tiles planned so far and not since left behind, for tests. */
   planned = 0;
+  /** Real time planning may take in a frame, in milliseconds; what is left waits for the next one. */
+  slice = 1.5;
   private meshes: THREE.InstancedMesh[] = [];
   /** Per kind: its mesh, its size, and where its picture lies in the atlas (4 numbers). */
   private meshOf = new Uint8Array(COVER_KINDS.length);
@@ -495,6 +497,7 @@ export class GroundCover {
   private grow(tries: number, focus: THREE.Vector3, reach: number, density: number): boolean {
     const { tiles } = this;
     let appeared = false;
+    const until = tries === Infinity ? Infinity : performance.now() + this.slice;
     while (tries > 0) {
       let next: Tile | null = null;
       let best = 1e9;
@@ -522,7 +525,7 @@ export class GroundCover {
       }
       if (!plan.done) {
         // A few more than needed, so that a tile is not picked up again for every step of the hero.
-        const share = Math.min(tries, Math.max(1, need - plan.tried) + 6);
+        const share = Math.min(tries, 32, Math.max(1, need - plan.tried) + 6);
         plan.step(share, this.watch.openings);
         tries -= share;
       }
@@ -535,6 +538,7 @@ export class GroundCover {
         data[o + 5] = Math.sin(yaw) * w;
       }
       next.length = next.turned = plan.length;
+      if (performance.now() > until) return appeared;
     }
     return appeared;
   }

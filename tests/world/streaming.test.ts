@@ -199,6 +199,8 @@ describe('a run in play', () => {
     const { ctx, camera } = fakeContext('low');
     const library = new SceneryLibrary(ctx);
     const cover = new GroundCover(field, builder.layout, library, camera);
+    // A busy test machine must not decide the outcome.
+    cover.slice = Infinity;
     interface Planned { i: number; j: number; length: number; plan: TilePlan }
     const everywhere = new THREE.Frustum();
     everywhere.planes.forEach((plane) => plane.set(new THREE.Vector3(0, 1, 0), 1e6));
