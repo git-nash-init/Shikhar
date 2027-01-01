@@ -5,7 +5,9 @@
  * and fails when a button is cut off, a text runs out of its box or a word is missing.
  */
 import { createRequire } from 'node:module';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createServer } from 'vite';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
@@ -201,11 +203,12 @@ async function shoot(page, name, lang, width, height) {
   for (const fault of await page.evaluate(faults)) fail(`${name} ${lang} ${width}: ${fault}`);
 }
 
-// ---- one sheet of everything
+// ---- one sheet of everything: too much for one address, so the page reads the files itself
 const sheet = await (await browser.newContext({ viewport: { width: 1920, height: 1000 } })).newPage();
-const cells = taken.map((s) => `<figure><img src="data:image/png;base64,${readFileSync(s.path).toString('base64')}"><figcaption>${s.label}</figcaption></figure>`).join('');
-await sheet.setContent(`<style>body{margin:8px;background:#111;color:#ddd;font:12px sans-serif;display:grid;grid-template-columns:repeat(5,1fr);gap:8px}figure{margin:0}img{width:100%;display:block}</style>${cells}`);
-await sheet.screenshot({ path: 'shots/party-sheet.png', fullPage: true });
+const cells = taken.map((s) => `<figure><img src="${s.path.split('/').pop()}"><figcaption>${s.label}</figcaption></figure>`).join('');
+writeFileSync('shots/party/sheet.html', `<!doctype html><meta charset="utf-8"><style>body{margin:8px;background:#111;color:#ddd;font:12px sans-serif;display:grid;grid-template-columns:repeat(8,1fr);gap:6px;align-items:start}figure{margin:0}img{width:100%;display:block}</style>${cells}`);
+await sheet.goto(pathToFileURL(resolve('shots/party/sheet.html')).href, { waitUntil: 'load', timeout: 180_000 });
+await sheet.screenshot({ path: 'shots/party-sheet.png', fullPage: true, timeout: 180_000 });
 await browser.close();
 await server.close();
 console.log(`${taken.length} pictures, ${failed} faults`);
