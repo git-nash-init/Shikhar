@@ -6,10 +6,12 @@ import type { CameraSitter } from './cameraRig';
 import { DogRig } from './dogRig';
 import { Pace, bodyRate, faceRate, inView } from './attention';
 import { FigureMaterials, gradeFor } from './figure';
+import { DANCE, SNOWBALL, snowballTurn } from './gestures';
 import { HumanRig } from './humanRig';
 import { angleDelta } from './movement';
 import { outfitOf } from './outfit';
 import { getHumanSpec } from './skeleton';
+import { Snowball } from './snowball';
 
 /**
  * Places around the fire: angle from the far side, distance. The camera sweeps the
@@ -19,6 +21,8 @@ import { getHumanSpec } from './skeleton';
 const SPOTS = { climber: { a: -0.88, r: 1.95 }, tenzin: { a: 0.02, r: 1.95 }, pema: { a: 0.98, r: 1.85 }, sheru: { a: 0.5, r: 2.5 } } as const;
 /** Way the climber faces: mostly towards the camera, a little towards the fire. */
 const CLIMBER_FACING = 3.02;
+/** Seconds the short gestures last. */
+const SHORT = 2.4;
 
 export class Camp {
   active = false;
@@ -33,10 +37,13 @@ export class Camp {
   private time = 0;
   /** Seconds since the climber on show changed. */
   private fresh = 0;
+  /** Seconds the gesture going on lasts. */
+  private lasts = SHORT;
+  private ball: Snowball | null = null;
   private flames = new THREE.Vector3();
   private distance = new THREE.Vector3();
   private heads = { climber: new THREE.Vector3(), pema: new THREE.Vector3(), tenzin: new THREE.Vector3() };
-  private seat: CameraSitter = { position: new THREE.Vector3(), facing: 0, eyes: 1.6 };
+  private seat: CameraSitter = { position: new THREE.Vector3(), facing: 0, eyes: 1.6, wide: 0 };
 
   constructor(private ctx: GameContext, private materials: () => FigureMaterials) {}
 
@@ -55,6 +62,9 @@ export class Camp {
     else this.fire.set(0, ctx.world.heightAt(0, 0), 0);
     const materials = this.materials();
     const grade = gradeFor(ctx, 'company');
+    // One ball for all the throws to come, made with the camp.
+    this.ball ??= new Snowball(ctx, this.ground);
+    this.ball.enter(ctx.render.scene);
     this.pema = new HumanRig('pema', materials, grade, 'none');
     this.tenzin = new HumanRig('tenzin', materials, grade, 'none');
     this.sheru = new DogRig(materials, gradeFor(ctx, 'dog'));
@@ -100,6 +110,8 @@ export class Camp {
     this.head(this.climber, this.heads.climber, this.seat.eyes);
     this.climber.play(change ? 'wave' : 'idle');
     this.fresh = change ? 0 : 10;
+    this.lasts = SHORT;
+    this.seat.wide = 0;
     return true;
   }
 
@@ -107,13 +119,24 @@ export class Camp {
   emote(id: string): boolean {
     const { climber } = this;
     if (!this.active || !climber) return false;
-    if (id === 'emote.wave') climber.play('wave');
+    const calm = this.ctx.save.data.settings.reduceMotion === true;
+    this.lasts = SHORT;
+    if (id === 'emote.dance' || id === 'emote.snowball') {
+      const clip = id === 'emote.dance' ? 'dance' : 'snowball';
+      climber.play('idle');
+      climber.calm = calm;
+      climber.setClip(clip, 0.3);
+      this.lasts = clip === 'dance' ? DANCE.loop * DANCE.rounds : SNOWBALL.end;
+      if (clip === 'snowball') this.ball?.start();
+    } else if (id === 'emote.wave') climber.play('wave');
     else if (id === 'emote.sit') climber.play('sit');
     else if (id === 'emote.salute') {
       climber.progress = 0;
       climber.setClip('cheer', 0.25);
     } else return false;
     this.fresh = 0;
+    // Room for the whole body, and for one who sits down.
+    this.seat.wide = climber.showing || climber.clip === 'sit' ? 1 : 0;
     return true;
   }
 
@@ -143,6 +166,7 @@ export class Camp {
     this.pema?.dispose();
     this.tenzin?.dispose();
     this.sheru?.dispose();
+    this.ball?.leave();
     this.climber = this.pema = this.tenzin = null;
     this.sheru = null;
     this.climberId = null;
@@ -169,9 +193,13 @@ export class Camp {
     tenzin.setExpression('calm', 1);
 
     // The climber: a greeting when picked, then mostly easy company, with a look at the player now and then.
-    if (this.fresh > 2.4 && this.fresh - dt <= 2.4) climber.play('idle');
+    if (this.fresh > this.lasts && this.fresh - dt <= this.lasts) {
+      climber.play('idle');
+      this.seat.wide = 0;
+    }
     const beat = this.time % 19;
-    if (this.fresh < 3.6) {
+    if (climber.showing) this.showFace(climber, camera);
+    else if (this.fresh < this.lasts + 1.2) {
       climber.setGaze(camera);
       climber.setExpression('joy', 0.8);
     } else if (beat < 6.5) {
@@ -193,10 +221,45 @@ export class Camp {
     sheru.setExpression(pemaTalks || this.fresh < 4 ? 'joy' : 'calm', 0.8);
     sheru.wag = pemaTalks || this.fresh < 4 ? 0.9 : 0.25;
     this.advance(climber, this.paces[0], dt, this.seat.eyes);
+    this.ball?.update(climber, dt);
     this.advance(pema, this.paces[1], dt, 1.5);
     this.advance(tenzin, this.paces[2], dt, 0.9);
     this.advance(sheru, this.paces[3], dt, 0.6);
   }
+
+  /** The face that goes with a dance or a throw. */
+  private showFace(climber: HumanRig, camera: THREE.Vector3): void {
+    const t = climber.moment;
+    if (climber.clip === 'dance') {
+      // Nobody looks over their shoulder all the way round.
+      climber.setGaze(climber.facingAway > 1.2 ? null : camera);
+      climber.setExpression('joy', 0.95);
+      return;
+    }
+    const ball = this.ball!;
+    if (t < SNOWBALL.joined + 0.35) {
+      // The work first: eyes on the snow.
+      climber.setGaze(ball.mesh.visible ? ball.position : null);
+      climber.setExpression('focused', 0.35);
+    } else if (t < 1.95) {
+      climber.setGaze(camera);
+      climber.setExpression('joy', 0.7);
+    } else if (ball.flying || snowballTurn(t) > 1) {
+      if (!ball.flying) {
+        const way = CLIMBER_FACING + SNOWBALL.turn;
+        this.mark.copy(climber.object.position);
+        this.mark.x += Math.sin(way) * 4;
+        this.mark.y += 1.3;
+        this.mark.z += Math.cos(way) * 4;
+      } else this.mark.copy(ball.position);
+      climber.setGaze(this.mark);
+      climber.setExpression('joy', 1);
+    } else {
+      climber.setGaze(camera);
+      climber.setExpression('joy', 1);
+    }
+  }
+  private mark = new THREE.Vector3();
 
   private paces = [new Pace(0), new Pace(0.25), new Pace(0.5), new Pace(0.75)];
 
@@ -206,7 +269,7 @@ export class Camp {
     const p = rig.object.position, eye = camera.position;
     const distance = Math.hypot(p.x - eye.x, p.y + eyes - eye.y, p.z - eye.z);
     const seen = inView(camera, p.x, p.y + eyes * 0.6, p.z, 1);
-    const close = rig === this.climber && distance < 3;
+    const close = rig === this.climber && (distance < 3 || this.climber.showing);
     const step = pace.step(dt, close && seen ? Infinity : bodyRate(tier, distance, seen, false));
     if (step < 0) return;
     const yaw = rig.object.rotation.y;
@@ -226,5 +289,7 @@ export class Camp {
 
   dispose(): void {
     this.hide();
+    this.ball?.dispose();
+    this.ball = null;
   }
 }

@@ -548,8 +548,12 @@ to `MIGRATIONS`. Players from before this layer get names for their relics, cred
 
 ## 3.13 Still open
 
-- Gestures: wave, sit and the salute play at camp. The dance and the snowball have no movement; the
-  wardrobe says so and does not let them be worn.
+- Gestures play at camp when they are put on. The dance (two rounds of 3.6 s) and the snowball (4.5 s, longer
+  than the 3 s above) are in `src/player/gestures.ts`; the camera steps back for both, and for sitting down, so that
+  head and boots are seen. With "Reduce motion" it cuts instead of moving, the dance does not turn round and the ball leaves no puff.
+  The ball is one mesh of 80 triangles, in the camp from the start, so no shader compiles at the first throw.
+  Teammates do not see these two: the signal sent between players has no kind for them. A future gesture without
+  movement goes into `NO_MOVE` in `src/ui/wardrobe.ts`, which says so and does not let it be worn.
 - A hat replaces the climber's own headwear; hair on top is left out under it.
 - Gestures during a run. What friends see of each other (clothes, title, rank) is not sent yet; `coop:party` and
   `coop:revivedTeammate` are, by `src/ui/party/`.

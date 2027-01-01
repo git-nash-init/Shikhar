@@ -35,6 +35,8 @@ export interface CameraSitter {
   facing: number;
   /** Height of the eyes above the ground. */
   eyes: number;
+  /** 1 while the whole body is to be seen, 0 for the portrait. */
+  wide: number;
 }
 
 const BASE_FOV = 56;
@@ -80,6 +82,8 @@ export class CameraRig {
   orbitFront = Math.PI;
   sitter: CameraSitter | null = null;
   private orbitTime = 0;
+  /** How far the portrait has drawn back for a gesture, 0..1. */
+  private back = 0;
   /** The view of this frame; blended and then given to the camera. */
   private at = new THREE.Vector3();
   private aim = new THREE.Vector3();
@@ -306,7 +310,7 @@ export class CameraRig {
 
   private height = (x: number, z: number): number => this.ctx.world.heightAt(x, z);
 
-  /** Waist-up portrait of the climber in the right half of the screen, drifting slowly. */
+  /** Waist-up portrait of the climber in the right half of the screen, drifting slowly; head to boots during a dance or a throw. */
   private updateShowcase(dt: number): void {
     const { ctx, sitter } = this;
     if (!sitter) {
@@ -316,7 +320,10 @@ export class CameraRig {
     this.orbitTime += dt;
     const t = this.orbitTime, drift = this.calm ? 0 : 1;
     const angle = sitter.facing + 0.5 + Math.sin(t * 0.17) * 0.09 * drift;
-    const fov = 25, tall = 0.86;
+    // With "Reduce motion" a cut instead of a ride.
+    this.back = this.calm ? sitter.wide : damp(this.back, sitter.wide, sitter.wide > this.back ? 4.5 : 2.5, dt);
+    const back = this.back;
+    const fov = lerp(25, 34, back), tall = lerp(0.86, 2.95, back);
     const distance = tall / 2 / Math.tan((fov * Math.PI) / 360) + Math.sin(t * 0.13 + 1) * 0.08 * drift;
     const p = sitter.position;
     const y = p.y + sitter.eyes;
@@ -325,9 +332,9 @@ export class CameraRig {
     if (this.at.y < floor) this.at.y = floor;
     // Looking past the climber's side puts them right of the middle; less so on narrow screens.
     const camera = ctx.render.camera;
-    const aside = (tall / 2) * Math.max(0, camera.aspect - 0.35) * RIGHT_OF_CENTRE * smoothstep(0.9, 1.5, camera.aspect);
+    const aside = (tall / 2) * Math.max(0, camera.aspect - 0.35) * lerp(RIGHT_OF_CENTRE, 0.3, back) * smoothstep(0.9, 1.5, camera.aspect);
     // Left of the line of sight, seen from the camera.
-    this.aim.set(p.x - Math.cos(angle) * aside, y - 0.17, p.z + Math.sin(angle) * aside);
+    this.aim.set(p.x - Math.cos(angle) * aside, lerp(y - 0.17, p.y + 0.82, back), p.z + Math.sin(angle) * aside);
     this.lens = fov;
     ctx.render.setMotionBlur(0);
   }
