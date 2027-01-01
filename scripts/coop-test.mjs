@@ -148,13 +148,13 @@ async function story(host, guest) {
   check('the figure stands on the ground', seen.shown && Math.abs(seen.off) < 0.05, `${seen.off.toFixed(3)} m`);
 
   // Side by side further on, and a pack is let loose next to the guest.
-  await Promise.all([host.evaluate(() => __bot.teleport(64, -7)), guest.evaluate(() => __bot.teleport(64, 5))]);
+  await Promise.all([host.evaluate(() => __bot.teleport(44, -7)), guest.evaluate(() => __bot.teleport(44, 5))]);
   await wait(900);
   await host.evaluate(() => {
     const { world, creatures, player } = __shikhar;
     for (const dx of [1, -1]) {
       const at = player.position.clone();
-      at.set(world.pathCenterX(70) + 6 + dx, 0, 71);
+      at.set(world.pathCenterX(50) + 6 + dx, 0, 51);
       creatures.spawn('wolf', at, { difficulty: 0.3 });
     }
   });
@@ -167,7 +167,7 @@ async function story(host, guest) {
   check('the same creatures in the same places', list[0].length > 0 && list[0].length === list[1].length && far < 3, `${list[0].length} creatures, at most ${far.toFixed(2)} m apart while running`);
   check('the wolves went for the guest', hurt && list[0].some((c) => c.target === 1), JSON.stringify(list[0].map((c) => c.target)));
   await shoot('3-wolves');
-  const healths = await both(() => ({ own: __shikhar.vitals.health / __shikhar.vitals.maxHealth, other: __shikhar.net.party.heroes[0].health, bites: __bot.log.filter((e) => e.type === 'damage').length }));
+  const healths = await both(() => ({ own: __shikhar.vitals.health / __shikhar.vitals.maxHealth, other: __shikhar.net.party.heroes[0].health, blows: __bot.log.filter((e) => e.type === 'damage').map((e) => e.source).join() }));
   check('only the guest is hurt, on both pages', healths[1].own < 1 && healths[0].own === 1 && healths[0].other < 1 && healths[1].other === 1, JSON.stringify(healths));
 
   // The guest strikes back until the pack is gone.
@@ -187,13 +187,16 @@ async function story(host, guest) {
   const swung = await until(host, "__shikhar.net.party.heroes[0].state === 'attack'", 20_000);
   await shoot('4-strike');
   const cleared = await until(host, '__shikhar.creatures.list().length === 0', 60_000);
-  await guest.evaluate(() => clearInterval(window.__fight));
+  await guest.evaluate(() => {
+    clearInterval(window.__fight);
+    __shikhar.input.setMove(0, 0);
+  });
   await wait(600);
   const kills = await both(() => ({ kills: __shikhar.gameplay.run.kills, left: __shikhar.creatures.list().length, ids: __bot.log.filter((e) => e.type === 'killed').length }));
   check('the guest brings them down for both', swung && cleared && kills[1].kills === 2 && kills[0].kills === 0 && kills[1].left === 0 && kills[0].ids === 2, JSON.stringify(kills));
 
   // The guest falls.
-  await Promise.all([host.evaluate(() => __bot.teleport(64, -4)), guest.evaluate(() => __bot.teleport(64, 1))]);
+  await Promise.all([host.evaluate(() => __bot.teleport(44, -4)), guest.evaluate(() => __bot.teleport(44, 1))]);
   await wait(500);
   await guest.evaluate(() => __shikhar.gameplay.damagePlayer(999, 'fall'));
   const fell = await until(host, '__shikhar.net.party.heroes[0].down', 5_000);
@@ -201,7 +204,11 @@ async function story(host, guest) {
   const lying = await both(() => ({ down: __shikhar.gameplay.run.down, state: __shikhar.flow.state }));
   check('the guest is down and the run goes on', fell && lying[1].down && !lying[0].down && lying.every((l) => l.state === 'run'), JSON.stringify(lying));
   await shoot('5-down');
-  await host.evaluate(() => __bot.teleport(64, 0.2));
+  const spot = await host.evaluate(() => __shikhar.net.party.heroes[0].z);
+  await host.evaluate((z) => {
+    const v = __shikhar.net.party.heroes[0];
+    __bot.teleport(z, v.x - __shikhar.world.pathCenterX(z) - 1.1);
+  }, spot);
   await until(guest, '__shikhar.net.party.ownRevive > 0.4', 8_000);
   await shoot('6-reviving');
   const up = await until(guest, '!__shikhar.gameplay.run.down', 8_000);
@@ -257,12 +264,33 @@ async function story(host, guest) {
   await guest.evaluate(() => __shikhar.flow.retry());
   const lobby = (await Promise.all(pages.map((p) => until(p, "__shikhar.flow.state === 'camp' && __shikhar.net.party?.state.phase === 'lobby' && __shikhar.coop === null", 30_000)))).every(Boolean);
   check('back at camp the party is in its lobby again', lobby, JSON.stringify(await both(() => [__shikhar.flow.state, __shikhar.net.party?.state.phase])));
+
+  // A second run with the same party, up to the shrine: the guest is there first and waits for the host.
+  await until(host, '__shikhar.net.party.state.members.every((m) => m.ready)', 10_000);
+  await host.evaluate(() => __shikhar.net.party.start());
+  const again = (await Promise.all(pages.map((p) => until(p, '__shikhar.coop?.live', 120_000)))).every(Boolean);
+  check('they set off again together', again);
+  await both(() => {
+    setInterval(() => (__shikhar.vitals.health = 100), 50);
+    __bot.teleport(__shikhar.gameplay.run.plan.length - 30);
+  });
+  await wait(600);
+  await guest.evaluate(() => __bot.teleport(__shikhar.gameplay.run.plan.length - 1.2));
+  await wait(1500);
+  const early = await both(() => __shikhar.net.party.state.phase);
+  await host.evaluate(() => __bot.teleport(__shikhar.gameplay.run.plan.length - 1.2, 1.5));
+  await wait(900);
+  await shoot('10-shrine');
+  const top = (await Promise.all(pages.map((p) => until(p, "__shikhar.flow.runOverPhase === 'results' && __shikhar.flow.lastCoop?.end === 'summit'", 30_000)))).every(Boolean);
+  check('both reach the shrine, and only together', early.every((e) => e === 'run') && top, `${early}; ${JSON.stringify(await guest.evaluate(() => __shikhar.flow.lastCoop))}`);
+  await wait(2500);
+  await shoot('11-summit-results');
   await sheet();
 }
 
 async function measure() {
   await both(() => __shikhar.save.data.settings);
-  await Promise.all(pages.map((p, i) => p.evaluate((k) => __bot.teleport(64, k * 2 - 3), i)));
+  await Promise.all(pages.map((p, i) => p.evaluate((k) => __bot.teleport(44, k * 2 - 3), i)));
   await pages[0].evaluate(() => {
     const { world, creatures, player } = __shikhar;
     for (let i = 0; i < 10; i++) {
