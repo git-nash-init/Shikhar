@@ -126,6 +126,11 @@ export class Signs {
     if (tag) tag.name.visible = tag.ring.visible = tag.emote.visible = false;
   }
 
+  /** How many pings stand on the mountain now. */
+  get pinging(): number {
+    return this.pings.filter((p) => p.left > 0).length;
+  }
+
   ping(kind: PingKind, x: number, y: number, z: number, colour: string): void {
     const p = this.pings.reduce((a, b) => (b.left < a.left ? b : a));
     p.left = PING_SECONDS;

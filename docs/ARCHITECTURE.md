@@ -117,6 +117,12 @@ every contract gap or cross-module assumption, and any dependency you added.
   built behind the loading screen and every material is drawn once there, so no shader compiles mid-run.
   Check with `node scripts/playtest.mjs stutter`. A shader that fails to compile fails no test: look at a
   screenshot after every merge.
+- **`src/coop/`** joins `src/net/` to the game and is reached only through `import()` (`ctx.openNet()`). In a shared run
+  `ctx.coop` is set; alone it is null and **every module must then behave as if co-op did not exist**. The host decides about
+  creatures, stages, set pieces and the end; each game looks after its own hero, and only it may take their health. Anything in
+  a run that moves for everyone draws its chance from the seed at the moment it starts, never from a counter of frames. Use
+  `onTheMountain(ctx)` (`src/core/shared.ts`) instead of `flow.state === 'run'`: the pause screen does not stop a shared run.
+  Check with `node scripts/coop-test.mjs`.
 - **`src/net/`** (co-op sessions, transports, friends; see docs/MULTIPLAYER.md) and **`src/meta/`** (flow and
   score, missions, streak, ranks, chests; see docs/RETENTION.md) are built and tested but not yet wired into
   the game.

@@ -57,6 +57,8 @@ async function openPage(role) {
   await page.goto(`${base}?coop=${role}&room=TEST01&party=${players}&autostart=route1&seed=${seed}&mute=1&quality=${quality}`, { waitUntil: 'load' });
   await page.waitForFunction(() => window.__shikhar && !document.getElementById('boot-splash'), null, { polling: 200 });
   await page.evaluate(() => {
+    // As in the real game, the frames behind the loading screen are drawn: they warm everything up.
+    __bot.draw = true;
     window.__timer = setInterval(() => __bot.frames(1), 33);
   });
   return page;
@@ -94,6 +96,7 @@ try {
   const started = (await Promise.all(pages.map((p) => until(p, '__shikhar.coop?.live', 240_000)))).every(Boolean);
   check('everyone is on the mountain', started, started ? '' : JSON.stringify(await both(() => [__shikhar.flow.state, __shikhar.net?.party?.state])));
   if (!started) throw new Error('no run');
+  await both(() => void (__bot.draw = false));
 
   const ground = await both(() => {
     const { world, gameplay } = __shikhar;
@@ -132,6 +135,8 @@ function steer(page, dx, dz, amount = 1) {
 async function story(host, guest) {
   await wait(700);
   await shoot('1-start');
+  const shaders = () => both(() => Math.max(...__shikhar.render.renderer.info.programs.map((p) => p.id)));
+  const warmed = await shaders();
   const before = await guest.evaluate(() => ({ z: __shikhar.net.party.heroes[0].z, fresh: __shikhar.net.party.heroes[0].fresh }));
   await steer(host, 0, 1);
   await wait(2500);
@@ -195,6 +200,23 @@ async function story(host, guest) {
   const kills = await both(() => ({ kills: __shikhar.gameplay.run.kills, left: __shikhar.creatures.list().length, ids: __bot.log.filter((e) => e.type === 'killed').length }));
   check('the guest brings them down for both', swung && cleared && kills[1].kills === 2 && kills[0].kills === 0 && kills[1].left === 0 && kills[0].ids === 2, JSON.stringify(kills));
 
+  // A ping, a pause screen that stops nothing, and a phone that goes silent for a while.
+  await host.evaluate(() => __shikharCoop.ping('danger', __shikhar.player.position.x + 2, __shikhar.player.position.z + 4));
+  const heard = await until(guest, '__shikharCoop.signs.pinging > 0', 3_000);
+  check('a ping is seen by the other', heard);
+  await host.evaluate(() => __shikhar.flow.pause());
+  const t0 = await host.evaluate(() => __shikhar.gameplay.run.elapsed);
+  await wait(1000);
+  const t1 = await host.evaluate(() => __shikhar.gameplay.run.elapsed);
+  await host.evaluate(() => __shikhar.flow.resume());
+  check('the pause screen stops nothing', t1 > t0 + 0.5, `${(t1 - t0).toFixed(1)} s went by`);
+  await guest.evaluate(() => clearInterval(window.__timer));
+  const silent = await until(host, '!__shikhar.net.party.heroes[0]?.fresh', 8_000);
+  await wait(3000);
+  await guest.evaluate(() => void (window.__timer = setInterval(() => __bot.frames(1), 33)));
+  const back = await until(host, '__shikhar.net.party.heroes[0]?.fresh && __shikhar.coop.heroes.length === 1', 10_000);
+  check('a player who goes silent for a while comes back', silent && back);
+
   // The guest falls.
   await Promise.all([host.evaluate(() => __bot.teleport(44, -4)), guest.evaluate(() => __bot.teleport(44, 1))]);
   await wait(500);
@@ -251,6 +273,8 @@ async function story(host, guest) {
   const cost = await both(() => ({ ...__shikhar.net.party.stats, coop: __shikhar.perf.sample.modules.coop }));
   console.log('     traffic now', JSON.stringify(cost));
 
+  check('no shader was made during play', JSON.stringify(await shaders()) === JSON.stringify(warmed), warmed.join());
+
   // Everyone falls.
   await both(() => __shikhar.gameplay.damagePlayer(9999, 'fall'));
   const ended = await Promise.all(pages.map((p) => until(p, "__shikhar.flow.state === 'runOver' && __shikhar.flow.runOverPhase === 'results'", 20_000)));
@@ -275,16 +299,40 @@ async function story(host, guest) {
     __bot.teleport(__shikhar.gameplay.run.plan.length - 30);
   });
   await wait(600);
-  await guest.evaluate(() => __bot.teleport(__shikhar.gameplay.run.plan.length - 1.2));
+  const keeper = await until(guest, '__shikhar.creatures.list().some((c) => c.boss)', 15_000);
+  await wait(3000);
+  await shoot('10-yeti');
+  // The guest brings the keeper of the pass down, blow by blow, over the network.
+  await guest.evaluate(() => {
+    window.__boss = setInterval(() => {
+      const { creatures, player, vitals } = __shikhar;
+      vitals.health = 100;
+      const c = creatures.list().find((o) => o.boss);
+      if (!c) return;
+      const way = c.position.clone().sub(player.position).setY(0);
+      if (way.length() > 3.5) __bot.teleport(c.position.z - 2.5, c.position.x - __shikhar.world.pathCenterX(c.position.z - 2.5));
+      else creatures.damageInArc(player.position, way.normalize(), 5, 2, 60);
+    }, 400);
+  });
+  const beaten = await until(host, "__bot.log.some((e) => e.type === 'killed' && e.kind === 'yeti')", 60_000);
+  await guest.evaluate(() => clearInterval(window.__boss));
+  check('the guest beats the yeti for both', keeper && beaten && (await until(guest, "__bot.log.some((e) => e.type === 'killed' && e.kind === 'yeti')", 5_000)));
+  await wait(6000);
+  await guest.evaluate(() => __bot.teleport(__shikhar.gameplay.run.plan.length - 1.2, -4));
   await wait(1500);
   const early = await both(() => __shikhar.net.party.state.phase);
-  await host.evaluate(() => __bot.teleport(__shikhar.gameplay.run.plan.length - 1.2, 1.5));
+  await host.evaluate(() => __bot.teleport(__shikhar.gameplay.run.plan.length - 1.2, 4));
   await wait(900);
-  await shoot('10-shrine');
+  await shoot('11-shrine');
   const top = (await Promise.all(pages.map((p) => until(p, "__shikhar.flow.runOverPhase === 'results' && __shikhar.flow.lastCoop?.end === 'summit'", 30_000)))).every(Boolean);
   check('both reach the shrine, and only together', early.every((e) => e === 'run') && top, `${early}; ${JSON.stringify(await guest.evaluate(() => __shikhar.flow.lastCoop))}`);
+  const own = await both(() => {
+    const { stones, kills, distance, outcome } = __shikhar.flow.lastResult;
+    return { stones, kills, distance: Math.round(distance), outcome };
+  });
+  check('each has results of their own', own.every((r) => r.outcome === 'summit') && own[0].kills === 0 && own[1].kills === 1 && own[1].stones > own[0].stones, JSON.stringify(own));
   await wait(2500);
-  await shoot('11-summit-results');
+  await shoot('12-summit-results');
   await sheet();
 }
 
@@ -310,7 +358,25 @@ async function measure() {
     const mean = (key) => taken.reduce((a, t) => a + (t[i][key] ?? 0), 0) / taken.length;
     console.log(`     player ${i}: out ${(mean('out') / 1000).toFixed(1)} kB/s, in ${(mean('in') / 1000).toFixed(1)} kB/s, co-op code ${mean('coop').toFixed(2)} ms a frame, creatures ${mean('creatures').toFixed(2)} ms, ${mean('n')} creatures`);
   }
+  await wait(500);
   await shoot('four');
+  const drawn = [];
+  for (const withMates of [true, false]) {
+    drawn.push(await pages[0].evaluate((on) => {
+      const mates = __shikhar.render.scene.children.filter((o) => o.name.startsWith('teammate:'));
+      const draw = __shikhar.render.renderer;
+      // The session shows them anew every frame, so they are emptied rather than hidden.
+      const kept = mates.map((m) => [m, m.scale.x]);
+      if (!on) for (const m of mates) m.layers.mask = 0, m.traverse((o) => (o.userData.mask = o.layers.mask, o.layers.mask = 0));
+      __bot.draw = true;
+      __bot.frames(2);
+      __bot.draw = false;
+      if (!on) for (const m of mates) m.traverse((o) => (o.layers.mask = 1));
+      const { drawCalls, triangles } = __shikhar.render.getStats();
+      return { mates: kept.length, drawCalls, triangles, programs: draw.info.programs.length };
+    }, withMates));
+  }
+  console.log(`     drawn on the host's page with everyone in view: ${JSON.stringify(drawn[0])}; without the other heroes: ${JSON.stringify(drawn[1])}`);
 }
 
 /** All pictures on one sheet, the host on the left and the guest on the right. */
