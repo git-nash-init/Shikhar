@@ -20,6 +20,7 @@ import { createGameplay } from './gameplay';
 import { createCreatures } from './creatures';
 import { createUi } from './ui';
 import { createMap } from './map';
+import { connectProgress } from './meta/connect';
 import { createAudio } from './audio';
 import { createMonetization } from './monetization';
 import { createContent } from './content';
@@ -64,6 +65,7 @@ async function boot(): Promise<void> {
     coop: null,
   } as unknown as GameContext;
 
+  ctx.progress = connectProgress(ctx);
   // Factories only store the context. Modules talk to each other from init() onwards.
   ctx.content = createContent(ctx);
   ctx.render = createRender(ctx, canvas);
@@ -75,6 +77,7 @@ async function boot(): Promise<void> {
   ctx.monetization = createMonetization(ctx);
   // Created before the interface so that Back and Esc reach an open map first.
   const map = createMap(ctx);
+  ctx.map = map;
   ctx.ui = createUi(ctx, uiRoot);
   const flow = new Flow(ctx);
   ctx.flow = flow;
@@ -115,7 +118,6 @@ async function boot(): Promise<void> {
   }
 
   map.mount(uiRoot);
-  map.setLastFall(null);
 
   const settings = save.data.settings;
   ctx.render.setQuality(debug.quality ?? (settings.quality === 'auto' ? detectTier() : settings.quality));
@@ -199,6 +201,7 @@ async function boot(): Promise<void> {
     if (simulating) {
       ctx.clock.now += playDt;
       step('gameplay', () => ctx.gameplay.update?.(playDt));
+      if (state === 'run' || (shared && state === 'paused')) step('progress', () => ctx.progress?.update(playDt));
       step('creatures', () => ctx.creatures.update?.(playDt));
       step('player', () => ctx.player.update?.(playDt));
       step('world', () => ctx.world.update(playDt, ctx.player.position));

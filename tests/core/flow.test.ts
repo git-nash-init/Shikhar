@@ -223,6 +223,19 @@ describe('flow: the end of a run', () => {
     expect(h.flow.state).toBe('run');
   });
 
+  it('gives the map the very mountain of the run, with the cairn of the last fall', async () => {
+    const h = harness();
+    const said: unknown[] = [];
+    const ctx = h.ctx as unknown as Record<string, unknown> & { gameplay: Record<string, unknown> };
+    ctx.gameplay.createRunPlan = (routeId: string, o: { seed?: number }) => ({ routeId, seed: o.seed, daily: false });
+    ctx.map = { prepare: async (plan: unknown) => said.push(plan), setLastFall: (z: number | null) => said.push(z) };
+    ctx.progress = { lastFall: (id: string) => (id === 'route2' ? { z: 88 } : null) };
+    await h.flow.startRun('route2', { seed: 4242 });
+    expect(said).toEqual([{ routeId: 'route2', seed: 4242, daily: false }, 88]);
+    await h.flow.startRun('route1', { seed: 7 });
+    expect(said[3]).toBeNull();
+  });
+
   it('returns to camp when the result cannot be banked', async () => {
     const h = harness();
     await h.flow.startRun('route1');

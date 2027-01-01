@@ -77,7 +77,7 @@ export class PartyGate {
     else if (this.kit.ctx.net && !this.loading) this.load().catch(() => undefined);
   }
 
-  /** The button for the camp's top bar or the title screen. */
+  /** The button beside "Set out" at camp or the title screen. */
   entry(where: 'camp' | 'title'): HTMLElement {
     const { kit } = this;
     const button = kit.button({

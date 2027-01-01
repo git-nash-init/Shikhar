@@ -1,9 +1,8 @@
 /** The end of a run: revive offer, the quiet hold, and the results. */
 import type { RunResult } from '../core/types';
-import { h, iconEl, textSetter } from './dom';
+import { h, textSetter } from './dom';
 import type { Kit } from './kit';
-import type { IconName } from './icons';
-import { formatTime } from './logic';
+import { Results } from './results';
 
 const REVIVE_SECONDS = 10;
 
@@ -19,6 +18,7 @@ export class RunOverUi {
   private tipKey: string | null = null;
   /** The numbers count up the first time the results are drawn, not on later redraws. */
   private fresh = false;
+  private sequence: Results | null = null;
 
   constructor(
     private kit: Kit,
@@ -41,6 +41,8 @@ export class RunOverUi {
   }
 
   build(): HTMLElement {
+    this.sequence?.stop();
+    this.sequence = null;
     this.ring = null;
     this.setSeconds = null;
     const flow = this.kit.ctx.flow;
@@ -51,6 +53,7 @@ export class RunOverUi {
 
   update(): void {
     const flow = this.kit.ctx.flow;
+    this.sequence?.update();
     if (flow.state !== 'runOver' || flow.runOverPhase !== 'reviveOffer') return;
     const now = performance.now();
     // Time spent in the background does not count against the player.
@@ -175,89 +178,10 @@ export class RunOverUi {
   }
 
   private results(result: RunResult): HTMLElement {
-    const kit = this.kit;
-    const t = (key: string, params?: Record<string, string | number>) => kit.t(key, params);
     const fresh = this.fresh;
     this.fresh = false;
-    const summit = result.outcome === 'summit';
-    const climbed = summit ? 100 : Math.min(99, Math.floor(result.progress * 100));
-    const headline = t(summit ? 'ui.result.summit' : result.outcome === 'abandoned' ? 'ui.result.abandoned' : 'ui.result.fellTitle');
-    const cause = summit ? '' : this.cause(result);
-    let used = false;
-    const once = (fn: () => Promise<void>) => () => {
-      if (used) return;
-      used = true;
-      void fn();
-    };
-    const count = (el: HTMLElement, to: number, format: (n: number) => string, ms: number, delay: number) => {
-      if (fresh) kit.countUp(el, 0, to, format, ms, delay);
-      else el.textContent = format(to);
-    };
-
-    const tiles = h('div', 'sk-tiles');
-    const stat = (icon: IconName, label: string, value: number, format: (n: number) => string) => {
-      const number = h('b', 'sk-num');
-      count(number, value, format, 600, 250 + tiles.childElementCount * 90);
-      tiles.append(h('div', `sk-stat is-${icon}`, iconEl(icon), number, h('small', '', label)));
-    };
-    stat('stone', t('ui.result.stones'), result.stones, (n) => `+${kit.num(n)}`);
-    stat('trail', t('ui.result.distance'), result.distance, (n) => t('ui.metres', { n: kit.num(n) }));
-    stat('clock', t('ui.result.time'), result.elapsed, formatTime);
-    stat('claw', t('ui.result.kills'), result.kills, (n) => kit.num(n));
-    stat('relic', t('ui.result.relics'), result.relics, (n) => kit.num(n));
-
-    const extras = h('div', 'sk-extras');
-    const found = (icon: IconName, label: string, name: string, className = '') =>
-      extras.append(h('p', `sk-found ${className}`, iconEl(icon), h('span', '', h('small', '', label), h('b', '', name))));
-    for (const key of result.newUnlocks) {
-      const parts = key.split('.');
-      found('unlock', t('ui.result.unlocked'), kit.name(key, parts.length > 1 ? parts[parts.length - 2] : key), 'is-unlock');
-    }
-    const pages = kit.ctx.content.getJournalPages();
-    for (const id of result.journalPages) {
-      const page = pages.find((p) => p.id === id);
-      found('book', t('ui.result.page'), kit.name(page?.titleKey ?? `journal.${id}.title`, id));
-    }
-    if (this.tipKey) extras.append(h('p', 'sk-tip', iconEl('bulb'), h('span', '', h('b', 'sk-sr', t('ui.tip')), t(this.tipKey))));
-
-    const shared = kit.party?.results();
-    const score = h('strong', 'sk-num');
-    count(score, result.score, (n) => kit.num(n), 1000, 200);
-    const screen = h(
-      'div',
-      `sk-screen sk-dim sk-center sk-outcome${summit ? ' is-summit' : ''}`,
-      h(
-        'section',
-        'sk-glass sk-results',
-        h(
-          'div',
-          'sk-results-main',
-          h('small', 'sk-kicker', `${kit.name(`route.${result.routeId}.name`, result.routeId)}${result.daily ? ` · ${t('ui.daily')}` : ''}`),
-          h('h2', '', headline),
-          summit ? kit.flags() : null,
-          cause ? h('p', 'sk-cause', cause) : null,
-          h('div', 'sk-climbed', this.climbBar(climbed / 100), h('small', 'sk-num', t('ui.revive.kept', { p: climbed }))),
-          h('div', `sk-score${result.isBest ? ' is-best' : ''}`, h('small', '', t('ui.result.score')), score, result.isBest ? h('em', '', iconEl('trophy'), t('ui.result.best')) : null),
-        ),
-        h('div', 'sk-results-side sk-scroll', shared?.tally, tiles, extras),
-        h(
-          'div',
-          'sk-actions',
-          kit.button({ action: 'to-camp', icon: 'tent', label: t('ui.result.camp'), onTap: once(() => kit.ctx.flow.toCamp()) }),
-          kit.button({
-            action: 'retry',
-            icon: shared?.again ? 'friends' : 'replay',
-            label: shared?.again ?? t('ui.result.retry'),
-            className: 'sk-primary sk-hero',
-            onTap: once(() => {
-              if (!shared) kit.loadingRoute = result.routeId;
-              return kit.ctx.flow.retry();
-            }),
-          }),
-        ),
-      ),
-    );
-    if (fresh) screen.classList.add('is-fresh');
-    return screen;
+    this.sequence?.stop();
+    this.sequence = new Results(this.kit, result, { fresh, cause: this.cause(result), tipKey: this.tipKey, climbBar: (v) => this.climbBar(v) });
+    return this.sequence.element;
   }
 }

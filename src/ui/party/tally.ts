@@ -8,7 +8,7 @@ import type { Kit } from '../kit';
 const COLUMNS: [keyof CoopResult['members'][number], IconName][] = [['kills', 'claw'], ['damage', 'axe'], ['revives', 'heart'], ['downs', 'chevron']];
 
 export function partyTally(kit: Kit, result: CoopResult, party: PartyState): HTMLElement {
-  const grid = h('div', 'skp-tally', h('b', 'skp-tally-title', kit.t('party.tally')));
+  const grid = h('div', 'skp-tally', h('span'));
   for (const [key, icon] of COLUMNS) grid.append(h('small', 'skp-tally-head', iconEl(icon), h('span', '', kit.t(`party.tally.${key}`))));
   for (const m of result.members) {
     // Whoever left before the end has a line but no name any more.

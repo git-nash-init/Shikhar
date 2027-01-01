@@ -27,7 +27,7 @@ import type { Hazard } from './hazards/hazard';
 import { downstream, pushAlong } from './hazards/traps';
 import { ItemField } from './items';
 import { findShrine, planLayout, planTestLayout, type RunLayout } from './layout';
-import { createMeta } from './meta';
+import { createCampMeta } from './meta';
 import { buildRunPlan, dailySeed, dayKeyUtc } from './plan';
 import { bankRun } from './scoring';
 import { SetPieces } from './setPieces';
@@ -54,7 +54,7 @@ function emptyResult(outcome: RunOutcome, characterId: CharacterId): RunResult {
 }
 
 export function createGameplay(ctx: GameContext): GameplayApi {
-  const meta = createMeta(ctx);
+  const meta = createCampMeta(ctx);
   let run: RunStatus | null = null;
   let parts: string[] = [];
   let layout: RunLayout | null = null;
@@ -84,6 +84,11 @@ export function createGameplay(ctx: GameContext): GameplayApi {
   /** Runs in a row that the yeti ended, until it falls: the third time, the game says how it is beaten. */
   let yetiDeaths = 0;
   let upgraded = false;
+  /** From finished collections: factors on the climber's own cold loss and healing. */
+  let coldFactor = 1;
+  let healFactor = 1;
+  /** Where the last fall on this route was; Infinity once passed. */
+  let cairnZ = Infinity;
   const stamina: StaminaState = { delay: 0 };
   const usedFires = new Set<number>();
   const shrine = { x: 0, z: 0, radius: 8, known: false };
@@ -413,7 +418,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
     hurt: applyDamage,
     fallIn: applyFall,
     chill(amount) {
-      if (!ctx.debug.god) ctx.vitals.warmth = Math.max(0, ctx.vitals.warmth - amount * perk.coldLoss * effects.coldLoss);
+      if (!ctx.debug.god) ctx.vitals.warmth = Math.max(0, ctx.vitals.warmth - amount * perk.coldLoss * effects.coldLoss * coldFactor);
     },
     drain(amount) {
       spendStamina(ctx.vitals, stamina, amount);
@@ -478,7 +483,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       chill.waterDepth = wet ? depth : 0;
       chill.lantern = run!.lanternOn;
       chill.state = player.state;
-      chill.coldLoss = perk.coldLoss * effects.coldLoss;
+      chill.coldLoss = perk.coldLoss * effects.coldLoss * coldFactor;
       const loss = warmthLoss(chill);
       v.warmth = Math.max(0, v.warmth - loss * dt);
     }
@@ -596,6 +601,10 @@ export function createGameplay(ctx: GameContext): GameplayApi {
     const p = ctx.player.position;
     run.elapsed += dt;
     run.distance = clamp(Math.max(run.distance, p.z), 0, plan.length);
+    if (p.z > cairnZ) {
+      cairnZ = Infinity;
+      ctx.events.emit('cairn:passed', {});
+    }
     // Stages only move forward; walking back over the line does not repeat the checkpoint.
     // Together the first of the party moves it on for all, and the host says so: see `lead`.
     if (ctx.coop) return;
@@ -654,10 +663,21 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       effects = upgradeEffects(ctx.save.data.upgrades);
       upgraded = Object.values(ctx.save.data.upgrades).some((level) => (level ?? 0) > 0);
       perk = getCharacterDef(characterId).perk;
+      const sets = ctx.progress?.perks();
+      coldFactor = 1 - (sets?.coldLoss ?? 0) / 100;
+      healFactor = 1 + (sets?.healing ?? 0) / 100;
+      if (sets) {
+        effects.flares += sets.startFlare;
+        effects.flareCap += sets.startFlare;
+        effects.teas += sets.startTea;
+        effects.teaCap += sets.startTea;
+        effects.stoneBonus *= 1 + sets.stoneBonus / 100;
+      }
+      cairnZ = ctx.progress?.lastFall(plan.routeId)?.z ?? Infinity;
       const v = ctx.vitals;
-      v.maxHealth = perk.maxHealth + effects.bonusHealth;
+      v.maxHealth = perk.maxHealth + effects.bonusHealth + (sets?.maxHealth ?? 0);
       v.maxWarmth = 100;
-      v.maxStamina = 100 + effects.bonusStamina;
+      v.maxStamina = 100 + effects.bonusStamina + (sets?.maxStamina ?? 0);
       v.health = v.maxHealth;
       v.warmth = v.maxWarmth;
       v.stamina = v.maxStamina;
@@ -744,7 +764,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       if (!run || run.down || !(amount > 0)) return;
       const v = ctx.vitals;
       const before = v.health;
-      v.health = Math.min(v.maxHealth, v.health + amount * perk.healing);
+      v.health = Math.min(v.maxHealth, v.health + amount * perk.healing * healFactor);
       if (v.health > before) ctx.events.emit('player:healed', { amount: v.health - before });
     },
     canRevive: () => !ctx.coop && run !== null && run.down && run.revivesUsed < 1,

@@ -1,7 +1,6 @@
 /**
  * Creature and ambience sounds of the module's own, and the interface family.
- * Some interface ids here are not yet in the contract's SfxId; the game reaches
- * them through events, or will once the contract lists them.
+ * Ids that are not in the contract's SfxId are played by this module itself.
  */
 import type { SfxSpec } from './sfxTypes';
 import { bell, BOWL_PARTIALS, grains, knock, noise, thud, tone, voiceBox, whoosh, type Patch } from './synth';
@@ -22,7 +21,13 @@ export type ExtraSfxId =
   | 'uiLocked'
   | 'uiToast'
   | 'uiReveal'
-  | 'uiBest';
+  | 'uiBest'
+  | 'flowStep'
+  | 'flowToken'
+  | 'gradeStamp'
+  | 'medalTap'
+  | 'chestOpen'
+  | 'rankUp';
 
 const ui = (synth: (p: Patch) => void, extra: Partial<SfxSpec> = {}): SfxSpec => ({ bus: 'ui', priority: 3, pitchVar: 0.02, synth, ...extra });
 
@@ -174,4 +179,34 @@ export const EXTRA_SFX: Record<ExtraSfxId, SfxSpec> = {
     },
     { wet: 0.45, pitchVar: 0 },
   ),
+  // Flow in a run: one warm note, played higher for each step and lower when one is lost.
+  flowStep: ui((p) => {
+    glass(p, 0, 440, 0.2, 0.24);
+    glass(p, 0.05, 659.25, 0.13, 0.3);
+  }, { wet: 0.2, pitchVar: 0, priority: 1 }),
+  flowToken: ui((p) => {
+    glass(p, 0, 1174.66, 0.15, 0.35);
+    glass(p, 0.07, 1760, 0.1, 0.5);
+  }, { wet: 0.35, pitchVar: 0, priority: 1 }),
+  // The results: a wooden stamp, a struck medal, a latch and lid, three notes up.
+  gradeStamp: ui((p) => {
+    thud(p, 0, 130, 0.5, 0.16);
+    knock(p, 0.004, 240, 0.34);
+    noise(p, { at: 0.03, color: 'pink', gain: 0.1, attack: 0.01, decay: 0.14, filter: { type: 'bandpass', freq: 1500, q: 0.8 } });
+  }, { wet: 0.15 }),
+  medalTap: ui((p) => {
+    bell(p, 1567.98, 0.12, 0.34);
+    knock(p, 0, 900, 0.12);
+  }, { pitchVar: 0.05 }),
+  chestOpen: ui((p) => {
+    knock(p, 0, 420, 0.3);
+    knock(p, 0.07, 300, 0.26);
+    noise(p, { at: 0.16, color: 'pink', gain: 0.16, attack: 0.12, decay: 0.24, filter: { type: 'bandpass', freq: 420, to: 900, q: 4 } });
+    for (let i = 0; i < 3; i++) glass(p, 0.34 + i * 0.06, [587.33, 880, 1174.66][i], 0.11, 0.45);
+  }, { wet: 0.25, pitchVar: 0 }),
+  rankUp: ui((p) => {
+    const notes = [587.33, 739.99, 880];
+    for (let i = 0; i < 3; i++) bell(p, notes[i], 0.16, i === 2 ? 1 : 0.45, i * 0.14);
+    thud(p, 0.28, 150, 0.16, 0.2);
+  }, { wet: 0.35, pitchVar: 0 }),
 };

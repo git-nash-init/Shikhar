@@ -10,6 +10,7 @@
  *   node scripts/playtest.mjs campaign --count 4                          runs with upgrades bought in between, to the first summit
  *   node scripts/playtest.mjs cost --scenes walk,fight                    time per frame and share of the drawing, busiest moments
  *   node scripts/playtest.mjs stutter --quality low                       what is built or compiled after the run has started
+ *   node scripts/playtest.mjs progress                                    whole runs, and what each one changed in the save
  *   node scripts/playtest.mjs pieces --kinds stampede --times 1,3,5       pictures of a set piece while it runs
  *   node scripts/playtest.mjs hazards --kinds thinIce --biome ruins       pictures of obstacles, at rest and warning
  *   node scripts/playtest.mjs boss                                        pictures of the fight at the shrine, phase by phase
@@ -734,10 +735,43 @@ async function portraits() {
   await game.close();
 }
 
-const commands = { walk, runs, soak, budget, portraits, campaign, pieces, boss, hazards, again, cost, stutter };
+/** Whole runs by a scripted player: score, stones, missions, streak and rank as they stand in the save. */
+async function progress() {
+  const game = await open({ query: 'debug=1&mute=1&quality=low' });
+  const outside = new Set();
+  game.page.on('request', (r) => !/^(https?:\/\/127\.0\.0\.1|data:|blob:)/.test(r.url()) && outside.add(r.url()));
+  await game.page.evaluate(() => (__shikhar.save.data.tutorialDone = true));
+  const saved = () => game.page.evaluate(() => {
+    __shikhar.save.flush();
+    const key = Object.keys(localStorage).find((k) => localStorage[k].includes('"upgrades"'));
+    const d = JSON.parse(localStorage[key]);
+    const m = d.modules.meta;
+    return { stones: d.stones, xp: m.xp, runs: m.runs, streak: m.streak.count, missions: m.days.at(-1)?.slots.map((x) => `${x.id} ${x.progress}`) ?? [], bests: m.bests };
+  });
+  console.log('before', JSON.stringify(await saved()));
+  for (const style of opt('styles', 'new,careless,god').split(',')) {
+    await game.page.evaluate((god) => (__shikhar.debug.god = god), style === 'god');
+    await game.start(opt('route', 'route1'), Number(opt('seed', '100')));
+    await game.play({ ...(STYLES[style] ?? STYLES.careful), seed: 5, frames: 40_000 });
+    await game.until(`__shikhar.flow.runOverPhase !== 'none'`, 8000);
+    await game.page.evaluate(() => __shikhar.flow.runOverPhase === 'reviveOffer' && __shikhar.flow.declineRevive());
+    await game.until(`__shikhar.flow.runOverPhase === 'results'`, 8000);
+    const report = await game.page.evaluate(() => {
+      const r = __shikhar.progress.report, own = __shikhar.flow.lastResult;
+      return { outcome: own.outcome, metres: Math.round(own.distance), ownStones: own.stones, layerStones: r.stones.total, score: r.score, grade: r.grade, bestMultiplier: r.bestMultiplier, longestChain: r.longestChain, medals: r.medals.map((m) => m.id), missions: r.missions.map((m) => `${m.before}>${m.progress}/${m.target}`), chest: r.chest?.tier, rankUps: r.rankUps.length, near: r.nearMisses.length };
+    });
+    console.log(style, JSON.stringify(report));
+    console.log('  save', JSON.stringify(await saved()));
+  }
+  console.log('requests to other machines:', outside.size ? [...outside] : 'none');
+  if (game.problems.length) console.log('PROBLEMS', [...new Set(game.problems)].slice(0, 12));
+  await game.close();
+}
+
+const commands = { progress, walk, runs, soak, budget, portraits, campaign, pieces, boss, hazards, again, cost, stutter };
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const command = commands[args[0]];
-  if (!command) console.log('usage: playtest.mjs walk | runs | soak | budget | portraits | campaign | pieces | boss | hazards | again | cost | stutter');
+  if (!command) console.log('usage: playtest.mjs progress | walk | runs | soak | budget | portraits | campaign | pieces | boss | hazards | again | cost | stutter');
   else await command();
   process.exit(0);
 }

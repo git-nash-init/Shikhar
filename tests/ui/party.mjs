@@ -93,6 +93,17 @@ const SCREENS = {
     });
   },
   async delete(p) { await p.evaluate(async () => { T.social(); __shikharParty.openDelete(); }); },
+  async 'z-results'(p) {
+    await p.evaluate(async () => {
+      T.social(); const party = T.party({ n: 4, phase: 'results', self: 1 });
+      const { flow } = __shikhar;
+      __shikhar.coop = { host: false, self: 1, live: false, party, loaded() {} };
+      flow.lastCoop = { end: 'hostEnded', elapsed: 312, distance: 940, stageReached: 3, members: [0, 1, 2, 3].map((slot) => ({ slot, kills: 12 * slot + 3, revives: slot, downs: 3 - slot, damage: 4310 * slot + 88 })) };
+      flow.lastResult = { outcome: 'abandoned', routeId: 'route3', daily: false, characterId: 'tara', score: 4200, isBest: false, distance: 940, progress: 0.6, elapsed: 312, kills: 15, stones: 120, relics: 1, stageReached: 3, newUnlocks: [], journalPages: [] };
+      flow.setState('runOver'); flow.setPhase('results');
+    });
+    await p.waitForTimeout(600);
+  },
   async camp(p) { await p.evaluate(async () => { T.social(); __shikharParty.dressEntry(); }); },
 };
 const ERRORS = ['notSetUp', 'offline', 'serviceBusy', 'noWebRtc', 'roomNotFound', 'roomFull', 'roomInRun', 'codeTaken', 'versionMismatch', 'removedByHost', 'badCode', 'inviteExpired', 'noLocalNetwork', 'timeout', 'timeoutLocal', 'connectionLost', 'hostLeft', 'flooding', 'worldMismatch', 'badName', 'notFriends', 'notFound', 'blocked', 'rateLimited', 'busy', 'failed'];
@@ -155,6 +166,10 @@ for (const [width, height] of SIZES) {
       await show(page);
       await page.waitForTimeout(350);
       await shoot(page, name, lang, width, height);
+      if (name === 'z-results') {
+        await page.evaluate(() => { __shikhar.coop = null; __shikhar.flow.lastCoop = null; T.clear(); return __shikhar.flow.toCamp(); });
+        await page.waitForFunction(() => __shikhar.flow.state === 'camp');
+      }
     }
     await page.evaluate(() => T.clear());
   }

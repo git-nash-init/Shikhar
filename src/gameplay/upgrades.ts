@@ -9,7 +9,8 @@ export type UpgradeId =
   | 'warmCoat' | 'ironLungs' | 'vitality' | 'sharpAxe' | 'flarePouch'
   | 'teaFlask' | 'lanternOil' | 'sheruTraining' | 'luckyCharm';
 
-export const COST_GROWTH = 1.6;
+/** The first level stays cheap; the later ones are what a month of climbs is for (docs/RETENTION.md, section 2). */
+export const COST_GROWTH = 2.1;
 
 export const UPGRADES: readonly UpgradeDef[] = [
   { id: 'warmCoat', maxLevel: 5, baseCost: 100 },

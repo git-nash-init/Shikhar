@@ -173,6 +173,10 @@ export class Flow implements FlowApi {
       ctx.gameplay.clearRun();
       ctx.creatures.clear();
       await ctx.world.buildRun(plan);
+      if (ctx.map) {
+        await ctx.map.prepare(plan);
+        ctx.map.setLastFall(ctx.progress?.lastFall(routeId)?.z ?? null);
+      }
       const startZ = 6;
       const startX = ctx.world.pathCenterX(startZ);
       const characterId = ctx.save.data.selectedCharacter;
@@ -218,6 +222,10 @@ export class Flow implements FlowApi {
       ctx.creatures.clear();
       ctx.coop = run;
       await ctx.world.buildRun(plan);
+      if (ctx.map) {
+        await ctx.map.prepare(plan);
+        ctx.map.setLastFall(ctx.progress?.lastFall(plan.routeId)?.z ?? null);
+      }
       const characterId = members.find((m) => m.slot === run.self)?.climber ?? ctx.save.data.selectedCharacter;
       ctx.player.spawn(characterId, run.startAt(new THREE.Vector3()));
       ctx.player.setCameraMode('follow');

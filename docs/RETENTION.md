@@ -4,8 +4,8 @@ The layer in `src/meta/` gives a run a score worth beating and a reason to start
 pure logic: no DOM, no Three.js, no timers, no network, and no clock of its own. The caller passes play
 time (`update(dt)`) and the device's local date (`'YYYY-MM-DD'`).
 
-It is **not wired into the game yet**. Part 1 is the design, part 2 the numbers, part 3 the integration
-spec. Every number lives in a data table next to its rules (`tables.ts`, `missions.ts`, `rank.ts`,
+It is wired into the game by `src/meta/connect.ts` (`ctx.progress`). Part 1 is the design, part 2 the numbers,
+part 3 the integration spec. What is still open is listed at the end of part 3. Every number lives in a data table next to its rules (`tables.ts`, `missions.ts`, `rank.ts`,
 `streak.ts`, `achievements.ts`, `collections.ts`, `cosmetics.ts`).
 
 # 1. Design
@@ -352,14 +352,13 @@ First day of each unlock:
 
 ## What this says about prices
 
-All gear costs 10,435 stones and the climbers 2,100. In the simulation that is gone in two weeks for a casual player and
-in five days for a keen one, **with or without this layer**. After that stones have no use. Two changes, both outside
-this folder:
+The first prices (gear 10,435 stones in all, climbers 2,100) were gone in two weeks for a casual player and in five
+days for a keen one. Prices are now higher: `COST_GROWTH` 2.1 instead of 1.6 (gear 21,655 in all; the first level of
+each upgrade costs what it did) and climbers at 2.5 times the cost (1,000 / 1,750 / 2,500). In the simulation everything
+is bought on day 21 (casual) and day 7 (keen); `tests/meta/economy.test.ts` keeps both inside bounds.
 
-1. **Raise prices.** With `COST_GROWTH` 2.1 (now 1.6) and climbers at 2.5 times today's cost, everything is bought on day 22
-   (casual) and day 7 (keen). The first level of each upgrade costs the same as today, so the start does not get slower.
-2. **Give stones a lasting use.** Higher prices alone do not help keen players: they still have about 169,000 left on day 30.
-   Something bought again and again, for looks only, would.
+Still open: a lasting use for stones. Higher prices alone do not help keen players, who have far more than they can
+spend after the first weeks. Something bought again and again, for looks only, would.
 
 # 3. Integration spec
 
@@ -527,9 +526,10 @@ Sounds are generated in code like the others. None may cover a warning of danger
 
 - Every device runs its own layer for its own player. Nothing of it has to be sent, except what friends see: `equipped`, title and rank.
 - `player:*`, `thrill:nearMiss` and `item:used` only from the own hero. Getting this wrong would break flow for hits on friends.
-- `creature:died`, `bossDown`, `setPiece:*` and `checkpoint:reached` reach everyone who is in the stage, in full. No splitting and no last-hit rule.
+- `creature:died` counts only when `by` is this player's slot (`src/meta/connect.ts`); alone there is no `by` and every kill counts.
+- `bossDown`, `setPiece:*` and `checkpoint:reached` reach everyone who is in the stage, in full. No splitting and no last-hit rule.
 - `item:collected`: a stone or relic picked up by one counts for all. That keeps co-op from paying less.
-- When the own hero goes down, emit `player:died`; when a friend helps them up, `run:revived`. Flow restarts from zero, and that run cannot earn "untouched".
+- When the own hero goes down, `player:downed` is emitted and treated like `player:died` by the layer; when a friend helps them up, `run:revived`. Flow restarts from zero, and that run cannot earn "untouched".
 - `coop:party` keeps the largest number seen, so a lost connection takes nothing away.
 
 ## 3.12 The save
@@ -545,3 +545,10 @@ to `MIGRATIONS`. Players from before this layer get names for their relics, cred
   one "new day", let `getDaily` use `localDay`. Friends in other time zones then have different expeditions for some hours.
 - **The daily opens after three runs.** Today it is open from the start.
 - **Hiding the wardrobe's emotes** until co-op is out: alone they are only seen at camp.
+
+## 3.13 Still open
+
+- Gestures: wave, sit and the salute play at camp. The dance and the snowball have no movement; the
+  wardrobe says so and does not let them be worn.
+- A hat replaces the climber's own headwear; hair on top is left out under it.
+- Gestures during a run and everything in 3.11 wait for co-op.

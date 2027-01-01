@@ -436,7 +436,7 @@ export class PartyUi {
           const { self } = party.state;
           if (event.data.slot !== self) ui.toast('party.news.revived', { name: name(event.data.slot), by: name(event.data.by) });
           // Heard by the layer between runs, where there is one: helping a friend counts.
-          if (event.data.by === self) (events as unknown as { emit(type: string, payload: object): void }).emit('coop:revivedTeammate', {});
+          if (event.data.by === self) events.emit('coop:revivedTeammate', {});
         }
       }),
     );
@@ -469,7 +469,7 @@ export class PartyUi {
       }
     }
     if (state.phase === 'run' && before?.phase !== 'run') {
-      (kit.ctx.events as unknown as { emit(type: string, payload: object): void }).emit('coop:party', { players: state.partySize });
+      kit.ctx.events.emit('coop:party', { players: state.partySize });
     }
     if (before?.phase !== state.phase || before.members.length !== state.members.length) this.tellFriends();
     this.meetInLobby();

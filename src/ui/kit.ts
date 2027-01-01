@@ -4,6 +4,7 @@ import { drawnFace, ridge } from './art';
 import { h, iconEl, type Child } from './dom';
 import type { IconName } from './icons';
 import { formatNumber, prettifyId } from './logic';
+import { sayLine, type CampView, type Line } from '../meta';
 import type { PartyUi } from './party';
 
 export interface UiPrefs {
@@ -59,6 +60,23 @@ export class Kit {
     return fallbackId === undefined ? '' : prettifyId(fallbackId);
   }
 
+  /** What the camp shows of the meta layer, for today. Builds lists and saves: once per redraw at most. */
+  campView(): CampView | null {
+    const { progress } = this.ctx;
+    return progress ? progress.camp(progress.today()) : null;
+  }
+
+  /** Under this name a picture is known: it changes with what the climbers wear. */
+  private faceKey(id: CharacterId | NpcId, size: number, expression = ''): string {
+    const worn = this.ctx.progress?.equipped;
+    return `${id}|${size}|${expression}|${worn ? `${worn.jacket ?? ''}/${worn.pack ?? ''}/${worn.hat ?? ''}` : ''}`;
+  }
+
+  /** A sentence the meta layer put together. */
+  line(line: Line): string {
+    return sayLine(line, (key, params) => this.t(key, params), (n) => this.num(n));
+  }
+
   num(value: number): string {
     return formatNumber(value);
   }
@@ -67,8 +85,8 @@ export class Kit {
     return this.ctx.save.module<UiPrefs>('ui', { sprintToggle: false });
   }
 
-  play(id: SfxId, volume = 1): void {
-    this.ctx.audio.play(id, volume === 1 ? undefined : { volume });
+  play(id: SfxId, volume = 1, pitch = 1): void {
+    this.ctx.audio.play(id, volume === 1 && pitch === 1 ? undefined : { volume, pitch });
   }
 
   /** The small click of a counter, a slider step or a card going by. Never a buzz. */
@@ -139,7 +157,7 @@ export class Kit {
   portrait(id: CharacterId | NpcId, className = '', size = 160): HTMLElement {
     const frame = h('span', `sk-portrait ${className}`);
     const state = this.ctx.flow.state;
-    if ((state === 'camp' || state === 'menu') && !this.known.has(`${id}|${size}|`)) this.jobs.push({ id, size, frame });
+    if ((state === 'camp' || state === 'menu') && !this.known.has(this.faceKey(id, size))) this.jobs.push({ id, size, frame });
     else this.fillFrame(frame, id, this.portraitUrl(id, size));
     return frame;
   }
@@ -158,7 +176,7 @@ export class Kit {
 
   /** Asks for a picture that will be wanted later (the run cannot make its own). */
   prepareFace(id: CharacterId, size: number, expression?: ExpressionId): void {
-    if (!this.known.has(`${id}|${size}|${expression ?? ''}`)) this.jobs.push({ id, size, expression, frame: null });
+    if (!this.known.has(this.faceKey(id, size, expression))) this.jobs.push({ id, size, expression, frame: null });
   }
 
   /** Makes at most one waiting picture. Called once a frame at camp. */
@@ -174,7 +192,7 @@ export class Kit {
     }
     const [job] = this.jobs.splice(at, 1);
     const url = this.portraitUrl(job.id, job.size, job.expression);
-    if (url) this.known.add(`${job.id}|${job.size}|${job.expression ?? ''}`);
+    if (url) this.known.add(this.faceKey(job.id, job.size, job.expression));
     if (job.frame) this.fillFrame(job.frame, job.id, url);
   }
 

@@ -38,7 +38,10 @@
 .sk-dock-gap { width: 1px; height: 26px; margin: 0 6px; background: rgba(255, 255, 255, 0.24); }
 .sk-tab-ads { color: var(--gold); }
 /* Playing together. Everything else of it is in party/party.css, loaded when it is opened. */
-.sk-party-entry { position: relative; flex: none; padding: 0 16px 0 12px; color: #2a1c02; background: linear-gradient(180deg, #ffdd85, #e3a92f); box-shadow: inset 0 1px 0 #fff3cd, 0 2px 6px rgba(2, 6, 12, 0.4); }
+.sk-brief-go { flex: none; display: flex; gap: 7px; }
+.sk-brief-go .sk-btn { flex: 1 1 0; min-width: 0; padding: 0 8px; gap: 6px; }
+.sk-brief-go .sk-hero { flex-grow: 1.25; }
+.sk-party-entry { position: relative; color: var(--gold); box-shadow: inset 0 0 0 2px rgba(242, 193, 78, 0.75); }
 .sk-party-entry.is-live { color: #06251a; background: linear-gradient(180deg, #9fe8bd, #4fae80); }
 .sk-party-entry.is-waiting::after { content: ''; position: absolute; top: 1px; right: 3px; width: 13px; height: 13px; border-radius: 50%; background: var(--vermilion); box-shadow: 0 0 0 2px var(--slate); }
 @media (max-width: 720px) { .sk-tab { padding: 0 11px; gap: 6px; } .sk-tab .sk-btn-label { font-size: 16px; } }

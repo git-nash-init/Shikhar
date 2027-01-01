@@ -8,6 +8,7 @@ import { getCharacterDef } from '../core/constants';
 import type { CharacterId, CreatureInfo, CreatureKind, ExpressionId, GameEvents, HazardKind, RunPlan, RunStatus, SetPieceKind } from '../core/types';
 import { beastUrl } from './art';
 import { attrSetter, classToggler, fillSetter, h, iconEl, moment, textSetter } from './dom';
+import { FlowDisplay } from './flow';
 import { icon } from './icons';
 import type { Kit } from './kit';
 import { flashesOnDamage, hitAngle, percent, projectThreat, wantsThreatMarker, type ArrowPlacement, type EdgeInsets } from './logic';
@@ -90,6 +91,8 @@ export class Hud {
   private urgentTimer = 0;
   private piece: SetPieceKind | null = null;
   private near = h('div', 'sk-near');
+  private nearText = textSetter(this.near);
+  private flow: FlowDisplay;
   private lastNear = -10;
   private clock = 0;
   private cine = h('div', 'sk-cine');
@@ -195,6 +198,8 @@ export class Hud {
       });
       this.element.append(el);
     }
+    this.flow = new FlowDisplay(kit);
+    this.element.append(this.flow.element, this.flow.pops);
     this.hazard.append(iconEl('warn'), this.hazardText);
     this.element.append(this.hazard);
 
@@ -231,7 +236,7 @@ export class Hud {
     this.rope.setAttribute('aria-label', t('ui.hud.rope'));
     this.plan = null;
     this.bossKind = null;
-    this.near.textContent = t('ui.thrill.near');
+    this.flow.relabel();
     if (this.piece) this.urgentText.textContent = t(`ui.piece.${this.piece}`);
   }
 
@@ -239,8 +244,14 @@ export class Hud {
     window.removeEventListener('resize', this.measure);
   }
 
+  /** The run is laid out and about to start. */
+  begin(): void {
+    this.flow.begin();
+  }
+
   /** A new run: clear what belonged to the old one. */
   reset(): void {
+    this.flow.reset();
     this.hazardTime = 0;
     this.hazard.classList.remove('is-on');
     this.banner.classList.remove('is-on');
@@ -268,6 +279,7 @@ export class Hud {
   nearMiss(): void {
     if (this.clock - this.lastNear < NEAR_MISS_GAP) return;
     this.lastNear = this.clock;
+    this.nearText(this.flow.takeCloseCall() ?? this.kit.t('ui.thrill.near'));
     if (this.kit.calm) this.playNearCalm();
     else this.playNear();
     this.kit.haptic([12, 30, 12]);
@@ -414,8 +426,12 @@ export class Hud {
     const run = this.kit.ctx.gameplay.run;
     if (!run) return;
     this.turn = !this.turn;
-    if (this.turn) this.readRun(run);
-    else this.readThreats();
+    if (this.turn) {
+      this.readRun(run);
+      return;
+    }
+    this.readThreats();
+    this.flow.update(TICK * 2);
   }
 
   private readRun(run: RunStatus): void {

@@ -53,6 +53,11 @@ export function itemCue(kind: ItemKind): Cue {
   return kind === 'relic' ? cue('relic') : cue('pickup', 0.9, kind === 'stone' ? 1.12 : kind === 'journalPage' ? 0.84 : 1);
 }
 
+/** Stones picked up in a chain sound a little higher each, up to an octave. */
+export function chainPitch(links: number): number {
+  return 2 ** (Math.max(0, Math.min(12, links - 1)) / 12);
+}
+
 export const TOOL_SOUNDS: Record<ToolId, Cue> = {
   flare: cue('flare'),
   tea: cue('tea'),

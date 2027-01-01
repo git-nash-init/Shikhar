@@ -15,9 +15,11 @@ import {
 import { HEAD, onSkin, type FaceSpec } from './faceShape';
 import { addBeard, addEyesAndEars, addFace, addFringe, addHairCap, addHairLayers, addHairline, addLock, addMoustache, collarSkin, endFace, mixHex, shadeHex, type HeadLook } from './headModel';
 import { MeshBuilder, finish, type FaceData, type Fit, type Influence, type RingY, type Skin, type Vec } from './meshBuilder';
+import { PLAIN, packColours, type Outfit } from './outfit';
 import { B, getHumanSpec, type HumanId, type HumanSpec } from './skeleton';
 
 export * from './skeleton';
+
 
 const DARK = 0x1c2026;
 
@@ -40,6 +42,34 @@ function hat(m: MeshBuilder, s: FaceSpec, rows: readonly { row: number; out: num
   for (let r = 0; r < grid.length - 1; r++) for (let i = 0; i < n; i++) m.quad(grid[r][i], grid[r + 1][i], grid[r][i + 1], grid[r + 1][i + 1]);
   m.finish(mark);
   m.whole = false;
+}
+
+/** A hat from the wardrobe, in place of the climber's own. */
+function addWornHat(m: MeshBuilder, s: FaceSpec, rng: Rng, worn: NonNullable<Outfit['hat']>): void {
+  const [main, second] = worn.colors;
+  const striped = worn.style === 'hat.striped';
+  const fleece = worn.style === 'hat.furTrim';
+  const gold = worn.style === 'hat.goldBand';
+  m.surface(STUFF.wool);
+  // Sits a little further out than the climbers' own hats, so that it covers any hair.
+  const crown = [[0.1243, 0.027], [0.119, 0.0245], [0.11, 0.0225], [0.1095, 0.0225], [0.1, 0.021], [0.0995, 0.021], [0.09, 0.0205], [0.0895, 0.0205], [0.076, 0.02]] as const;
+  hat(m, s, crown.map(([row, out], i) => ({ row, out, hex: striped && (i === 3 || i === 4 || i >= 7) ? second : main, shade: i < 2 ? 1.05 : 1 })), { tilt: -0.006 });
+  const brim = gold ? main : striped ? main : second;
+  hat(m, s, [
+    { row: 0.089, out: 0.014, hex: brim, shade: 0.6 }, { row: 0.088, out: 0.024, hex: gold ? second : brim, shade: 1.1 }, { row: 0.079, out: 0.0265, hex: gold ? second : brim, shade: 1.1 }, { row: 0.0785, out: 0.0262, hex: brim, shade: 1.1 }, { row: 0.066, out: 0.0258, hex: brim, shade: 1.05 }, { row: 0.0585, out: 0.022, hex: brim, shade: 0.9 }, { row: 0.057, out: 0.007, hex: brim, shade: 0.45 },
+  ], { tilt: -0.008, rib: fleece ? 0 : 0.0013 });
+  if (fleece) {
+    m.surface(0.97);
+    addFur(m, rng, 110, (t) => { const a = t * Math.PI * 6, row = [0.084, 0.073, 0.062][Math.min(2, Math.floor(t * 3))]; const q = onSkin(s, Math.atan2(Math.sin(a), Math.cos(a)), row, 0.022); return { p: [q.p[0], q.p[1] + HEAD[1], q.p[2] + HEAD[2]], n: [q.n[0], (row - 0.073) * 40, q.n[2]] }; }, 0.0185, 0.0115, second, B.head);
+  } else if (worn.style === 'hat.tassel') {
+    for (const side of [1, -1]) {
+      m.tube([[side * 0.02, 1.835, -0.004], [side * 0.068, 1.822, -0.01], [side * 0.102, 1.782, -0.014], [side * 0.111, 1.735, -0.014]], 0.0042, second, B.head, { segs: 4 });
+      m.ellipsoid([side * 0.112, 1.716, -0.014], [0.0135, 0.024, 0.0135], second, B.head, { segs: 7, rows: 5 });
+    }
+  } else if (!gold) {
+    m.ellipsoid([0, 1.836, -0.004], [0.031, 0.029, 0.031], second, B.head, { segs: m.segs(10, 7) });
+    addFur(m, rng, 80, (t) => { const y = 1 - 1.9 * t, r = Math.sqrt(Math.max(0, 1 - y * y)), a = t * 80; const n: Vec = [Math.cos(a) * r, y, Math.sin(a) * r]; return { p: [n[0] * 0.027, 1.836 + n[1] * 0.026, -0.004 + n[2] * 0.027], n }; }, 0.0155, 0.0085, second, B.head);
+  }
 }
 
 /** Where hair ends at the back: short behind the ears, coming to a point at the nape. */
@@ -99,9 +129,15 @@ interface Kit {
   bootCuff: number | null;
 }
 
-function* buildClimber(m: MeshBuilder, spec: HumanSpec): Generator<void, void> {
+/** The climber's own colours with what is worn over them. */
+const dressed = (id: CharacterId, wear: Outfit) => {
+  const own = getCharacterDef(id).palette;
+  return wear.jacket ? { ...own, jacket: wear.jacket[0] } : own;
+};
+
+function* buildClimber(m: MeshBuilder, spec: HumanSpec, wear: Outfit): Generator<void, void> {
   const id = spec.id as CharacterId;
-  const pal = getCharacterDef(id).palette;
+  const pal = dressed(id, wear);
   const rng = new Rng(17 + id.length * 31);
   const s = spec.face;
   const kit: Kit = {
@@ -110,6 +146,10 @@ function* buildClimber(m: MeshBuilder, spec: HumanSpec): Generator<void, void> {
     kabir: { yoke: shadeHex(pal.jacket, 0.72), baffles: 7, puff: 0, zip: 0xb0b4b8, glove: 0x6a4e30, palm: 0x3f2d1b, cuff: 0x4a3622, trousers: 0x6a5c4e, panel: 0x4d4238, gaiter: null, boot: 0x7a5230, rand: 0x2a221b, lace: pal.accent, bootCuff: 0x9c8a68 },
     meher: { yoke: shadeHex(pal.jacket, 0.62), baffles: 10, puff: 0.014, zip: 0xe8e4ea, glove: 0x3d3648, palm: 0x7d6f94, cuff: 0x554b66, trousers: 0x3c3a46, panel: 0x26252d, gaiter: 0x4a4358, boot: 0x4a4048, rand: 0x1b1a1f, lace: 0xe8e4ea, bootCuff: null },
   }[id];
+  if (wear.jacket) {
+    kit.yoke = wear.jacket[1];
+    kit.cuff = shadeHex(wear.jacket[1], 0.8);
+  }
   const keys = jacketKeys(spec, pal.jacket, kit.yoke);
   const faceLook = look(id, pal.skin, pal.hair);
 
@@ -139,18 +179,18 @@ function* buildClimber(m: MeshBuilder, spec: HumanSpec): Generator<void, void> {
   addBelt(m, keys, 1.028, 0.021, shadeHex(DARK, 1.2), 0x33373d, 0.013 + kit.puff * 0.5);
 
   yield;
-  if (id === 'tara') buildTara(m, spec, keys, rng);
-  else if (id === 'dorje') buildDorje(m, spec, keys, rng);
-  else if (id === 'kabir') buildKabir(m, spec, keys);
-  else buildMeher(m, spec, keys, rng);
+  if (id === 'tara') buildTara(m, spec, keys, rng, wear);
+  else if (id === 'dorje') buildDorje(m, spec, keys, rng, wear);
+  else if (id === 'kabir') buildKabir(m, spec, keys, wear);
+  else buildMeher(m, spec, keys, rng, wear);
   void s;
   yield;
   yield* m.occlude(shadowShapes(spec, true), 0.9);
 }
 
 /** Beanie with a bobble, a long braid, a chunky scarf. */
-function buildTara(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[], rng: Rng): void {
-  const pal = getCharacterDef('tara').palette;
+function buildTara(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[], rng: Rng, wear: Outfit): void {
+  const pal = dressed('tara', wear);
   const s = spec.face;
   addHairCap(m, spec, pal.hair, { line: (az) => 0.05 - 0.052 * smoothstep(0.72, 1.3, Math.abs(az)) - nape(az), thick: 0.0075, part: 0.12, back: 0.006, below: -0.07 });
   addHairLayers(m, spec, pal.hair, [{ row: 0.0, drop: 0.055, lift: 0.0095, open: 2.0, locks: 7, tuck: 0.8, sweep: 0.12 }, { row: 0.05, drop: 0.075, lift: 0.0135, open: 1.3, locks: 10, tuck: 0.5, sweep: 0.12 }], 12);
@@ -159,17 +199,20 @@ function buildTara(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[], rng:
     { a0: 0.12, y0: 0.074, a1: 0.95, y1: 0.02, w: 0.0105, lift: 0.009 }, { a0: 0.2, y0: 0.07, a1: 1.02, y1: -0.004, w: 0.0115, lift: 0.01 }, { a0: 0.92, y0: 0.045, a1: 1.12, y1: -0.05, w: 0.008, lift: 0.009 },
     { a0: 0.1, y0: 0.074, a1: -0.86, y1: 0.034, w: 0.0105, lift: 0.009 }, { a0: -0.1, y0: 0.07, a1: -0.98, y1: 0.0, w: 0.0115, lift: 0.01 }, { a0: -0.92, y0: 0.045, a1: -1.1, y1: -0.058, w: 0.008, lift: 0.009 },
   ], 5);
-  const wool = 0x2c4a6c, stripe = pal.accent;
-  m.surface(STUFF.wool);
-  hat(m, s, [
-    { row: 0.1243, out: 0.02, hex: wool, shade: 1.05 }, { row: 0.119, out: 0.0165, hex: wool, shade: 1.05 }, { row: 0.108, out: 0.0145, hex: wool }, { row: 0.1, out: 0.0125, hex: wool }, { row: 0.0995, out: 0.0125, hex: stripe }, { row: 0.092, out: 0.012, hex: stripe },
-    { row: 0.0915, out: 0.012, hex: wool }, { row: 0.079, out: 0.0115, hex: wool, shade: 0.85 },
-  ], { tilt: -0.006 });
-  hat(m, s, [
-    { row: 0.089, out: 0.009, hex: wool, shade: 0.6 }, { row: 0.088, out: 0.0155, hex: wool, shade: 1.1 }, { row: 0.079, out: 0.018, hex: wool, shade: 1.15 }, { row: 0.066, out: 0.0172, hex: wool, shade: 1.1 }, { row: 0.0585, out: 0.015, hex: wool, shade: 0.95 }, { row: 0.057, out: 0.007, hex: wool, shade: 0.45 },
-  ], { tilt: -0.008, rib: 0.0013 });
-  m.ellipsoid([0, 1.827, -0.004], [0.031, 0.029, 0.031], stripe, B.head, { segs: m.segs(10, 7) });
-  addFur(m, rng, 80, (t) => { const y = 1 - 1.9 * t, r = Math.sqrt(Math.max(0, 1 - y * y)), a = t * 80; const n: Vec = [Math.cos(a) * r, y, Math.sin(a) * r]; return { p: [n[0] * 0.027, 1.827 + n[1] * 0.026, -0.004 + n[2] * 0.027], n }; }, 0.0155, 0.0085, stripe, B.head);
+  if (wear.hat) addWornHat(m, s, rng, wear.hat);
+  else {
+    const wool = 0x2c4a6c, stripe = pal.accent;
+    m.surface(STUFF.wool);
+    hat(m, s, [
+      { row: 0.1243, out: 0.02, hex: wool, shade: 1.05 }, { row: 0.119, out: 0.0165, hex: wool, shade: 1.05 }, { row: 0.108, out: 0.0145, hex: wool }, { row: 0.1, out: 0.0125, hex: wool }, { row: 0.0995, out: 0.0125, hex: stripe }, { row: 0.092, out: 0.012, hex: stripe },
+      { row: 0.0915, out: 0.012, hex: wool }, { row: 0.079, out: 0.0115, hex: wool, shade: 0.85 },
+    ], { tilt: -0.006 });
+    hat(m, s, [
+      { row: 0.089, out: 0.009, hex: wool, shade: 0.6 }, { row: 0.088, out: 0.0155, hex: wool, shade: 1.1 }, { row: 0.079, out: 0.018, hex: wool, shade: 1.15 }, { row: 0.066, out: 0.0172, hex: wool, shade: 1.1 }, { row: 0.0585, out: 0.015, hex: wool, shade: 0.95 }, { row: 0.057, out: 0.007, hex: wool, shade: 0.45 },
+    ], { tilt: -0.008, rib: 0.0013 });
+    m.ellipsoid([0, 1.827, -0.004], [0.031, 0.029, 0.031], stripe, B.head, { segs: m.segs(10, 7) });
+    addFur(m, rng, 80, (t) => { const y = 1 - 1.9 * t, r = Math.sqrt(Math.max(0, 1 - y * y)), a = t * 80; const n: Vec = [Math.cos(a) * r, y, Math.sin(a) * r]; return { p: [n[0] * 0.027, 1.827 + n[1] * 0.026, -0.004 + n[2] * 0.027], n }; }, 0.0155, 0.0085, stripe, B.head);
+  }
 
   // Scarf: two wraps and a hanging end.
   m.surface(STUFF.wool);
@@ -193,75 +236,81 @@ function buildTara(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[], rng:
   m.surface(STUFF.wool);
   m.ellipsoid([0.165, 1.186, -0.13], [0.0185, 0.0125, 0.0175], pal.accent, braid, { segs: 8, rows: 5 });
   addLock(m, [[0.165, -0.482, -0.142], [0.167, -0.51, -0.142], [0.166, -0.538, -0.14]], 0.015, pal.hair, 1.6, braid, 0.9);
-  addPack(m, spec, keys, { main: 0x2f4a66, lid: 0x223549, strap: 0x1a2029, roll: pal.accent, accent: 0xd9482b, bottle: 0xd9482b });
+  addPack(m, spec, keys, packColours({ main: 0x2f4a66, lid: 0x223549, strap: 0x1a2029, roll: pal.accent, accent: 0xd9482b, bottle: 0xd9482b }, wear));
 }
 
 /** Fur-lined hat with ear flaps, heavy moustache, rope over the pack. */
-function buildDorje(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[], rng: Rng): void {
-  const pal = getCharacterDef('dorje').palette;
+function buildDorje(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[], rng: Rng, wear: Outfit): void {
+  const pal = dressed('dorje', wear);
   const s = spec.face;
   addHairCap(m, spec, pal.hair, { line: (az) => 0.05 - 0.05 * smoothstep(0.7, 1.25, Math.abs(az)) - 0.07 * smoothstep(1.4, 2.1, Math.abs(az)), thick: 0.006, below: -0.07 });
   addHairLayers(m, spec, pal.hair, [{ row: 0.0, drop: 0.075, lift: 0.012, open: 1.5, locks: 8 }, { row: 0.04, drop: 0.07, lift: 0.014, open: 1.35, locks: 8 }], 18);
-  const felt = 0x8a3323, fur = 0xe2d6bd;
-  m.surface(STUFF.cotton);
-  hat(m, s, [
-    { row: 0.1243, out: 0.036, hex: 0xd9a441, shade: 1 }, { row: 0.1215, out: 0.034, hex: 0xd9a441 }, { row: 0.121, out: 0.0335, hex: felt }, { row: 0.112, out: 0.0275, hex: felt }, { row: 0.098, out: 0.0215, hex: felt }, { row: 0.084, out: 0.019, hex: felt, shade: 0.9 }, { row: 0.07, out: 0.018, hex: felt, shade: 0.6 },
-  ]);
-  // Four seams with gold braid.
-  if (m.detail >= 0.5) for (let k = 0; k < 4; k++) {
-    const az = Math.PI / 4 + (k * Math.PI) / 2;
-    m.tube([0.123, 0.114, 0.1, 0.085, 0.072].map((row, i) => { const q = onSkin(s, az > Math.PI ? az - Math.PI * 2 : az, row, [0.034, 0.029, 0.0225, 0.02, 0.019][i]).p; return [q[0], q[1] + HEAD[1], q[2] + HEAD[2]] as Vec; }), 0.0028, 0xd9a441, B.head, { segs: 4 });
-  }
-  m.surface(0.97);
-  hat(m, s, [{ row: 0.084, out: 0.014, hex: fur, shade: 0.6 }, { row: 0.082, out: 0.03, hex: fur, shade: 1.05 }, { row: 0.069, out: 0.0345, hex: fur, shade: 1.1 }, { row: 0.054, out: 0.03, hex: fur }, { row: 0.047, out: 0.018, hex: fur, shade: 0.75 }, { row: 0.047, out: 0.006, hex: fur, shade: 0.5 }]);
-  addFur(m, rng, 120, (t) => { const a = t * Math.PI * 2 * 3, row = [0.079, 0.066, 0.053][Math.min(2, Math.floor(t * 3))]; const q = onSkin(s, Math.atan2(Math.sin(a), Math.cos(a)), row, 0.027); return { p: [q.p[0], q.p[1] + HEAD[1], q.p[2] + HEAD[2]], n: [q.n[0], (row - 0.066) * 40, q.n[2]] }; }, 0.0205, 0.0125, fur, B.head);
-  // Ear flaps with ties.
-  for (const side of [1, -1]) {
-    m.surface(0.97);
-    m.loft([[0.05, 0.013, 0.034], [0.02, 0.0145, 0.038], [-0.015, 0.0135, 0.038], [-0.045, 0.0125, 0.032], [-0.068, 0.0095, 0.02], [-0.075, 0.004, 0.008]].map(([y, t, w]) => ({ c: [side * (0.0865 * s.width - Math.max(0, -y) * 0.09), HEAD[1] + y, HEAD[2] - 0.014] as Vec, u: [t, 0, 0] as Vec, v: [0, 0, w] as Vec, p: 2.4, color: fur })), { skin: B.head, segs: m.segs(12, 7), capEnd: true, capStart: true, tint: (p) => (Math.abs(p.x) > 0.092 * s.width - Math.max(0, HEAD[1] - p.y) * 0.09 ? felt : null) });
-    addFur(m, rng, 22, (t) => { const a = lerp(-0.6, 3.74, t); return { p: [side * (0.088 * s.width - 0.004 * Math.sin(a)), HEAD[1] - 0.022 - Math.sin(a) * 0.045, HEAD[2] - 0.014 + Math.cos(a) * 0.034], n: [side * 0.4, -Math.sin(a), Math.cos(a)] }; }, 0.018, 0.0115, fur, B.head);
+  if (wear.hat) addWornHat(m, s, rng, wear.hat);
+  else {
+    const felt = 0x8a3323, fur = 0xe2d6bd;
     m.surface(STUFF.cotton);
-    m.tube([[side * 0.08, HEAD[1] - 0.073, HEAD[2] - 0.012], [side * 0.079, HEAD[1] - 0.1, HEAD[2] + 0.0], [side * 0.081, HEAD[1] - 0.125, HEAD[2] + 0.006]], 0.0032, 0xb84a2a, collarSkin(0.8), { segs: 4 });
+    hat(m, s, [
+      { row: 0.1243, out: 0.036, hex: 0xd9a441, shade: 1 }, { row: 0.1215, out: 0.034, hex: 0xd9a441 }, { row: 0.121, out: 0.0335, hex: felt }, { row: 0.112, out: 0.0275, hex: felt }, { row: 0.098, out: 0.0215, hex: felt }, { row: 0.084, out: 0.019, hex: felt, shade: 0.9 }, { row: 0.07, out: 0.018, hex: felt, shade: 0.6 },
+    ]);
+    // Four seams with gold braid.
+    if (m.detail >= 0.5) for (let k = 0; k < 4; k++) {
+      const az = Math.PI / 4 + (k * Math.PI) / 2;
+      m.tube([0.123, 0.114, 0.1, 0.085, 0.072].map((row, i) => { const q = onSkin(s, az > Math.PI ? az - Math.PI * 2 : az, row, [0.034, 0.029, 0.0225, 0.02, 0.019][i]).p; return [q[0], q[1] + HEAD[1], q[2] + HEAD[2]] as Vec; }), 0.0028, 0xd9a441, B.head, { segs: 4 });
+    }
+    m.surface(0.97);
+    hat(m, s, [{ row: 0.084, out: 0.014, hex: fur, shade: 0.6 }, { row: 0.082, out: 0.03, hex: fur, shade: 1.05 }, { row: 0.069, out: 0.0345, hex: fur, shade: 1.1 }, { row: 0.054, out: 0.03, hex: fur }, { row: 0.047, out: 0.018, hex: fur, shade: 0.75 }, { row: 0.047, out: 0.006, hex: fur, shade: 0.5 }]);
+    addFur(m, rng, 120, (t) => { const a = t * Math.PI * 2 * 3, row = [0.079, 0.066, 0.053][Math.min(2, Math.floor(t * 3))]; const q = onSkin(s, Math.atan2(Math.sin(a), Math.cos(a)), row, 0.027); return { p: [q.p[0], q.p[1] + HEAD[1], q.p[2] + HEAD[2]], n: [q.n[0], (row - 0.066) * 40, q.n[2]] }; }, 0.0205, 0.0125, fur, B.head);
+    // Ear flaps with ties.
+    for (const side of [1, -1]) {
+      m.surface(0.97);
+      m.loft([[0.05, 0.013, 0.034], [0.02, 0.0145, 0.038], [-0.015, 0.0135, 0.038], [-0.045, 0.0125, 0.032], [-0.068, 0.0095, 0.02], [-0.075, 0.004, 0.008]].map(([y, t, w]) => ({ c: [side * (0.0865 * s.width - Math.max(0, -y) * 0.09), HEAD[1] + y, HEAD[2] - 0.014] as Vec, u: [t, 0, 0] as Vec, v: [0, 0, w] as Vec, p: 2.4, color: fur })), { skin: B.head, segs: m.segs(12, 7), capEnd: true, capStart: true, tint: (p) => (Math.abs(p.x) > 0.092 * s.width - Math.max(0, HEAD[1] - p.y) * 0.09 ? felt : null) });
+      addFur(m, rng, 22, (t) => { const a = lerp(-0.6, 3.74, t); return { p: [side * (0.088 * s.width - 0.004 * Math.sin(a)), HEAD[1] - 0.022 - Math.sin(a) * 0.045, HEAD[2] - 0.014 + Math.cos(a) * 0.034], n: [side * 0.4, -Math.sin(a), Math.cos(a)] }; }, 0.018, 0.0115, fur, B.head);
+      m.surface(STUFF.cotton);
+      m.tube([[side * 0.08, HEAD[1] - 0.073, HEAD[2] - 0.012], [side * 0.079, HEAD[1] - 0.1, HEAD[2] + 0.0], [side * 0.081, HEAD[1] - 0.125, HEAD[2] + 0.006]], 0.0032, 0xb84a2a, collarSkin(0.8), { segs: 4 });
+    }
   }
   // Tall insulated collar with a shearling edge.
   m.surface(STUFF.nylon);
   addRing(m, [0, 1.49, -0.004], 0.086, 0.086, 0.03, shadeHex(pal.jacket, 0.62), collarSkin(0.4), { tall: 1.35 });
   addFur(m, rng, 60, (t) => { const a = t * 6.283; return { p: [Math.cos(a) * 0.088, 1.522, Math.sin(a) * 0.088 - 0.004], n: [Math.cos(a) * 0.6, 1, Math.sin(a) * 0.6] }; }, 0.024, 0.0125, 0xc9b896, collarSkin(0.6));
-  addPack(m, spec, keys, { main: 0x6a5634, lid: 0x4c3d24, strap: 0x2a2116, roll: 0x9a9c90, accent: 0xb84a2a, tall: 0.05, wide: 0.162, bottle: 0xb8bcc0 });
+  addPack(m, spec, keys, packColours({ main: 0x6a5634, lid: 0x4c3d24, strap: 0x2a2116, roll: 0x9a9c90, accent: 0xb84a2a, tall: 0.05, wide: 0.162, bottle: 0xb8bcc0 }, wear));
   addRope(m, -0.372, 1.28, [0xd9622b, 0xe8e2d0], m.detail < 0.5 ? 2 : 4);
 }
 
 /** Tousled hair under a band, goggles pushed up, beard, a camera on its strap. */
-function buildKabir(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[]): void {
-  const pal = getCharacterDef('kabir').palette;
+function buildKabir(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[], wear: Outfit): void {
+  const pal = dressed('kabir', wear);
   const s = spec.face;
   addHairCap(m, spec, pal.hair, { line: (az) => 0.055 - 0.05 * smoothstep(0.75, 1.25, Math.abs(az)) - nape(az), thick: 0.0155, ridges: 7, back: 0.006, below: -0.075 });
   addHairLayers(m, spec, pal.hair, [
-    { row: -0.006, drop: 0.06, lift: 0.013, open: 1.95, locks: 9, tuck: 0.7 }, { row: 0.034, drop: 0.07, lift: 0.0215, open: 1.25, locks: 11 }, { row: 0.066, drop: 0.065, lift: 0.025, open: 1.0, locks: 11, sweep: 0.12 }, { row: 0.094, drop: 0.055, lift: 0.0265, open: 0.8, locks: 9, sweep: 0.2 },
+    { row: -0.006, drop: 0.06, lift: 0.013, open: 1.95, locks: 9, tuck: 0.7 }, { row: 0.034, drop: 0.07, lift: 0.0215, open: 1.25, locks: 11 }, ...(wear.hat ? [] : [{ row: 0.066, drop: 0.065, lift: 0.025, open: 1.0, locks: 11, sweep: 0.12 }, { row: 0.094, drop: 0.055, lift: 0.0265, open: 0.8, locks: 9, sweep: 0.2 }]),
   ], 40);
   addHairline(m, spec, pal.hair, pal.skin, (az) => 0.055 - 0.05 * smoothstep(0.75, 1.25, Math.abs(az)), { count: 22, to: 1.15, rise: 0.026, lift: 0.017, lean: 0.12 }, 41);
-  // Thick waves swept up and back.
-  const rng = new Rng(77);
-  const count = m.detail < 0.5 ? 14 : 30;
-  for (let i = 0; i < count; i++) {
-    const t = i / (count - 1);
-    const ring = i % 3;
-    const az = lerp(-2.6, 2.6, t) + rng.range(-0.06, 0.06);
-    const y0 = [0.058, 0.078, 0.096][ring] - 0.03 * smoothstep(0.9, 2.2, Math.abs(az));
-    const pts = [0, 0.33, 0.66, 1].map((k) => {
-      const q = onSkin(s, az + k * 0.16 * Math.sign(az || 1), Math.min(0.12, y0 + k * 0.042), 0.0125 + 0.01 * Math.sin(k * 2.3));
-      return [q.p[0], q.p[1], q.p[2]] as Vec;
-    });
-    addLock(m, pts, rng.range(0.0165, 0.0215), pal.hair, rng.range(0.95, 1.45), B.head, 0.34, [Math.sin(az), 0.4, Math.cos(az)]);
+  if (!wear.hat) {
+    // Thick waves swept up and back.
+    const rng = new Rng(77);
+    const count = m.detail < 0.5 ? 14 : 30;
+    for (let i = 0; i < count; i++) {
+      const t = i / (count - 1);
+      const ring = i % 3;
+      const az = lerp(-2.6, 2.6, t) + rng.range(-0.06, 0.06);
+      const y0 = [0.058, 0.078, 0.096][ring] - 0.03 * smoothstep(0.9, 2.2, Math.abs(az));
+      const pts = [0, 0.33, 0.66, 1].map((k) => {
+        const q = onSkin(s, az + k * 0.16 * Math.sign(az || 1), Math.min(0.12, y0 + k * 0.042), 0.0125 + 0.01 * Math.sin(k * 2.3));
+        return [q.p[0], q.p[1], q.p[2]] as Vec;
+      });
+      addLock(m, pts, rng.range(0.0165, 0.0215), pal.hair, rng.range(0.95, 1.45), B.head, 0.34, [Math.sin(az), 0.4, Math.cos(az)]);
+    }
   }
   addFringe(m, spec, pal.hair, [{ a0: -0.25, y0: 0.078, a1: 0.24, y1: 0.044, w: 0.011, lift: 0.02 }, { a0: 0.3, y0: 0.078, a1: 0.62, y1: 0.036, w: 0.0105, lift: 0.018 }, { a0: -0.3, y0: 0.07, a1: -0.62, y1: 0.036, w: 0.0105, lift: 0.017 }], 9);
-  addGoggles(m, around(s, 0.072, 0.0155, -0.01), 0x26282c, 0xc8621c, 0x3a3226);
+  if (wear.hat) addWornHat(m, s, new Rng(77), wear.hat);
+  else addGoggles(m, around(s, 0.072, 0.0155, -0.01), 0x26282c, 0xc8621c, 0x3a3226);
   m.surface(0.74);
   // Stand-up collar and a shell hood rolled behind the neck.
   addRing(m, [0, 1.486, -0.006], 0.079, 0.081, 0.0215, shadeHex(pal.jacket, 0.72), collarSkin(0.4), { tall: 1.75 });
   m.loft([[-2.5, 0.024], [-2.0, 0.036], [-1.57, 0.043], [-1.14, 0.036], [-0.64, 0.024]].map(([a, t]) => ({ c: [Math.cos(a) * 0.098, 1.462, Math.sin(a) * 0.088 - 0.022] as Vec, u: [Math.cos(a) * t, 0, Math.sin(a) * t] as Vec, v: [0, t * 0.95, 0] as Vec, color: shadeHex(pal.jacket, 0.8) })), { skin: collarSkin(0.15), segs: m.segs(10, 7), capStart: true, capEnd: true, warp: creases(0.004, 1, () => 1) });
   addRing(m, [0, 1.512, 0.0], 0.0655, 0.067, 0.017, pal.accent, collarSkin(0.6), { tall: 1.2, wave: 0.12, waves: 7 });
-  addPack(m, spec, keys, { main: 0x7a6a44, lid: 0x57492e, strap: 0x33291b, roll: pal.accent, accent: 0xd98b2b, wide: 0.134, bottle: 0x47535c });
+  addPack(m, spec, keys, packColours({ main: 0x7a6a44, lid: 0x57492e, strap: 0x33291b, roll: pal.accent, accent: 0xd98b2b, wide: 0.134, bottle: 0x47535c }, wear));
   const cy = 1.165, cz = surfaceZ(keys, 0, cy, 1) + 0.034;
   m.surface(0.42);
   m.loftY([{ y: cy - 0.034, rx: 0.046, rz: 0.02, color: 0x17181b, shade: 0.7 }, { y: cy - 0.03, rx: 0.05, rz: 0.023, color: 0x17181b }, { y: cy + 0.026, rx: 0.05, rz: 0.023, color: 0x1f2125 }, { y: cy + 0.027, rx: 0.049, rz: 0.022, color: 0xa4a7ac }, { y: cy + 0.038, rx: 0.045, rz: 0.018, color: 0xa4a7ac }].map((r) => ({ ...r, cz, p: 5 })), { skin: B.chest, segs: 12, capStart: true, capEnd: true });
@@ -275,8 +324,8 @@ function buildKabir(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[]): vo
 }
 
 /** Loose dark hair with a knotted bun, knitted band, fur-edged hood down, a medic's satchel. */
-function buildMeher(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[], rng: Rng): void {
-  const pal = getCharacterDef('meher').palette;
+function buildMeher(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[], rng: Rng, wear: Outfit): void {
+  const pal = dressed('meher', wear);
   const s = spec.face;
   addHairCap(m, spec, pal.hair, { line: (az) => 0.055 - 0.054 * smoothstep(0.72, 1.3, Math.abs(az)) - nape(az), thick: 0.0125, part: -0.3, ridges: 13, back: 0.005, below: -0.07 });
   addHairLayers(m, spec, pal.hair, [
@@ -288,27 +337,30 @@ function buildMeher(m: MeshBuilder, spec: HumanSpec, keys: readonly RingY[], rng
     { a0: -0.32, y0: 0.082, a1: -0.84, y1: 0.022, w: 0.0125, lift: 0.015 }, { a0: -0.38, y0: 0.085, a1: -1.06, y1: -0.018, w: 0.0125, lift: 0.015 },
     { a0: 1.02, y0: 0.03, a1: 1.12, y1: -0.082, w: 0.0088, lift: 0.012 }, { a0: -1.04, y0: 0.03, a1: -1.14, y1: -0.078, w: 0.0088, lift: 0.012 },
   ], 21);
-  // Bun: coiled strands.
-  m.bump = false;
-  m.surface(0.6);
-  const bun: Vec = [0, HEAD[1] + 0.098, HEAD[2] - 0.1];
-  m.ellipsoid(bun, [0.041, 0.037, 0.037], shadeHex(pal.hair, 1.4), B.head, { segs: m.segs(14, 8), rows: m.segs(10, 6) });
-  if (m.detail >= 0.5) for (let k = 0; k < 4; k++) {
-    const pts: Vec[] = [];
-    for (let i = 0; i <= 12; i++) { const a = (i / 12) * Math.PI * 1.7 + k * 1.57, r = lerp(0.041, 0.012, i / 12); pts.push([bun[0] + Math.cos(a) * r, bun[1] + Math.sin(a) * r * 0.95, bun[2] - 0.034 * Math.sqrt(Math.max(0, 1 - (r / 0.046) ** 2))]); }
-    m.tube(pts, 0.0072, shadeHex(pal.hair, k % 2 ? 2 : 1.6), B.head, { segs: 5 });
+  if (wear.hat) addWornHat(m, s, rng, wear.hat);
+  else {
+    // Bun: coiled strands.
+    m.bump = false;
+    m.surface(0.6);
+    const bun: Vec = [0, HEAD[1] + 0.098, HEAD[2] - 0.1];
+    m.ellipsoid(bun, [0.041, 0.037, 0.037], shadeHex(pal.hair, 1.4), B.head, { segs: m.segs(14, 8), rows: m.segs(10, 6) });
+    if (m.detail >= 0.5) for (let k = 0; k < 4; k++) {
+      const pts: Vec[] = [];
+      for (let i = 0; i <= 12; i++) { const a = (i / 12) * Math.PI * 1.7 + k * 1.57, r = lerp(0.041, 0.012, i / 12); pts.push([bun[0] + Math.cos(a) * r, bun[1] + Math.sin(a) * r * 0.95, bun[2] - 0.034 * Math.sqrt(Math.max(0, 1 - (r / 0.046) ** 2))]); }
+      m.tube(pts, 0.0072, shadeHex(pal.hair, k % 2 ? 2 : 1.6), B.head, { segs: 5 });
+    }
+    m.bump = true;
+    // Knitted band over the ears.
+    m.surface(STUFF.wool);
+    const band = 0xd8cfe2;
+    hat(m, s, [{ row: 0.075, out: 0.012, hex: band, shade: 0.5 }, { row: 0.0745, out: 0.0195, hex: band, shade: 0.95 }, { row: 0.067, out: 0.0215, hex: band }, { row: 0.0665, out: 0.0215, hex: 0x8a4a9c }, { row: 0.056, out: 0.0215, hex: 0x8a4a9c }, { row: 0.0555, out: 0.0215, hex: band }, { row: 0.0475, out: 0.0195, hex: band, shade: 0.95 }, { row: 0.047, out: 0.01, hex: band, shade: 0.45 }], { tilt: 0.034, rib: 0.0009 });
   }
-  m.bump = true;
-  // Knitted band over the ears.
-  m.surface(STUFF.wool);
-  const band = 0xd8cfe2;
-  hat(m, s, [{ row: 0.075, out: 0.012, hex: band, shade: 0.5 }, { row: 0.0745, out: 0.0195, hex: band, shade: 0.95 }, { row: 0.067, out: 0.0215, hex: band }, { row: 0.0665, out: 0.0215, hex: 0x8a4a9c }, { row: 0.056, out: 0.0215, hex: 0x8a4a9c }, { row: 0.0555, out: 0.0215, hex: band }, { row: 0.0475, out: 0.0195, hex: band, shade: 0.95 }, { row: 0.047, out: 0.01, hex: band, shade: 0.45 }], { tilt: 0.034, rib: 0.0009 });
   // Hood lying on the shoulders, lined with fur.
   m.surface(STUFF.nylon);
   addRing(m, [0, 1.486, -0.004], 0.084, 0.085, 0.026, shadeHex(pal.jacket, 0.85), collarSkin(0.4), { tall: 1.3 });
   m.loft([[-3.35, 0.018], [-2.8, 0.036], [-2.2, 0.052], [-1.57, 0.06], [-0.94, 0.052], [-0.34, 0.036], [0.21, 0.018]].map(([a, t]) => ({ c: [Math.cos(a) * 0.115, 1.472 + 0.012 * Math.sin(a), Math.sin(a) * 0.1 - 0.012] as Vec, u: [Math.cos(a) * t, -0.2 * t, Math.sin(a) * t] as Vec, v: [0, t * 0.75, 0] as Vec, color: pal.jacket, shade: 0.95 })), { skin: collarSkin(0.12), segs: m.segs(12, 7), capStart: true, capEnd: true, warp: creases(0.004, 1, () => 1) });
   addFur(m, rng, 90, (t) => { const row = Math.floor(t * 2), a = lerp(-3.5, 0.36, (t * 2) % 1), k = Math.sin(((a + 3.5) / 3.86) * Math.PI); return { p: [Math.cos(a) * (0.108 + 0.02 * k), 1.49 + 0.024 * k + row * 0.006, Math.sin(a) * (0.096 + 0.022 * k) - 0.01], n: [Math.cos(a) * 0.5, 1, Math.sin(a) * 0.5] }; }, 0.03, 0.0165, 0xf1e8dc, collarSkin(0.2));
-  addPack(m, spec, keys, { main: 0x565068, lid: 0x3d384c, strap: 0x26222f, roll: 0xb9a7c8, accent: 0xe8e4ea, wide: 0.13, bottle: 0x7fa8b8 });
+  addPack(m, spec, keys, packColours({ main: 0x565068, lid: 0x3d384c, strap: 0x26222f, roll: 0xb9a7c8, accent: 0xe8e4ea, wide: 0.13, bottle: 0x7fa8b8 }, wear));
   // Satchel on the left hip, strap across the body; its patch is plain white.
   const sat: Skin = (_x, _y, _z, o) => mix2(B.hips, B.uLegL, 0.45, o);
   const slab = (y: number, layers: readonly (readonly [number, number, number])[], hex: number, x = 0.118) =>
@@ -486,12 +538,12 @@ export interface HumanMesh {
 const HUMAN_FINE = (x: number, y: number, z: number): number => (y > 1.56 ? (z > 0.045 ? 0.3 : 0.45) : y > 1.5 ? 0.7 : y < 0.9 && y > 0.68 && Math.abs(x) > 0.15 ? 0.6 : 1);
 
 /** The same work in short pieces, so a figure can be made while the game runs. */
-export function* buildHumanSteps(id: HumanId, detail: number, fit?: Fit): Generator<void, HumanMesh> {
+export function* buildHumanSteps(id: HumanId, detail: number, fit?: Fit, wear: Outfit = PLAIN): Generator<void, HumanMesh> {
   const m = new MeshBuilder(detail);
   const spec = getHumanSpec(id);
   if (id === 'pema') yield* buildPema(m, spec);
   else if (id === 'tenzin') yield* buildTenzin(m, spec);
-  else yield* buildClimber(m, spec);
+  else yield* buildClimber(m, spec, wear);
   if (fit) {
     yield;
     yield* m.fit(fit, HUMAN_FINE);
@@ -500,7 +552,7 @@ export function* buildHumanSteps(id: HumanId, detail: number, fit?: Fit): Genera
   return { geometry: m.build(), face: m.faceData() };
 }
 
-export const buildHuman = (id: HumanId, detail: number, fit?: Fit): HumanMesh => finish(buildHumanSteps(id, detail, fit));
+export const buildHuman = (id: HumanId, detail: number, fit?: Fit, wear: Outfit = PLAIN): HumanMesh => finish(buildHumanSteps(id, detail, fit, wear));
 
 // --------------------------------------------------------------------- props
 

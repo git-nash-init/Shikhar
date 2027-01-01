@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CreatureKind, HazardKind, ItemKind, SfxId, SurfaceKind, ToolId } from '../../src/core/types';
-import { CREATURE_SOUNDS, HAZARD_SOUNDS, itemCue, landVolume, STEP_SOUNDS, TOOL_SOUNDS } from '../../src/audio/mapping';
+import { CREATURE_SOUNDS, HAZARD_SOUNDS, chainPitch, itemCue, landVolume, STEP_SOUNDS, TOOL_SOUNDS } from '../../src/audio/mapping';
 import { EXTRA_IDS, SFX, SFX_IDS } from '../../src/audio/sfx';
 import { createPatch, type Bank } from '../../src/audio/synth';
 
@@ -8,6 +8,7 @@ import { createPatch, type Bank } from '../../src/audio/synth';
 const ALL: Record<SfxId, true> = {
   uiTap: true, uiBack: true, uiBuy: true, uiError: true,
   uiTab: true, uiOpen: true, uiClose: true, uiSelect: true, uiTick: true, uiLocked: true,
+  uiToast: true, uiBest: true, flowStep: true, flowToken: true, gradeStamp: true, medalTap: true, chestOpen: true, rankUp: true,
   stepGrass: true, stepSnow: true, stepRock: true, stepIce: true, stepWood: true, stepWater: true,
   jump: true, land: true, dodge: true, axeSwing: true, axeHit: true, hurt: true, death: true, revive: true,
   pickup: true, relic: true, flare: true, tea: true, lantern: true,
@@ -42,6 +43,7 @@ describe('sound tables', () => {
     for (const tool of ['flare', 'tea', 'lantern', 'rope'] as ToolId[]) expect(SFX[TOOL_SOUNDS[tool].id]).toBeDefined();
     const items: ItemKind[] = ['herb', 'tea', 'flare', 'lanternOil', 'rope', 'stone', 'relic', 'journalPage'];
     for (const item of items) expect(SFX[itemCue(item).id]).toBeDefined();
+    expect([0, 1, 7, 13, 40].map(chainPitch)).toEqual([1, 1, Math.SQRT2, 2, 2].map((n) => expect.closeTo(n, 6)));
     expect(itemCue('relic').id).toBe('relic');
     expect(itemCue('herb').id).toBe('pickup');
   });

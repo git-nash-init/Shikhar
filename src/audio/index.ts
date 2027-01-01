@@ -12,7 +12,7 @@ import type { MusicKey } from './bake';
 import { SetPieceBed } from './bed';
 import { Body, BodyLoops, emptyBodyState } from './body';
 import { ambienceTargets, assessThreat, emptyAmbience, MusicDirector, type AmbienceInput, type Threat } from './director';
-import { CREATURE_SOUNDS, DIPS, EVENT_COOLDOWN, HAZARD_SOUNDS, hurtInterval, itemCue, landVolume, STEP_SOUNDS, TOOL_SOUNDS, type Cue } from './mapping';
+import { CREATURE_SOUNDS, DIPS, chainPitch, EVENT_COOLDOWN, HAZARD_SOUNDS, hurtInterval, itemCue, landVolume, STEP_SOUNDS, TOOL_SOUNDS, type Cue } from './mapping';
 import { createMeasure } from './measure';
 import { composeMix, emptyMix, emptyMixInput, slowRate } from './mix';
 import { Mixer } from './mixer';
@@ -288,10 +288,15 @@ export function createAudio(ctx: GameContext): AudioApi {
       events.on('runOver:phase', ({ phase, result }) => {
         if (phase !== 'results') return;
         playCue({ id: 'uiReveal', volume: 1, pitch: 1 });
-        if (result?.isBest) later.push({ in: 0.9, id: 'uiBest' });
+        // With the meta layer, the results screen plays each step's sound itself.
+        if (result?.isBest && !ctx.progress) later.push({ in: 0.9, id: 'uiBest' });
       }),
       events.on('ui:toast', () => playCue({ id: 'uiToast', volume: 1, pitch: 1 })),
-      events.on('item:collected', ({ kind }) => playCue(itemCue(kind))),
+      events.on('item:collected', ({ kind }) => {
+        const cue = itemCue(kind);
+        if (kind === 'stone') cue.pitch *= chainPitch(ctx.progress?.hud.chain ?? 0);
+        playCue(cue);
+      }),
       events.on('item:used', ({ kind }) => playCue(TOOL_SOUNDS[kind], undefined, kind === 'lantern' && ctx.gameplay?.run?.lanternOn === false ? 0.45 : 1)),
       events.on('hazard:triggered', ({ kind, position }) => playCue(HAZARD_SOUNDS[kind], position)),
       events.on('creature:alert', ({ kind, position }) => {

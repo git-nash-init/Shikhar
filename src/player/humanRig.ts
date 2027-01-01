@@ -7,6 +7,7 @@ import { FigureMaterials, Spring, assembleFigure, visibleTriangles, type Grade }
 import { B, JOINT, SHIN, THIGH, bonePositions, buildAxeGeometry, buildLanternGeometry, getHumanSpec, type HumanId } from './humanModel';
 import { solveLeg } from './ik';
 import { sculptHuman } from './modelCache';
+import { PLAIN, type Outfit } from './outfit';
 import { ATTACK, angleDelta, strideLength } from './movement';
 import * as P from './pose';
 
@@ -105,7 +106,7 @@ export class HumanRig implements CharacterRig {
   private breath = 0;
   private curls = new Float32Array([-9, -9]);
 
-  constructor(id: HumanId, materials: FigureMaterials, grade: Grade, gear: 'none' | 'axe') {
+  constructor(id: HumanId, materials: FigureMaterials, grade: Grade, gear: 'none' | 'axe', wear: Outfit = PLAIN) {
     const spec = getHumanSpec(id);
     this.id = id;
     this.scale = spec.scale;
@@ -113,7 +114,7 @@ export class HumanRig implements CharacterRig {
     this.robe = spec.robe;
     this.seed = id.length * 7.3 + id.charCodeAt(0);
     this.time = this.seed;
-    const sculpt = sculptHuman(id, grade);
+    const sculpt = sculptHuman(id, grade, wear);
     const figure = assembleFigure(`rig:${id}`, sculpt.geometry, materials.body, bonePositions(spec), 1.7);
     this.object = figure.object;
     this.anchor = figure.object;
