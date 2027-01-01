@@ -73,8 +73,7 @@ export class IceBreakup extends SetPiece {
   }
 
   start(): void {
-    const hero = this.ctx.player.position;
-    this.front = hero.z - ICE.behind;
+    this.front = this.origin.z - ICE.behind;
     this.gapWater.visible = this.water.visible = true;
     for (const z of this.gaps) {
       const x = this.centre(z);
@@ -82,7 +81,7 @@ export class IceBreakup extends SetPiece {
       this.puff('splash', x, this.ground(x, z) + 0.1, z, 12);
       this.world.marks.add(x, this.ground(x, z), z, 1.5, 6);
     }
-    this.ctx.events.emit('hazard:triggered', { kind: 'thinIce', position: hero.clone() });
+    this.ctx.events.emit('hazard:triggered', { kind: 'thinIce', position: this.origin.clone() });
     this.ctx.render.addCameraShake(0.45);
   }
 

@@ -23,6 +23,7 @@ import type {
 import { PHASE_AT } from '../creatures/boss';
 import { BOSS_STONES, CREATURE_STONES, TOOLS, VITALS, YETI_FIRST_PHASE, isNatural } from './balance';
 import { HazardField } from './hazards';
+import type { Hazard } from './hazards/hazard';
 import { downstream, pushAlong } from './hazards/traps';
 import { ItemField } from './items';
 import { findShrine, planLayout, planTestLayout, type RunLayout } from './layout';
@@ -30,7 +31,8 @@ import { createMeta } from './meta';
 import { buildRunPlan, dailySeed, dayKeyUtc } from './plan';
 import { bankRun } from './scoring';
 import { SetPieces } from './setPieces';
-import type { PieceWorld } from './setPieces/piece';
+import { SHARE_METRES, SummitWatch, growPacks, layoutParts, leadOf, type Walker } from './party';
+import type { PieceParty, PieceWorld } from './setPieces/piece';
 import { BIOMES, placeSetPiece } from './setPieces/plan';
 import { Spawner, creatureNeed } from './spawner';
 import { registerStrings } from './strings';
@@ -41,6 +43,8 @@ import { fallDamage, mercyAfter, resolveDamage, spendStamina, stepStamina, warmt
 import { Visuals, WarningMarks } from './visuals';
 import { WarmUp } from './warmup';
 import type { PreparedCreatures } from '../creatures';
+import type { CoopHero, CoopRun } from '../coop/types';
+import { onTheMountain } from '../core/shared';
 
 function emptyResult(outcome: RunOutcome, characterId: CharacterId): RunResult {
   return {
@@ -52,6 +56,7 @@ function emptyResult(outcome: RunOutcome, characterId: CharacterId): RunResult {
 export function createGameplay(ctx: GameContext): GameplayApi {
   const meta = createMeta(ctx);
   let run: RunStatus | null = null;
+  let parts: string[] = [];
   let layout: RunLayout | null = null;
   let effects: UpgradeEffects = upgradeEffects({});
   let perk = getCharacterDef('tara').perk;
@@ -101,7 +106,12 @@ export function createGameplay(ctx: GameContext): GameplayApi {
   const root = new THREE.Group();
   root.name = 'gameplay';
 
+  /** Playing together: how far the best of the party has come, and who is at the shrine. */
+  let reach = 0;
+  const summit = new SummitWatch();
   const now = () => ctx.clock.now;
+  /** Before the go and after the end nothing may happen to anyone. */
+  const waiting = () => !!ctx.coop && !ctx.coop.live;
   const toast = (key: string, quiet = 2.5) => {
     if (now() < toastQuiet) return;
     toastQuiet = now() + quiet;
@@ -133,7 +143,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
   const applyDamage = (amount: number, source: DamageSource, from?: THREE.Vector3): number => {
     const dealt = resolveDamage(source === 'yeti' ? amount * firstMeeting() : amount, source, {
       hasRun: run !== null,
-      down: run?.down ?? true,
+      down: (run?.down ?? true) || waiting(),
       god: ctx.debug.god,
       invulnerable: ctx.player.invulnerable,
       now: now(),
@@ -151,8 +161,14 @@ export function createGameplay(ctx: GameContext): GameplayApi {
     if (v.health <= 0) {
       run.down = true;
       cause = source;
-      if (source === 'yeti') yetiDeaths++;
       setLantern(false);
+      if (ctx.coop) {
+        // Not dead while a teammate can still come: see `receive`, 'revived'.
+        ctx.coop.party.send('downed', { cause: source });
+        ctx.events.emit('player:downed', { cause: source });
+        return dealt;
+      }
+      if (source === 'yeti') yetiDeaths++;
       ctx.events.emit('player:died', { cause: source });
     }
     return dealt;
@@ -206,6 +222,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
     run.tools.flare--;
     ctx.creatures.scare(ctx.player.position, TOOLS.flareRadius, TOOLS.flareSeconds);
     tools?.igniteFlare(ctx.player.position);
+    ctx.coop?.party.send('flare', { x: ctx.player.position.x, z: ctx.player.position.z });
     ctx.events.emit('item:used', { kind: 'flare' });
   };
 
@@ -303,6 +320,8 @@ export function createGameplay(ctx: GameContext): GameplayApi {
         break;
       case 'relic':
         run.relics++;
+        // It wakes what guards it, and that is the host's to do.
+        ctx.coop?.party.send('pickup', { item: 'relic', x: position.x, z: position.z });
         ctx.render.spawnParticles('sparks', position, { count: 18 });
         toast('toast.gotRelic', 3);
         break;
@@ -323,6 +342,53 @@ export function createGameplay(ctx: GameContext): GameplayApi {
 
   // ------------------------------------------------------------- obstacles
 
+  /** Playing together: what moves for everyone, and was set off by this hero. */
+  const sprung = (hazard: Hazard, x: number, z: number): void => {
+    const party = ctx.coop?.party;
+    const hazardId = hazards?.list.indexOf(hazard) ?? -1;
+    if (party && hazardId >= 0) party.send('hazard', { hazardId, kind: hazard.kind, time: party.time, x, z });
+  };
+  /** Everyone on the mountain, the own hero first. Host only: the same list every frame. */
+  const walkers: Walker[] = [];
+  const own = { x: 0, z: 0, down: false };
+  const gather = (): readonly Walker[] => {
+    walkers.length = 0;
+    own.x = ctx.player.position.x;
+    own.z = ctx.player.position.z;
+    own.down = run?.down ?? true;
+    walkers.push(own);
+    for (const h of ctx.coop?.heroes ?? []) walkers.push(asWalker(h));
+    return walkers;
+  };
+  const known = new Map<CoopHero, Walker>();
+  const asWalker = (h: CoopHero): Walker => {
+    let w = known.get(h);
+    if (!w) {
+      w = {
+        get x() {
+          return h.position.x;
+        },
+        get z() {
+          return h.position.z;
+        },
+        get down() {
+          return h.down;
+        },
+      };
+      known.set(h, w);
+    }
+    return w;
+  };
+  const pieceParty: PieceParty = {
+    get host() {
+      return ctx.coop?.host === true;
+    },
+    standing: () => gather().filter((w) => !w.down),
+    started: (index, kind, x, z) => ctx.coop?.party.sendHost('setPiece', { index, kind, time: ctx.coop.party.time, x, z }),
+    ended: (index, survived) => ctx.coop?.party.sendHost('setPieceEnded', { index, survived }),
+    sky: (kind, intensity) => ctx.coop?.party.sendHost('weather', { kind, intensity, time: ctx.coop.party.time }),
+  };
+
   const hazardWorld: PieceWorld = {
     ctx,
     get hazards() {
@@ -336,7 +402,13 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       return marks!;
     },
     get heroActive() {
-      return run !== null && !run.down && !pull.active && ctx.flow.state === 'run';
+      return run !== null && !run.down && !pull.active && onTheMountain(ctx) && !waiting();
+    },
+    get sprung() {
+      return ctx.coop ? sprung : null;
+    },
+    get party() {
+      return ctx.coop ? pieceParty : null;
     },
     hurt: applyDamage,
     fallIn: applyFall,
@@ -457,7 +529,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
     ctx.player.velocity.set(0, 0, 0);
     if (t >= 1) {
       pull.active = false;
-      if (run && !run.down && !summitSent && ctx.flow.state === 'run') ctx.player.setControlEnabled(true);
+      if (run && !run.down && !summitSent && onTheMountain(ctx)) ctx.player.setControlEnabled(true);
     }
   };
 
@@ -477,6 +549,47 @@ export function createGameplay(ctx: GameContext): GameplayApi {
     return 0;
   };
 
+  const nextStage = (r: RunStatus) => {
+    r.stageIndex++;
+    weatherCheck = 6;
+    ctx.events.emit('checkpoint:reached', { index: r.stageIndex });
+    ctx.events.emit('run:stageEntered', { index: r.stageIndex, biome: r.plan.stages[r.stageIndex].biome });
+  };
+
+  /** Playing together, host only: stages, creatures, the shrine and the end, for the whole party. */
+  const lead = (dt: number, coop: CoopRun): void => {
+    if (!run) return;
+    const { plan } = run;
+    const { party } = coop;
+    const all = gather();
+    const front = leadOf(all);
+    reach = clamp(Math.max(reach, front), 0, plan.length);
+    while (run.stageIndex < plan.stages.length - 1 && front >= plan.stages[run.stageIndex].zEnd) {
+      nextStage(run);
+      party.sendHost('stage', { index: run.stageIndex, time: party.time });
+    }
+    let rear = front;
+    for (const w of all) rear = Math.min(rear, w.z);
+    spawner.update(dt, front, rear);
+    if (party.allDown) {
+      party.endRun('allDown', { elapsed: run.elapsed, distance: reach, stageReached: run.stageIndex });
+      return;
+    }
+    const there = (w: Walker) => (shrine.known ? Math.hypot(w.x - shrine.x, w.z - shrine.z) <= shrine.radius || w.z >= plan.length - 1.5 : w.z >= plan.length - 10);
+    const shut = guarded();
+    if (shut && now() >= shrineShutUntil && there(own) && !own.down) toast('toast.guarded', 5);
+    if (summit.update(dt, all, there, shut)) party.endRun('summit', { elapsed: run.elapsed, distance: plan.length, stageReached: run.stageIndex });
+  };
+
+  const arrive = () => {
+    if (!run || summitSent) return;
+    summitSent = true;
+    run.distance = run.plan.length;
+    shieldUntil = Infinity;
+    setLantern(false);
+    ctx.events.emit('run:summit', {});
+  };
+
   const updateProgress = (dt: number) => {
     if (!run) return;
     const { plan } = run;
@@ -484,12 +597,9 @@ export function createGameplay(ctx: GameContext): GameplayApi {
     run.elapsed += dt;
     run.distance = clamp(Math.max(run.distance, p.z), 0, plan.length);
     // Stages only move forward; walking back over the line does not repeat the checkpoint.
-    while (run.stageIndex < plan.stages.length - 1 && p.z >= plan.stages[run.stageIndex].zEnd) {
-      run.stageIndex++;
-      weatherCheck = 6;
-      ctx.events.emit('checkpoint:reached', { index: run.stageIndex });
-      ctx.events.emit('run:stageEntered', { index: run.stageIndex, biome: plan.stages[run.stageIndex].biome });
-    }
+    // Together the first of the party moves it on for all, and the host says so: see `lead`.
+    if (ctx.coop) return;
+    while (run.stageIndex < plan.stages.length - 1 && p.z >= plan.stages[run.stageIndex].zEnd) nextStage(run);
     // The world normally follows the plan's weather by itself; this is only a safety net.
     if (weatherCheck > 0) {
       weatherCheck -= dt;
@@ -504,13 +614,24 @@ export function createGameplay(ctx: GameContext): GameplayApi {
     if (!summitSent && reached && guarded()) {
       if (now() >= shrineShutUntil) toast('toast.guarded', 5);
     }
-    else if (!summitSent && reached) {
-      summitSent = true;
-      run.distance = plan.length;
-      shieldUntil = Infinity;
-      setLantern(false);
-      ctx.events.emit('run:summit', {});
-    }
+    else if (reached) arrive();
+  };
+
+  /** A teammate got this hero back on their feet. */
+  const helpedUp = (coop: CoopRun) => {
+    if (!run || !run.down) return;
+    run.down = false;
+    cause = undefined;
+    const v = ctx.vitals;
+    v.health = v.maxHealth * coop.revived.health;
+    v.warmth = Math.max(v.warmth, v.maxWarmth * coop.revived.warmth);
+    v.stamina = v.maxStamina;
+    freezeDebt = drownDebt = 0;
+    shieldUntil = now() + coop.revived.shield;
+    const p = ctx.player.position;
+    if (ctx.world.waterDepthAt(p.x, p.z) > 0.6) p.copy(safe);
+    ctx.player.revive();
+    ctx.events.emit('run:revived', {});
   };
 
   // ------------------------------------------------------------- API
@@ -544,6 +665,9 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       shrineShutUntil = 0;
       thrill?.begin();
       summitSent = false;
+      reach = 0;
+      summit.reset();
+      known.clear();
       ropeUsed = false;
       coldWarned = false;
       mercyUntil = shieldUntil = flareReady = teaReady = toastQuiet = 0;
@@ -593,6 +717,8 @@ export function createGameplay(ctx: GameContext): GameplayApi {
           break;
         }
       }
+      parts = layoutParts(layout);
+      if (ctx.coop) layout.encounters = growPacks(layout.encounters, plan.seed, (n) => ctx.coop!.packSize(n));
       fires.length = 0;
       ctx.world.features.forEach((f, index) => {
         if (f.kind === 'campfire' || f.kind === 'shrine') fires.push({ index, x: f.position.x, z: f.position.z, radius: f.radius });
@@ -621,7 +747,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       v.health = Math.min(v.maxHealth, v.health + amount * perk.healing);
       if (v.health > before) ctx.events.emit('player:healed', { amount: v.health - before });
     },
-    canRevive: () => run !== null && run.down && run.revivesUsed < 1,
+    canRevive: () => !ctx.coop && run !== null && run.down && run.revivesUsed < 1,
     revive() {
       if (!run || !api.canRevive()) return;
       run.down = false;
@@ -638,6 +764,37 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       if (ctx.world.waterDepthAt(p.x, p.z) > 0.6) p.copy(safe);
       ctx.creatures.scare(p, 25, 6);
       ctx.events.emit('run:revived', {});
+    },
+    layoutParts: () => parts,
+    partySummit: arrive,
+    receive(event) {
+      const { coop } = ctx;
+      if (!coop || !run) return;
+      const late = (time: number) => Math.max(0, (coop.party.time - time) / 1000);
+      switch (event.type) {
+        case 'hazard':
+          // One that was over before this player came back stays quiet.
+          if (!event.replay) hazards?.spring(event.data.hazardId, event.data.x, event.data.z, late(event.data.time));
+          break;
+        case 'setPiece':
+          if (event.replay) pieces?.skip(event.data.index);
+          else pieces?.spring(event.data.index, event.data.x, event.data.z, late(event.data.time));
+          break;
+        case 'weather':
+          ctx.world.setWeather(event.data.kind, event.data.intensity);
+          break;
+        case 'stage':
+          while (run.stageIndex < Math.min(event.data.index, run.plan.stages.length - 1)) nextStage(run);
+          break;
+        case 'flare': {
+          const { x, z } = event.data;
+          tools?.igniteFlare(new THREE.Vector3(x, ctx.world.heightAt(x, z), z));
+          break;
+        }
+        case 'revived':
+          if (event.data.slot === coop.self) helpedUp(coop);
+          break;
+      }
     },
     finalizeRun(outcome) {
       if (!run) return emptyResult(outcome, ctx.save.data.selectedCharacter);
@@ -665,7 +822,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       hazards = new HazardField(hazardWorld);
       thrill = new Thrill(ctx, {
         get playing() {
-          return run !== null && !run.down && ctx.flow.state === 'run';
+          return run !== null && !run.down && onTheMountain(ctx) && !waiting();
         },
         giveStamina(amount) {
           ctx.vitals.stamina = Math.min(ctx.vitals.maxStamina, ctx.vitals.stamina + amount);
@@ -721,9 +878,12 @@ export function createGameplay(ctx: GameContext): GameplayApi {
         bestiary.push(kind);
         ctx.save.commit();
       });
-      events.on('creature:died', ({ kind, position }) => {
+      events.on('creature:died', ({ kind, position, by }) => {
         if (!run) return;
-        run.kills++;
+        const { coop } = ctx;
+        // The kill belongs to whoever struck last; its stones to everyone who is near.
+        if (!coop || by === coop.self) run.kills++;
+        if (coop && Math.hypot(position.x - ctx.player.position.x, position.z - ctx.player.position.z) > SHARE_METRES) return;
         const boss = kind === 'yeti' && layout?.encounters.some((e) => e.boss && Math.abs(e.z - position.z) < 60) === true;
         const value = boss ? BOSS_STONES : CREATURE_STONES[kind];
         if (!items?.drop(position, value)) run.stones += Math.floor(value * effects.stoneBonus);
@@ -755,7 +915,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       }
     },
     update(dt) {
-      const playing = run !== null && !run.down && ctx.flow.state === 'run';
+      const playing = run !== null && !run.down && onTheMountain(ctx) && !waiting();
       if (thrill) {
         thrill.danger = Math.max(pieces?.danger ?? 0, playing ? bossNear() : 0);
         thrill.show(playing);
@@ -768,8 +928,12 @@ export function createGameplay(ctx: GameContext): GameplayApi {
         updateProgress(dt);
         updateVitals(dt);
         updateSafeGround(dt);
-        spawner.update(dt);
+        if (!ctx.coop) spawner.update(dt);
       }
+      // The host leads the party even while lying in the snow.
+      const { coop } = ctx;
+      if (coop?.live && run?.down) run.elapsed += dt;
+      if (coop?.host && coop.live && run) lead(dt, coop);
       // Rocks keep rolling and items keep turning while the hero is down.
       hazards?.update(dt);
       pieces?.update(dt);

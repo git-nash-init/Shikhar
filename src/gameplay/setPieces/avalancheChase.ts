@@ -95,10 +95,9 @@ export class AvalancheChase extends SetPiece {
   }
 
   start(): void {
-    const hero = this.ctx.player.position;
-    this.originZ = hero.z;
+    this.originZ = this.origin.z;
     this.snow.visible = this.powder.visible = this.debris.visible = this.beacon.visible = true;
-    const z = hero.z - AVALANCHE.behind;
+    const z = this.originZ - AVALANCHE.behind;
     const target = new THREE.Vector3(this.centre(z), this.ground(this.centre(z), z) + 5, z);
     this.ctx.events.emit('hazard:triggered', { kind: 'avalanche', position: target.clone() });
     this.ctx.events.emit('thrill:cinematic', { kind: 'setPiece', target, seconds: AVALANCHE.look });

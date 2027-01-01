@@ -276,6 +276,8 @@ export type PartyNotice =
 /** Everything the game does with a running party. */
 export interface PartyApi {
   readonly state: PartyState;
+  /** It is over for this player; nothing more will come of it. */
+  readonly closed: boolean;
   readonly stats: NetStats;
   /** Milliseconds on the clock all players share. Event times are on it. */
   readonly time: number;
@@ -417,7 +419,8 @@ export interface NetApi {
   readonly social: SocialApi;
   onParty(handler: (party: PartyApi | null) => void): () => void;
 
-  host(opts: { mode: ConnectMode; name: string; climber: CharacterId; routeId: RouteId }): Promise<PartyApi>;
+  /** `code`: dev mode only, a room agreed beforehand. */
+  host(opts: { mode: ConnectMode; name: string; climber: CharacterId; routeId: RouteId; code?: string }): Promise<PartyApi>;
   join(code: string, opts: { mode?: 'online' | 'dev'; name: string; climber: CharacterId }): Promise<PartyApi>;
   /** Local mode, host: one invite per guest. */
   createLocalInvite(): Promise<LocalInvite>;

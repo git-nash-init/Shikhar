@@ -1,12 +1,25 @@
 import * as THREE from 'three';
 import { Rng } from '../../core/rng';
-import type { DamageSource, GameContext, ParticleKind } from '../../core/types';
+import type { DamageSource, GameContext, ParticleKind, SetPieceKind, WeatherKind } from '../../core/types';
 import type { HazardField } from '../hazards';
 import type { HazardWorld } from '../hazards/hazard';
 import type { SetPiecePlan } from './plan';
 
+/** Playing together: what the set pieces need to know of the party. */
+export interface PieceParty {
+  /** This machine decides when one begins. */
+  readonly host: boolean;
+  /** Everyone who is on their feet, the own hero included. */
+  standing(): readonly { readonly x: number; readonly z: number }[];
+  /** Tells the others. */
+  started(index: number, kind: SetPieceKind, x: number, z: number): void;
+  ended(index: number, survived: boolean): void;
+  sky(kind: WeatherKind, intensity: number): void;
+}
+
 export interface PieceWorld extends HazardWorld {
   readonly hazards: HazardField | null;
+  readonly party?: PieceParty | null;
 }
 
 /** One set piece on the map: built with the run, shown when the hero comes near, hidden when it is over. */
@@ -33,7 +46,15 @@ export abstract class SetPiece {
   protected readonly p = new THREE.Vector3();
   protected readonly s = new THREE.Vector3();
 
-  constructor(protected readonly world: PieceWorld, readonly plan: SetPiecePlan) {
+  /** Where the hero was who set it off. Alone that is the own hero; together it is the same spot for everyone. */
+  readonly origin = new THREE.Vector3();
+  /** Playing together: it began too far from the own hero to be fair to them. They watch. */
+  watching = false;
+  protected readonly world: PieceWorld;
+
+  constructor(world: PieceWorld, readonly plan: SetPiecePlan) {
+    const watching = () => this.watching;
+    this.world = Object.create(world, { heroActive: { get: () => world.heroActive && !watching() } }) as PieceWorld;
     this.ctx = world.ctx;
     this.low = world.ctx.render.tier === 'low';
     this.rng = new Rng(plan.seed);
@@ -71,6 +92,18 @@ export abstract class SetPiece {
     mesh.frustumCulled = false;
     this.group.add(mesh);
     return mesh;
+  }
+
+  /** On a guest's machine the creatures of a set piece come from the host. */
+  protected get guest(): boolean {
+    return this.world.party?.host === false;
+  }
+
+  /** The sky is the same for everyone, so only the host changes it. */
+  protected sky(kind: WeatherKind, intensity: number): void {
+    if (this.guest) return;
+    this.ctx.world.setWeather(kind, intensity);
+    this.world.party?.sky(kind, intensity);
   }
 
   protected ground(x: number, z: number): number {

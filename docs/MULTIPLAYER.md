@@ -214,6 +214,51 @@ if it lasts, their run ends with what they earned. The Pro plan ($25 a month) al
 
 ## 6. Integration, module by module
 
+### State of things
+
+The simulation half is done and lives in `src/coop/` (session, teammates' signs), `src/creatures/mirror.ts` (creatures on a guest), `src/gameplay/party.ts` (stages, summit, packs) and `src/player/remoteHero.ts`. The menus are not.
+
+- [x] `core`: `ctx.net`, `ctx.coop`, `flow.startCoopRun`, `flow.endCoopRun`, `flow.lastCoop`; no pause, hit-stop or slow motion in a shared run; everything loaded with `import()` only
+- [x] `player`: teammates with their own climber, all animations, name and arrow above them
+- [x] `gameplay`: down and helped up, stages, summit, all down, packs and health by party size, flares, relics, stones for everyone near
+- [x] `creatures`: targets among all heroes, stable ids, strikes, blows, boulders, boss; guests draw and simulate nothing
+- [x] obstacles that move for everyone (rockfall, avalanche, covered crevasse) and the set pieces, by event
+- [x] map: teammates; colour per slot in `SLOT_COLOURS` (`src/coop/types.ts`)
+- [x] pings and emotes in the 3D scene (the *buttons* for them are missing)
+- [ ] `ui`: everything in the table below, and a HUD with the teammates' health. Results show each player's own run; the party's tally is in `flow.lastCoop.members`
+- [ ] `audio`: sounds for joining, countdown, ping, emote, invitation. Teammates' steps and blows are heard
+- [ ] coming back after the game was closed (`net.rejoin()`): built, not yet tried in a browser
+- [ ] the dog runs only with the host and guests do not see it. Thin ice, icicles, planks, spikes and rivers are each player's own, and so is the falling bridge
+
+**Without menus**, in two windows *side by side* of one browser (a window in the background gets no frames and stands still):
+
+```
+?coop=host&room=TEST01            &party=3 waits for three players, &autostart=route1&seed=7 choose the run
+?coop=join&room=TEST01
+```
+
+Both words are needed, the room must be six capitals or digits, and nothing in the game links there. Nothing leaves the computer.
+
+**What the menus have to call.** The run starts and ends by itself: as soon as a party says `loading`, the game builds the mountain, and when it ends the results appear.
+
+```ts
+const net = await ctx.openNet();                     // loads the network code; the same object every time
+const party = await net.host({ mode: 'online', name, climber, routeId: 'route1' });   // or net.join(code, { ... })
+party.onChange((state) => drawLobby(state.members, state.secondsLeft));
+party.setReady(true);                                // guests
+party.setRoute('route2', {});                        // host
+party.start();                                       // host: countdown, then the run begins on every device
+// after the results
+ctx.flow.retry();                                    // host: everyone back to the lobby. Guest: back to camp, still in the party
+party.leave();                                       // or this, to part
+// for the wheel of pings and emotes, during a run
+ctx.coop?.party.send('emote', { kind: 'wave' });     // others see it; `CoopSession.ping()` also marks the place for oneself
+```
+
+While a run goes on `ctx.coop` is set: `ctx.coop.heroes` (name, colour, position, down), `ctx.coop.party.heroes` (health, warmth, `reviveProgress`), `ctx.coop.party.ownRevive`. If the HUD draws the names itself, set `Signs.names = false`.
+
+What follows is the plan this was built from. It still describes the rules.
+
 ### First: load it only when needed
 
 The network code is about 30 KB (compressed), so load it when the player first opens Play with friends, follows an invite link, or has an identity already:
@@ -370,9 +415,11 @@ address**: the web version can serve as the latter if the policy says how.
 | `npm test` (`tests/net/`, 119 tests) | Encoding and 40,000 hostile inputs; lobby, helping, smoothing; whole runs with 2 and 4 players at 0, 80 and 250 ms with jitter, 5% loss and doubled packets; dropping, rejoining, restarts, the host's loss; relay limits; friends |
 | `node scripts/net-test.mjs` | Two real browser pages over real WebRTC, by room code and by the two local texts (`--slow`: the answer is scanned 40 s later). No special browser flags |
 | the same with `--no-network` | A real browser without any network address: falls back to the relay; local mode says why it cannot work |
+| `node scripts/coop-test.mjs` (`--players 4` measures traffic and cost) | The whole game in two or four pages: same mountain and creatures, blows, kills, falling and helping up, rockfall, stampede, yeti, all down, summit, back to the lobby |
+| `tests/coop/` | The same rules with two games and the loopback transport, without pictures |
 | `bash supabase/tests/run.sh` | The database rules: 49 checks as strangers, friends and blocked players |
 
 The third needs Linux and root: `unshare -n sh -c '<bring up lo>; node scripts/net-test.mjs --no-network'`.
 
 **Not proven:** anything on real phones or real mobile networks; how often Indian carriers allow a direct connection; every "unsure" in the local table; scanning with a real camera in the WebView; the real Supabase service (section 5 D);
-that Android WebView, Chrome, Firefox and Safari build the same mountain from the same seed (the hash will tell); and the integration itself.
+that Android WebView, Chrome, Firefox and Safari build the same mountain from the same seed (the hash will tell).

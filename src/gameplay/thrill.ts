@@ -87,7 +87,8 @@ export class Thrill {
     events.on('creature:hit', ({ kind }) => {
       if (this.blow && HEAVY.includes(kind)) this.blow.heavy = true;
     });
-    events.on('creature:died', ({ kind, position }) => {
+    events.on('creature:died', ({ kind, position, by }) => {
+      if (ctx.coop && by !== ctx.coop.self) return;
       if (this.blow) this.blow.kill = true;
       this.onDeath(kind, position);
     });

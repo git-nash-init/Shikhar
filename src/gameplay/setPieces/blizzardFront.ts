@@ -73,15 +73,15 @@ export class BlizzardFront extends SetPiece {
     // The sky closes in before the front is there.
     if (!this.brewing && this.time === 0 && this.ctx.player.position.z > this.plan.z - 34 && this.ctx.gameplay.run) {
       this.brewing = true;
-      this.ctx.world.setWeather('snow', 0.85);
+      this.sky('snow', 0.85);
     }
     for (const r of this.rocks) this.solid(r.x, r.z, r.r * 0.85 + 0.4);
   }
 
   start(): void {
-    this.frontZ = this.ctx.player.position.z + BLIZZARD.ahead;
+    this.frontZ = this.origin.z + BLIZZARD.ahead;
     this.wall.visible = true;
-    this.ctx.world.setWeather('blizzard', 0.95);
+    this.sky('blizzard', 0.95);
     this.ctx.render.addCameraShake(0.3);
   }
 
@@ -122,7 +122,7 @@ export class BlizzardFront extends SetPiece {
     if (!this.inside && this.frontZ < hero.z) {
       this.inside = true;
       this.ctx.render.addCameraShake(0.5);
-      const hunters = hunterCount(this.plan.difficulty);
+      const hunters = this.guest ? 0 : hunterCount(this.plan.difficulty);
       for (let i = 0; i < hunters; i++) {
         const z = hero.z + 17 + i * 5;
         const spot = settle(this.ctx.world, this.centre(z) + (i % 2 ? 9 : -9), z, 0.7);
@@ -154,6 +154,6 @@ export class BlizzardFront extends SetPiece {
     const { run } = this.ctx.gameplay;
     if (!run) return;
     const { weather } = run.plan.stages[run.stageIndex];
-    this.ctx.world.setWeather(weather, weather === 'clear' ? 0.25 : 0.55);
+    this.sky(weather, weather === 'clear' ? 0.25 : 0.55);
   }
 }

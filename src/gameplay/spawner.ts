@@ -61,9 +61,10 @@ export class Spawner {
     this.next = 0;
   }
 
-  update(dt: number): void {
+  /** Playing together, `front` is the first hero on their feet and `rear` the last of all. */
+  update(dt: number, front = this.ctx.player.position.z, rear = front): void {
     const { ctx } = this;
-    const heroZ = ctx.player.position.z;
+    const heroZ = front;
     this.tidy -= dt;
     if (this.tidy <= 0) {
       this.tidy = 1.5;
@@ -72,7 +73,7 @@ export class Spawner {
       if (alive.length > 0) {
         let behind = true;
         for (const creature of alive) {
-          if (creature.position.z > heroZ - (creature.alerted ? FORGET_BEHIND : FORGET_UNAWARE)) behind = false;
+          if (creature.position.z > rear - (creature.alerted ? FORGET_BEHIND : FORGET_UNAWARE)) behind = false;
         }
         if (behind) ctx.creatures.clear();
       }
