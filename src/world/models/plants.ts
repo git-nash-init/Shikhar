@@ -146,13 +146,13 @@ export interface ConiferShape {
   tiered: boolean;
 }
 
-export const SPRUCE: ConiferShape = { height: 15, reach: 3.0, trunk: 0.27, cell: 'spruceBough', far: 'spruceFar', wide: 0.56, base: 0.1, tiered: false };
-export const DEODAR: ConiferShape = { height: 13.5, reach: 3.9, trunk: 0.33, cell: 'deodarBough', far: 'deodarFar', wide: 0.78, base: 0.14, tiered: true };
+export const SPRUCE: ConiferShape = { height: 15, reach: 3.0, trunk: 0.27, cell: 'spruceBough', far: 'spruceFar', wide: 0.7, base: 0.055, tiered: false };
+export const DEODAR: ConiferShape = { height: 13.5, reach: 3.9, trunk: 0.33, cell: 'deodarBough', far: 'deodarFar', wide: 0.92, base: 0.085, tiered: true };
 
 /** Bark parts of a near conifer: trunk and dead wood. */
 export function coniferTrunk(shape: ConiferShape, seed: number): MeshBuilder {
   const mb = new MeshBuilder(BARK_GAIN).paint(0xb9a898);
-  const centre = trunk(mb, shape.height * 0.98, shape.trunk * 0.86, 8, 7, 0.16, seed);
+  const centre = trunk(mb, shape.height * 0.98, shape.trunk * 0.86, 8, 7, 0.16, seed, undefined, 0.72);
   mb.paint(0x8f8478);
   stubs(mb, new Rng(seed + 5), centre, 0.7, shape.height * (shape.base + 0.06), 9, shape.reach * 0.32);
   return mb;
@@ -185,7 +185,7 @@ export function coniferCrown(shape: ConiferShape, seed: number, count: number, s
     });
   }
   // A dark heart: the whole tree in outline, hiding the trunk behind far boughs.
-  mb.append(crossed(shape.far, H * 0.96, reach * 1.45, 3).shaded(count > 40 ? 0.42 : 0.62), 0, 0, 0);
+  mb.append(crossed(shape.far, H * 0.96, reach * 1.6, 3).shaded(count > 40 ? 0.3 : 0.46), 0, 0, 0);
   // The leader: two crossed upright sprays.
   mb.paint(0xffffff);
   const c = centre(H * 0.9);
@@ -452,8 +452,13 @@ export function stump(seed: number): MeshBuilder {
   return mb;
 }
 
-/** Ground cover: `planes` crossed cards leaning out from the middle. Unit width, `height` tall. */
-export function tuft(cell: Cell, height: number, width: number, planes: number, lean = 0.12): MeshBuilder {
+/** Height, left and right edge of what is painted in the cells of grasses and flowers. */
+const TUFT_OUTLINE = [[0, 0.12, 0.86], [0.4, -0.02, 1.02], [0.95, 0.16, 0.88]] as const;
+
+/** Ground cover: `planes` crossed cards leaning out from the middle, one metre wide and tall, showing a whole picture. */
+export function tuft(planes: number, lean = 0.2): MeshBuilder {
+  const height = 1;
+  const width = 1;
   const mb = new MeshBuilder();
   for (let k = 0; k < planes; k++) {
     const a = (k / planes) * Math.PI + 0.2;
@@ -464,12 +469,23 @@ export function tuft(cell: Cell, height: number, width: number, planes: number, 
     const lx = ox * (1 + lean * 12);
     const lz = oz * (1 + lean * 12);
     const up: P3 = unit(ox * 0.8, 1, oz * 0.8);
-    mb.card(
-      [[ox - sx, -0.04, oz - sz], [ox + sx, -0.04, oz + sz], [lx + sx, height, lz + sz], [lx - sx, height, lz - sz]],
-      [up, up, up, up],
-      [cellUv(cell, 0, 0), cellUv(cell, 1, 0), cellUv(cell, 1, 1), cellUv(cell, 0, 1)],
-      [0.72, 0.72, 1.12, 1.12],
-    );
+    // The pictures leave the corners of their cell empty: a card cut to them costs a fifth less to fill.
+    const at = (across: number, v: number): P3 => {
+      const e = across * 2 - 1;
+      return [ox + (lx - ox) * v + sx * e, -0.04 + (height + 0.04) * v, oz + (lz - oz) * v + sz * e];
+    };
+    // Dark where the blades crowd together at the root, so a clump sits in the ground.
+    const shade = (v: number) => 0.55 + 0.51 * v;
+    for (let b = 0; b + 1 < TUFT_OUTLINE.length; b++) {
+      const [v0, l0, r0] = TUFT_OUTLINE[b];
+      const [v1, l1, r1] = TUFT_OUTLINE[b + 1];
+      mb.card(
+        [at(l0, v0), at(r0, v0), at(r1, v1), at(l1, v1)],
+        [up, up, up, up],
+        [[Math.max(0, l0), v0], [Math.min(1, r0), v0], [Math.min(1, r1), v1], [Math.max(0, l1), v1]],
+        [shade(v0), shade(v0), shade(v1), shade(v1)],
+      );
+    }
   }
   return mb;
 }

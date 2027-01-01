@@ -17,6 +17,22 @@ export type P2 = readonly [number, number];
 export const WOOD_GAIN: P3 = [2.2, 2.2, 2.2];
 export const BARK_GAIN: P3 = [2.3, 2.3, 2.3];
 
+/**
+ * How finely round things are cut: 1 as designed, less on weaker phones. Only
+ * triangles change, never sizes or random numbers, so nothing a player can
+ * touch depends on it. Set before models are built. `rocks` is how many steps
+ * of detail stones lose that are part of something built.
+ */
+export const roundness = { value: 1, rocks: 0 };
+
+export const TOP = 1;
+export const LEFT = 2;
+export const RIGHT = 4;
+
+const sidesOf = (sides: number, radius: number): number =>
+  roundness.value >= 1 ? sides : Math.min(sides, Math.max(radius < 0.045 ? 3 : radius < 0.09 ? 4 : 6, Math.round(sides * roundness.value)));
+const stepsOf = (steps: number): number => (roundness.value >= 1 ? steps : Math.min(steps, Math.max(2, Math.round(steps * roundness.value))));
+
 export class MeshBuilder {
   readonly matrix = new THREE.Matrix4();
   private position: number[] = [];
@@ -98,8 +114,11 @@ export class MeshBuilder {
     return this.tri(a, b, c).tri(a, c, d);
   }
 
-  /** Box centred on x/z and standing on y. `skew` jitters the corners for worn blocks. */
-  box(x: number, y: number, z: number, sx: number, sy: number, sz: number, rng?: Rng, skew = 0, bottom = false): this {
+  /**
+   * Box centred on x/z and standing on y. `skew` jitters the corners for worn blocks.
+   * `hidden` leaves out faces nobody can see: TOP, LEFT (-x) and RIGHT (+x) added up.
+   */
+  box(x: number, y: number, z: number, sx: number, sy: number, sz: number, rng?: Rng, skew = 0, bottom = false, hidden = 0): this {
     const j = () => (rng ? rng.range(-skew, skew) : 0);
     const v: P3[] = [];
     for (let i = 0; i < 8; i++) {
@@ -119,17 +138,18 @@ export class MeshBuilder {
       const n = (q: number): P3 => [nx + (nx ? 0 : (q & 1 ? soft : -soft)), ny + (ny ? 0 : (q & 2 ? soft : -soft)), nz + (nz ? 0 : (q & 4 ? soft : -soft))];
       this.tri(v[i], v[k], v[l], n(i), n(k), n(l)).tri(v[i], v[l], v[m], n(i), n(l), n(m));
     };
-    face(2, 6, 7, 3, 0, 1, 0);
+    if (!(hidden & TOP)) face(2, 6, 7, 3, 0, 1, 0);
     face(4, 5, 7, 6, 0, 0, 1);
     face(1, 0, 2, 3, 0, 0, -1);
-    face(5, 1, 3, 7, 1, 0, 0);
-    face(0, 4, 6, 2, -1, 0, 0);
+    if (!(hidden & RIGHT)) face(5, 1, 3, 7, 1, 0, 0);
+    if (!(hidden & LEFT)) face(0, 4, 6, 2, -1, 0, 0);
     if (bottom) this.quad(v[0], v[1], v[5], v[4]);
     return this;
   }
 
   /** Smooth tapered tube between two points. */
   tube(a: P3, b: P3, ra: number, rb: number, sides: number, cap = false): this {
+    sides = sidesOf(sides, Math.max(ra, rb));
     const axis = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
     const u = new THREE.Vector3(Math.abs(axis.y) > 0.9 ? 1 : 0, Math.abs(axis.y) > 0.9 ? 0 : 1, 0).cross(axis).normalize();
     const v = new THREE.Vector3().crossVectors(axis, u);
@@ -154,6 +174,7 @@ export class MeshBuilder {
 
   /** Solid of revolution around Y from [radius, y] pairs listed bottom to top. */
   lathe(profile: readonly P2[], sides: number, smooth = true): this {
+    if (smooth) sides = sidesOf(sides, 1);
     for (let i = 0; i + 1 < profile.length; i++) {
       const [r0, y0] = profile[i];
       const [r1, y1] = profile[i + 1];
@@ -203,6 +224,8 @@ export class MeshBuilder {
 
   /** Smooth sheet over a grid of points; `shade` tints each one. Normals point along (row direction) x (column direction). */
   patch(cols: number, rows: number, point: (s: number, t: number) => P3, shade?: (s: number, t: number) => number): this {
+    cols = stepsOf(cols);
+    rows = stepsOf(rows);
     const position: number[] = [];
     const normal: number[] = [];
     const color: number[] = [];
@@ -239,9 +262,20 @@ export class MeshBuilder {
     return this.mesh(flat(p), flat(n), [0, 1, 2, 0, 2, 3], shade.flatMap((k) => [k, k, k]), t.flatMap((q) => [q[0], q[1]]));
   }
 
+  /** Multiplies every colour so far by what `shade` puts into `out` for a height and how far the surface faces up. */
+  recolor(shade: (x: number, y: number, z: number, up: number, out: [number, number, number]) => void): this {
+    const { position: p, normal: n, color: c } = this;
+    const out: [number, number, number] = [1, 1, 1];
+    for (let i = 0; i < p.length; i += 3) {
+      shade(p[i], p[i + 1], p[i + 2], n[i + 1], out);
+      for (let k = 0; k < 3; k++) c[i + k] *= out[k];
+    }
+    return this;
+  }
+
   /** Weathered rock: see `rockForm`. Radius about 1 before the current matrix. */
   rock(seed: number, detail: number, cuts = 9, rough = 0.28, squash = 0.75, options: RockOptions = {}): this {
-    const form = rockForm(seed, detail, { cuts, rough, squash, ...options });
+    const form = rockForm(seed, Math.max(Math.min(detail, 1), detail - roundness.rocks), { cuts, rough, squash, ...options });
     return this.mesh(form.position, form.normal, form.index, form.color);
   }
 
@@ -265,6 +299,26 @@ export class MeshBuilder {
     for (const v of other.color) this.color.push(v);
     for (const v of other.uv) this.uv.push(v);
     return this;
+  }
+
+  /** Copies another builder's triangles in through a rigid placement. */
+  absorb(other: MeshBuilder, placement: THREE.Matrix4): this {
+    const base = this.position.length / 3;
+    NORMAL_MATRIX.getNormalMatrix(placement);
+    for (const i of other.index) this.index.push(base + i);
+    for (let i = 0; i < other.position.length; i += 3) {
+      A.fromArray(other.position, i).applyMatrix4(placement);
+      N.fromArray(other.normal, i).applyMatrix3(NORMAL_MATRIX);
+      this.position.push(A.x, A.y, A.z);
+      this.normal.push(N.x, N.y, N.z);
+    }
+    for (const v of other.color) this.color.push(v);
+    for (const v of other.uv) this.uv.push(v);
+    return this;
+  }
+
+  get triangles(): number {
+    return this.index.length / 3;
   }
 
   build(): THREE.BufferGeometry {

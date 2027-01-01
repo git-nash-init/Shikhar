@@ -62,8 +62,8 @@ export class Rockfall extends Hazard {
     if (this.phase === 'spent') return;
     const hero = this.ctx.player.position;
     if (this.phase === 'idle') {
-      // Early enough that someone walking arrives with the rocks and someone alert does not.
-      if (!this.world.heroActive || this.place.z - hero.z > 15 * ((1.15 + (2.1 * this.reach) / 23 / this.haste) / 3.25) || this.place.z - hero.z < -4 || Math.abs(hero.x - this.position.x) > 22) return;
+      // Early enough that someone running arrives with the rocks and someone alert does not.
+      if (!this.world.heroActive || this.place.z - hero.z > 20 * ((1.15 + (2.1 * this.reach) / 23 / this.haste) / 3.25) || this.place.z - hero.z < -4 || Math.abs(hero.x - this.position.x) > 22) return;
       this.warn(this.from.set(this.source.x, this.source.y, this.source.z));
       const { side } = this.place;
       for (let i = 0; i < this.boulders.length; i++) {
@@ -77,9 +77,9 @@ export class Rockfall extends Hazard {
         const mark = this.position.x + this.rng.range(-3, 3);
         const travel = Math.abs(b.x - mark) / Math.abs(b.vx);
         if (i < 2) {
-          // The first two are aimed at where a steady walker will be when they cross.
+          // The first two are aimed at where a steady runner will be when they cross.
           const meet = clamp(hero.z + this.ctx.player.velocity.z * (b.start + travel) + this.rng.range(-0.6, 0.6), this.place.z - 7, this.place.z + 7);
-          b.vz = clamp((meet - b.z) / travel, -4, 4);
+          b.vz = clamp((meet - b.z) / travel, -5.3, 5.3);
         }
         const z = b.z + b.vz * travel;
         this.world.marks.add(mark, this.ground(mark, z), z, b.r + 0.9, b.start + travel);
@@ -167,8 +167,8 @@ export class Rockfall extends Hazard {
 
 /** A marked stretch of slope. Snow lets go above it and sweeps across; boulders give shelter. */
 export class Avalanche extends Hazard {
-  private static readonly WARNING = 2.6;
-  private static readonly SPEED = 15;
+  private static readonly WARNING = 2.4;
+  private static readonly SPEED = 16;
   private static readonly START = 34;
   private readonly snow: THREE.InstancedMesh;
   private readonly count: number;
@@ -260,7 +260,7 @@ export class Avalanche extends Hazard {
     }
     if (this.phase === 'spent') return;
     if (this.phase === 'idle') {
-      if (!this.world.heroActive || Math.abs(hero.z - this.place.z) > this.place.size - 8 || Math.abs(hero.x - this.position.x) > 20) return;
+      if (!this.world.heroActive || Math.abs(hero.z - this.place.z) > this.place.size - 5 || Math.abs(hero.x - this.position.x) > 20) return;
       this.warn(this.p.set(this.position.x + this.place.side * Avalanche.START, this.position.y + 12, this.position.z));
       this.snow.visible = true;
       this.powder.visible = true;
@@ -445,8 +445,8 @@ export class Icicles extends Hazard {
     this.gap -= dt;
     const active = this.world.heroActive;
     // Aims where the hero will be, so a steady runner has to react to the shiver.
-    const aimX = hero.x + clamp(velocity.x, -8, 8) * Icicles.SHIVER;
-    const aimZ = hero.z + clamp(velocity.z, -8, 8) * Icicles.SHIVER;
+    const aimX = hero.x + clamp(velocity.x, -9, 9) * Icicles.SHIVER;
+    const aimZ = hero.z + clamp(velocity.z, -9, 9) * Icicles.SHIVER;
     let changed = false;
     let hanging = 0;
     for (let i = 0; i < this.ice.length; i++) {

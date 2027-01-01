@@ -11,7 +11,7 @@ const SIZE: Partial<Record<CreatureKind, readonly [number, number]>> = {
   bear: [0.95, 1.6],
   yak: [1, 1.8],
   guardian: [0.95, 2.6],
-  yeti: [1.15, 3],
+  yeti: [1.15, 3.4],
 };
 
 export interface Avoidance {

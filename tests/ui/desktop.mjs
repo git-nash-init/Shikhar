@@ -1,0 +1,58 @@
+// Mouse and keyboard, with the pointer really captured: node tests/ui/desktop.mjs
+import { createRequire } from 'node:module';
+import { createServer } from 'vite';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const server = await createServer({ server: { port: 5200 + Math.floor(Math.random() * 700), host: '127.0.0.1', hmr: false, watch: null }, logLevel: 'error' });
+await server.listen();
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const page = await (await browser.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
+page.setDefaultTimeout(240_000);
+let failed = 0;
+page.on('pageerror', (e) => { failed++; console.log('PAGE ERROR', e.message); });
+const check = (name, ok, extra = '') => { if (!ok) failed++; console.log(ok ? 'ok  ' : 'FAIL', name, extra); };
+const run = (js) => page.evaluate(`(() => { const c = window.__shikhar; ${js} })()`);
+const wait = (ms) => page.waitForTimeout(ms);
+const state = (s) => page.waitForFunction((v) => window.__shikhar.flow.state === v, s);
+await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?debug=1&mute=1&quality=low&seed=7&god=1&autostart=route1`);
+await page.waitForFunction(() => window.__shikhar?.flow?.state === 'run');
+// The picture is drawn in software here; the game itself runs at full speed without it.
+await run(`c.render.render = () => {}; window.states = []; c.events.on('state:changed', ({ to }) => window.states.push(to));`);
+await page.mouse.move(700, 300);
+await wait(300);
+check('moving the mouse brings the key hints', await run(`return document.querySelector('.sk').classList.contains('is-keys')`));
+const now = () => run(`return document.querySelector('.sk-coach-keys .is-now')?.textContent ?? null`);
+check('the controls card stands there', (await now())?.includes('Walk'), await now());
+check('and names what the mouse does', await run(`return document.querySelector('.sk-coach-keys').textContent.includes('Click, then move to look')`));
+await page.keyboard.down('KeyW'); await wait(1800); await page.keyboard.up('KeyW');
+await wait(300);
+check('walking is ticked off', (await now())?.includes('look'), await now());
+await page.mouse.click(700, 300);
+await page.waitForFunction(() => document.pointerLockElement !== null, null, { timeout: 5000 }).catch(() => {});
+check('a click captures the pointer', await run(`return document.pointerLockElement?.id === 'game'`));
+for (let i = 1; i <= 12; i++) { await page.mouse.move(700 + i * 20, 300); await wait(16); }
+await wait(400);
+check('looking around with the pointer captured is ticked off', (await now())?.includes('Sprint'), await now());
+const still = await run(`return [c.input.moveX, c.input.moveY]`);
+check('no joystick is left pushed', still[0] === 0 && still[1] === 0, still);
+// Losing the pointer is what Esc does in a browser. Then the Esc itself may or may not arrive.
+await run(`window.states.length = 0; document.exitPointerLock()`);
+await page.waitForFunction(() => document.pointerLockElement === null);
+await page.keyboard.press('Escape');
+await wait(900);
+check('Esc releases and pauses, once', (await run(`return window.states.join()`)) === 'paused', await run(`return window.states.join()`));
+check('the pause screen lists the keys', await run(`return document.querySelectorAll('.sk-key-list .sk-key').length === 10`));
+await page.locator('[data-action="settings"]').click({ force: true });
+await wait(400);
+await page.keyboard.press('Escape');
+await wait(500);
+check('Esc closes settings and stays paused', await run(`return !document.querySelector('.sk-settings') && c.flow.state === 'paused'`));
+await page.keyboard.press('Escape');
+await state('run');
+await wait(500);
+check('Esc resumes, once', (await run(`return window.states.join()`)) === 'paused,run', await run(`return window.states.join()`));
+await page.keyboard.press('Escape');
+await wait(700);
+check('Esc without a captured pointer pauses, once', (await run(`return window.states.join()`)) === 'paused,run,paused', await run(`return window.states.join()`));
+await browser.close(); await server.close();
+console.log(failed ? `${failed} FAILED` : 'all checks passed');
+process.exit(failed ? 1 : 0);

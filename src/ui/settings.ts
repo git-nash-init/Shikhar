@@ -1,22 +1,36 @@
 /** Settings, remove-ads and the small information panels. */
-import { detectTier } from '../core/quality';
+import { enterFullscreen, exitFullscreen, isFullscreen } from '../core/fullscreen';
 import type { PurchaseOutcome } from '../core/types';
 import type { Settings } from '../core/save';
 import { vista } from './art';
 import { h, iconEl } from './dom';
 import type { IconName } from './icons';
 import { dialog, type Kit, type Modals } from './kit';
+import { snapTo } from './logic';
+import { fullscreenOffered, watchFullscreen } from './screenmode';
 
 export class SettingsUi {
   /** Message key shown under the store buttons. */
   private storeMessage = '';
   private storeBusy = false;
+  /** The line under "Quality": it names the tier in use, which can change by itself. */
+  private qualityHint = h('small');
+  /** Slider changes waiting for the next frame. */
+  private pending: ((s: Settings) => void) | null = null;
 
   constructor(
     private kit: Kit,
     private modals: Modals,
     private toast: (key: string) => void,
   ) {}
+
+  /** The renderer moved to another tier, by hand or by itself. */
+  tierChanged(): void {
+    const { kit } = this;
+    const { quality } = kit.ctx.save.data.settings;
+    const tier = kit.t(`ui.set.${quality === 'auto' ? kit.ctx.render.tier : quality}`);
+    this.qualityHint.textContent = kit.t(quality === 'auto' ? 'ui.set.autoHint' : 'ui.set.fixedHint', { tier });
+  }
 
   openSettings(): void {
     this.storeMessage = '';
@@ -144,46 +158,70 @@ export class SettingsUi {
     options: [T, string][],
     current: T,
     pick: (value: T) => void,
-    hint?: string,
+    hint?: string | HTMLElement,
   ): HTMLElement {
     const isSwitch = options.length === 2 && typeof options[0][0] === 'boolean' && action !== 'sprintmode';
     const group = h('div', `sk-seg${isSwitch ? ' sk-switch' : ''}${isSwitch && current === true ? ' is-true' : ''}`);
     group.setAttribute('role', 'group');
     group.setAttribute('aria-label', label);
+    const buttons: [T, HTMLElement][] = [];
     for (const [value, text] of options) {
       const button = this.kit.button({
         action: `${action}-${value}`,
         label: text,
         onTap: () => {
           pick(value);
-          this.modals.refresh();
+          // Only this row changed, so only this row is touched.
+          for (const [v, b] of buttons) b.setAttribute('aria-pressed', String(v === value));
+          if (isSwitch) group.classList.toggle('is-true', value === true);
         },
       });
       button.setAttribute('aria-pressed', String(value === current));
+      buttons.push([value, button]);
       group.append(button);
     }
-    return h('div', 'sk-row', h('span', 'sk-row-label', label, hint ? h('small', '', hint) : null), group);
+    return h('div', 'sk-row', h('span', 'sk-row-label', label), group, typeof hint === 'string' ? h('small', '', hint) : hint);
   }
 
-  private slider(action: string, label: string, min: number, max: number, value: number, write: (s: Settings, v: number) => void): HTMLElement {
+  /** A slider that leans towards round values and applies at most once a frame. */
+  private slider(action: string, label: string, min: number, max: number, value: number, write: (s: Settings, v: number) => void, marks = [0, 0.25, 0.5, 0.75, 1]): HTMLElement {
     const input = h('input', 'sk-range');
     const paint = (v: number) => input.style.setProperty('--v', String((v - min) / (max - min)));
     paint(value);
+    let current = value;
     input.type = 'range';
     input.min = String(min);
     input.max = String(max);
-    input.step = '0.05';
+    input.step = '0.01';
     input.value = String(value);
     input.dataset.action = action;
     input.setAttribute('aria-label', label);
     const shown = h('output', 'sk-range-value', `${Math.round(value * 100)}%`);
     input.addEventListener('input', () => {
-      const next = Number(input.value);
+      const next = snapTo(Math.round(Number(input.value) * 20) / 20, marks, (max - min) * 0.03);
+      if (Math.abs(next - Number(input.value)) > 1e-6) input.value = String(next);
+      if (next === current) return;
+      current = next;
       paint(next);
       shown.textContent = `${Math.round(next * 100)}%`;
-      this.apply((s) => write(s, next));
+      this.kit.tick(marks.includes(next) ? 0.9 : 0.4);
+      if (this.pending === null) {
+        requestAnimationFrame(() => {
+          const change = this.pending;
+          this.pending = null;
+          if (change) this.apply(change);
+        });
+      }
+      this.pending = (s) => write(s, current);
     });
-    return h('div', 'sk-row', h('span', 'sk-row-label', label), h('div', 'sk-slider', input, shown));
+    const track = h('div', 'sk-range-wrap', input);
+    for (const mark of marks) {
+      if (mark <= min || mark >= max) continue;
+      const tick = h('i');
+      tick.style.setProperty('--at', String((mark - min) / (max - min)));
+      track.prepend(tick);
+    }
+    return h('div', 'sk-row', h('span', 'sk-row-label', label), h('div', 'sk-slider', track, shown));
   }
 
   private buildSettings(): HTMLElement {
@@ -195,7 +233,18 @@ export class SettingsUi {
       [false, t('ui.set.off')],
       [true, t('ui.set.on')],
     ];
-    const group = (icon: IconName, title: string, ...rows: HTMLElement[]) => h('section', 'sk-group', h('h3', '', iconEl(icon), title), ...rows);
+    const group = (icon: IconName, title: string, ...rows: (HTMLElement | null)[]) => h('section', 'sk-group', h('h3', '', iconEl(icon), title), ...rows);
+
+    this.qualityHint = h('small');
+    this.tierChanged();
+    let fullscreen: HTMLElement | null = null;
+    if (fullscreenOffered()) {
+      const row = this.segmented('fullscreen', t('ui.fullscreen'), onOff, isFullscreen(), (on) => void Promise.resolve(on ? enterFullscreen() : exitFullscreen()).then(show));
+      // The browser has the last word: it may refuse, and the player may leave with a gesture.
+      const show = () => row.querySelectorAll('button').forEach((button, i) => button.setAttribute('aria-pressed', String((i === 1) === isFullscreen())));
+      watchFullscreen(row, show);
+      fullscreen = row;
+    }
 
     const groups = h(
       'div',
@@ -215,7 +264,7 @@ export class SettingsUi {
         ),
       ),
       group(
-        'screen',
+        'chip',
         t('ui.set.display'),
         this.segmented(
           'quality',
@@ -229,9 +278,9 @@ export class SettingsUi {
           s.quality,
           (v) => {
             this.apply((st) => (st.quality = v as Settings['quality']));
-            // The shell only applies explicit tiers, so "auto" is applied here.
-            if (v === 'auto' && !ctx.debug.quality) ctx.render.setQuality(detectTier());
+            this.tierChanged();
           },
+          this.qualityHint,
         ),
         this.segmented(
           'fps',
@@ -243,6 +292,20 @@ export class SettingsUi {
           s.fpsCap >= 60 ? 60 : 30,
           (v) => this.apply((st) => (st.fpsCap = v)),
         ),
+        this.segmented(
+          'glassblur',
+          t('ui.set.blur'),
+          [
+            ['auto', t('ui.set.auto')],
+            ['on', t('ui.set.on')],
+            ['off', t('ui.set.off')],
+          ],
+          s.glassBlur,
+          (v) => this.apply((st) => (st.glassBlur = v as Settings['glassBlur'])),
+          t('ui.set.blurHint'),
+        ),
+        this.segmented('showperf', t('ui.set.perf'), onOff, s.showPerf, (v) => this.apply((st) => (st.showPerf = v))),
+        fullscreen,
       ),
       group(
         'sound',
@@ -260,7 +323,7 @@ export class SettingsUi {
       group(
         'pad',
         t('ui.set.controls'),
-        this.slider('sensitivity', t('ui.set.sensitivity'), 0.4, 2, s.sensitivity, (st, v) => (st.sensitivity = v)),
+        this.slider('sensitivity', t('ui.set.sensitivity'), 0.4, 2, s.sensitivity, (st, v) => (st.sensitivity = v), [0.5, 1, 1.5, 2]),
         this.segmented('invert', t('ui.set.invert'), onOff, s.invertY, (v) => this.apply((st) => (st.invertY = v))),
         this.segmented('lefthand', t('ui.set.lefthand'), onOff, s.leftHanded, (v) => this.apply((st) => (st.leftHanded = v))),
         this.segmented(

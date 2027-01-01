@@ -2,8 +2,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { ROUTES, STAGE_LENGTH } from '../../src/core/constants';
 import { TerrainField } from '../../src/world/terrain';
-import { buildIndices } from '../../src/world/ground';
-import { COLS, ROWS_PER_CHUNK } from '../../src/world/terrain';
+import { COARSEST, OPEN, buildLevel, columnsOf, vertexSet } from '../../src/world/groundLevels';
+import { COLS, HALF_COLS, ROWS_PER_CHUNK } from '../../src/world/terrain';
 import { LayoutBuilder, type Layout } from '../../src/world/layout';
 import { TILE, findOpenings, planTile } from '../../src/world/cover';
 import { COVER_KINDS } from '../../src/world/library';
@@ -92,10 +92,12 @@ describe('ground cover', () => {
         for (let o = 0; o < data.length; o += STRIDE) {
           const [kind, x, y, z] = data.subarray(o, o + 4);
           const u = Math.abs(x - field.pathCenterX(z));
-          if (!['pebbles', 'crust', 'chips', 'litter'].includes(COVER_KINDS[kind])) {
+          if (!['pebbles', 'crust', 'chips', 'litter', 'stone'].includes(COVER_KINDS[kind])) {
             plants++;
             if (u < 0.6) wrong.push(`on the trail at ${z}`);
           }
+          // Stones bedded in the trail must be too low to trip over: they have no collider.
+          if (COVER_KINDS[kind] === 'stone' && u < 0.9 && y + data[o + 6] - field.groundAt(x, z) > 0.12) wrong.push(`a loose stone on the trail at ${z}`);
           if (field.riverDistance(x, z) < 0.1) wrong.push(`in the river at ${z}`);
           if (Math.abs(y - field.groundAt(x, z)) > 0.2) wrong.push(`off the ground at ${z}`);
         }
@@ -195,22 +197,70 @@ describe('quality', () => {
 });
 
 describe('ground levels of detail', () => {
-  it('cover the chunk once and share every column along its edges', () => {
-    const grid = (ROWS_PER_CHUNK + 1) * COLS;
-    for (const { array } of buildIndices()) {
-      let area = 0;
-      const edges = [new Set<number>(), new Set<number>()];
-      for (let i = 0; i < array.length; i += 3) {
-        const t = [array[i], array[i + 1], array[i + 2]];
-        if (t.some((v) => v >= grid)) continue;
-        const [a, b, c] = t.map((v) => [v % COLS, Math.floor(v / COLS)]);
-        const twice = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]);
-        expect(twice).toBeGreaterThan(0);
-        area += twice / 2;
-        for (const [col, row] of [a, b, c]) if (row === 0 || row === ROWS_PER_CHUNK) edges[row ? 1 : 0].add(col);
-      }
-      expect(area).toBe(ROWS_PER_CHUNK * (COLS - 1));
-      expect(edges.map((e) => e.size)).toEqual([COLS, COLS]);
+  const grid = (ROWS_PER_CHUNK + 1) * COLS;
+  /** Triangles as [column, row] corners, without the skirts. */
+  const read = (finest: number, level: number, front: number, back: number) => {
+    const set = vertexSet(finest);
+    const where = new Map<number, [number, number]>();
+    for (let i = 0; i < grid; i++) if (set.slot[i] >= 0) where.set(set.slot[i], [i % COLS, Math.floor(i / COLS)]);
+    const list = buildLevel(set, level, front, back);
+    const out: [number, number][][] = [];
+    for (let i = 0; i < list.length; i += 3) {
+      if (Math.max(list[i], list[i + 1], list[i + 2]) >= set.count) throw new Error('beyond the vertices');
+      const t = [where.get(list[i]), where.get(list[i + 1]), where.get(list[i + 2])];
+      if (t.every((v) => v)) out.push(t as [number, number][]);
     }
+    return out;
+  };
+  const edge = (triangles: [number, number][][], row: number) => {
+    const out = new Set<number>();
+    for (const t of triangles) for (const [c, r] of t) if (r === row) out.add(c);
+    return [...out].sort((a, b) => a - b);
+  };
+
+  it('cover the chunk exactly once, facing up, whatever the neighbours', () => {
+    for (const finest of [0, 1]) for (let level = finest; level <= COARSEST; level++) {
+      for (const front of [OPEN, level, COARSEST]) for (const back of [OPEN, level, COARSEST]) {
+        let area = 0;
+        for (const [a, b, c] of read(finest, level, front, back)) {
+          const twice = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]);
+          if (twice <= 0) throw new Error(`level ${level} has a flipped or empty triangle`);
+          area += twice / 2;
+        }
+        const columns = columnsOf(level);
+        const wide = columns[columns.length - 1] - columns[0];
+        const rim = columnsOf(1)[0];
+        // The full table reaches further out than its neighbours: those corners taper.
+        const tapered = level === 0 ? [front, back].filter((o) => o !== OPEN && o !== 0).length * rim : 0;
+        expect(area).toBe(ROWS_PER_CHUNK * wide - tapered);
+      }
+    }
+  });
+
+  it('meet along the same columns at every pair of levels', () => {
+    for (const finest of [0, 1]) for (let a = finest; a <= COARSEST; a++) for (let b = finest; b <= COARSEST; b++) {
+      const near = edge(read(finest, a, OPEN, Math.max(a, b)), ROWS_PER_CHUNK);
+      const far = edge(read(finest, b, Math.max(a, b), OPEN), 0);
+      expect(near).toEqual(far);
+    }
+  });
+
+  it('are exact where the hero stands, and light', () => {
+    // Every cell near the trail is split exactly as `groundAt` splits it.
+    for (const [level, reach] of [[1, 44], [2, 24]] as const) {
+      const cells = read(1, level, level, level).filter((t) => t.every(([c]) => Math.abs(c - HALF_COLS) <= reach));
+      expect(cells.length).toBe(ROWS_PER_CHUNK * reach * 2 * 2);
+      for (const t of cells) {
+        const c = Math.min(...t.map((v) => v[0]));
+        const r = Math.min(...t.map((v) => v[1]));
+        expect(Math.max(...t.map((v) => v[0])) - c).toBe(1);
+        expect(t.some((v) => v[0] === c + 1 && v[1] === r)).toBe(true);
+        expect(t.some((v) => v[0] === c && v[1] === r + 1)).toBe(true);
+      }
+    }
+    const size = (level: number) => read(1, level, level, level).length;
+    expect(size(2)).toBeLessThan(3500);
+    expect(size(3)).toBeLessThan(1000);
+    expect(size(COARSEST)).toBeLessThan(160);
   });
 });

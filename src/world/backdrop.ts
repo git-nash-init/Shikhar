@@ -27,11 +27,11 @@ interface Range { crest: number; height: number; peaks: number; snow: number }
 /** One mountain: a cone with a few sharp aretes, as ice carves them. */
 interface Peak { x: number; z: number; rise: number; reach: number; arms: number; turn: number }
 
-export interface Backdrop { mesh: THREE.Mesh; plume: THREE.Mesh }
+export interface Backdrop { mesh: THREE.Mesh; plume: THREE.Mesh; /** Heading of every column, from behind over ahead to behind. */ angles: readonly number[] }
 
 export function buildBackdrop(seed: number, material: THREE.Material, plumeMaterial: THREE.Material, segments: number, camp: boolean): Backdrop {
   const noise = new Noise2D(seed ^ 0x51ab);
-  const k = camp ? 0.78 : 1;
+  const k = camp ? 0.86 : 1;
   const ranges: Range[] = [
     { crest: 560, height: 85 * k, peaks: 17, snow: 140 },
     { crest: 740, height: 165 * k, peaks: 15, snow: 60 },
@@ -50,7 +50,8 @@ export function buildBackdrop(seed: number, material: THREE.Material, plumeMater
     for (let i = 0; i < range.peaks; i++) {
       const id = r * 40 + i;
       const t = ((i + 0.5 + 0.55 * noise.get(id * 3.1, 8.2)) / range.peaks) * Math.PI * 2;
-      const ahead = 0.42 + 0.58 * (0.5 + 0.5 * Math.cos(t));
+      // Lower behind the viewer, but never so low that a look back ends in empty sky.
+      const ahead = 0.7 + 0.3 * (0.5 + 0.5 * Math.cos(t));
       raise(t, range.crest + 55 * noise.get(id * 2.3, 1.9), range.height * (0.72 + 0.5 * noise.get(id * 4.7, 6.1)) * ahead, id, 1.05 + 0.2 * noise.get(id * 5.9, 2.2));
     }
   });
@@ -58,6 +59,13 @@ export function buildBackdrop(seed: number, material: THREE.Material, plumeMater
   raise(summitAt, 930, great, 201, 1.02);
   raise(summitAt - 0.24, 950, great * 0.6, 202, 1.1);
   raise(summitAt + 0.19, 915, great * 0.44, 203, 1.1);
+  // Shoulders and forepeaks break its faces up, or it would stand there like a pyramid.
+  raise(summitAt - 0.075, 890, great * 0.8, 204, 0.8);
+  raise(summitAt + 0.085, 885, great * 0.68, 205, 0.85);
+  raise(summitAt + 0.02, 800, great * 0.42, 206, 0.95);
+  raise(summitAt - 0.15, 790, great * 0.34, 207, 1);
+  raise(Math.PI - 0.5, 930, great * 0.72, 208, 1.05);
+  raise(Math.PI + 0.35, 940, great * 0.6, 209, 1.1);
 
   const height = (t: number, radius: number): number => {
     const x = Math.sin(t) * radius;
@@ -78,7 +86,7 @@ export function buildBackdrop(seed: number, material: THREE.Material, plumeMater
       if (f > 0) y = Math.max(y, FOOT + peak.rise * f * (0.78 + 0.22 * f));
     }
     const up = clamp((y - FOOT) / 400, 0, 1);
-    return y + (noise.ridged(x * 0.012, z * 0.012, 4) - 0.55) * 62 * Math.sqrt(up);
+    return y + (noise.ridged(x * 0.012, z * 0.012, 4) - 0.55) * 84 * Math.sqrt(up);
   };
 
   // Angles: fine ahead, where the player looks, coarse behind. The ring starts and ends at the back.
@@ -93,6 +101,7 @@ export function buildBackdrop(seed: number, material: THREE.Material, plumeMater
   const position = new Float32Array((segments + 1) * ROWS * 3);
   const normal = new Float32Array(position.length);
   const color = new Float32Array(position.length);
+  const face = new Float32Array((segments + 1) * ROWS * 2);
   const p = new THREE.Vector3();
   const n = new THREE.Vector3();
   let summit = new THREE.Vector3(0, -1e9, 0);
@@ -113,6 +122,7 @@ export function buildBackdrop(seed: number, material: THREE.Material, plumeMater
       const along = (height(t, radius + 6) - height(t, radius - 6)) / 12;
       n.set(-across * cos - along * sin, 1, across * sin - along * cos).normalize();
       position.set([p.x, p.y, p.z], i);
+      face.set([(angles[s] / (Math.PI * 2)) * FACE_TILES, y / FACE_HEIGHT], (s * ROWS + k) * 2);
       normal.set([n.x, n.y, n.z], i);
 
       const broad = noise.fbm(p.x * 0.012, p.z * 0.012, 2);
@@ -150,11 +160,13 @@ export function buildBackdrop(seed: number, material: THREE.Material, plumeMater
   geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
   geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
+  geometry.setAttribute('aFace', new THREE.BufferAttribute(face, 2));
   geometry.setIndex(index);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'backdrop';
   mesh.frustumCulled = false;
-  mesh.renderOrder = -1;
+  // After everything that stands in front of it.
+  mesh.renderOrder = 2;
 
   // The plume: a banner of ice crystals streaming from the summit, facing us.
   const banner = new THREE.PlaneGeometry(230, 74, 1, 1);
@@ -166,62 +178,129 @@ export function buildBackdrop(seed: number, material: THREE.Material, plumeMater
   plume.rotation.y = summitAt + Math.PI;
   plume.frustumCulled = false;
   plume.renderOrder = 1;
+  plume.updateMatrix();
+  plume.matrixAutoUpdate = false;
+  mesh.matrixAutoUpdate = false;
   mesh.add(plume);
-  return { mesh, plume };
+  return { mesh, plume, angles };
+}
+
+/** Pictures of the face texture around the ring, and the height in metres one of them covers. */
+const FACE_TILES = 7;
+const FACE_HEIGHT = 590;
+
+/**
+ * The relief of the faces as a picture that repeats without a seam: red is the
+ * height of the ribs, green and blue how it falls off along and up the face.
+ * Worked out once; the shader used to do this sum for every pixel of the range.
+ */
+export function faceRelief(size: number): Uint8Array<ArrayBuffer> {
+  const hash = (x: number, y: number, salt: number) => {
+    const h = Math.imul(Math.imul(x + 1, 374761393) ^ Math.imul(y + 1, 668265263) ^ salt, 1274126177);
+    return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
+  };
+  /** Value noise over a lattice of `cells` that closes on itself; u and v count tiles. */
+  const wave = (u: number, v: number, cells: number, salt: number) => {
+    const x = u * cells;
+    const y = v * cells;
+    const i = Math.floor(x);
+    const j = Math.floor(y);
+    let f = x - i;
+    let g = y - j;
+    f = f * f * (3 - 2 * f);
+    g = g * g * (3 - 2 * g);
+    const i0 = ((i % cells) + cells) % cells;
+    const j0 = ((j % cells) + cells) % cells;
+    const i1 = (i0 + 1) % cells;
+    const j1 = (j0 + 1) % cells;
+    return lerp(lerp(hash(i0, j0, salt), hash(i1, j0, salt), f), lerp(hash(i0, j1, salt), hash(i1, j1, salt), f), g);
+  };
+  const ribs = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const v = y / size;
+      // Bent out of the plumb line, as couloirs are.
+      const u = x / size + (wave(x / size, v, 12, 11) - 0.5) * 0.06 + (wave(x / size, v, 3, 12) - 0.5) * 0.3;
+      let r = 0;
+      let a = 0.55;
+      for (let o = 0; o < 3; o++) {
+        r += a * (1 - Math.abs(wave(u, v, 16 << o, 20 + o) * 2 - 1));
+        a *= 0.5;
+      }
+      ribs[y * size + x] = r;
+    }
+  }
+  const out = new Uint8Array(size * size * 4);
+  // Slopes are taken over a tenth of a rib.
+  const step = Math.max(1, Math.round((size / 16) * 0.09));
+  const gain = (size / 16) * 0.09 / step;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const r = ribs[y * size + x];
+      const o = (y * size + x) * 4;
+      out[o] = r * 255;
+      out[o + 1] = clamp(0.5 + (r - ribs[y * size + ((x + step) % size)]) * gain * 1.5, 0, 1) * 255;
+      out[o + 2] = clamp(0.5 + (r - ribs[((y + step) % size) * size + x]) * gain * 1.5, 0, 1) * 255;
+      out[o + 3] = 255;
+    }
+  }
+  return out;
 }
 
 /**
  * Rock and ice texture for the ranges, added to a plain material: the mesh
  * carries the shape, this carries the ribs, couloirs and snow runnels that
- * give a mountain its size.
+ * give a mountain its size. `keep` is how much of it still shows through haze. Returns its picture, for whoever owns the material.
  */
-export function dressBackdrop(material: THREE.MeshStandardMaterial): void {
+export function dressBackdrop(material: THREE.MeshStandardMaterial, size: number, keep: { value: number }): THREE.DataTexture {
+  const relief = new THREE.DataTexture(faceRelief(size), size, size);
+  relief.wrapS = relief.wrapT = THREE.RepeatWrapping;
+  relief.magFilter = THREE.LinearFilter;
+  relief.minFilter = THREE.LinearMipmapLinearFilter;
+  relief.generateMipmaps = true;
+  relief.name = 'face-relief';
+  relief.needsUpdate = true;
   material.vertexColors = true;
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uRelief = { value: relief };
+    shader.uniforms.uKeep = keep;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vPeak;\nvarying vec3 vPeakN;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvPeak = position;\n\tvPeakN = normal;');
+      .replace('#include <common>', '#include <common>\nattribute vec2 aFace;\nvarying vec2 vFace;\nvarying vec3 vPeakSide;\nvarying vec2 vPeak;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+	vFace = aFace;
+	vPeak = vec2( position.y, normal.y );
+	vPeakSide = ( viewMatrix * vec4( normalize( vec3( position.z, 0.0, - position.x ) ), 0.0 ) ).xyz;`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>
-varying vec3 vPeak;
-varying vec3 vPeakN;
-float pHash( vec2 p ) { p = fract( p * vec2( 0.1031, 0.103 ) ); p += dot( p, p.yx + 33.33 ); return fract( ( p.x + p.y ) * p.x * 7.13 + p.y ); }
-float pNoise( vec2 p ) {
-	vec2 i = floor( p ); vec2 f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
-	return mix( mix( pHash( i ), pHash( i + vec2( 1.0, 0.0 ) ), f.x ), mix( pHash( i + vec2( 0.0, 1.0 ) ), pHash( i + vec2( 1.0 ) ), f.x ), f.y );
-}
-float pRidge( vec2 p ) {
-	float s = 0.0; float a = 0.55;
-	for ( int o = 0; o < 3; o ++ ) { s += a * ( 1.0 - abs( pNoise( p ) * 2.0 - 1.0 ) ); p = p * 2.13 + 7.1; a *= 0.5; }
-	return s;
-}`)
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uRelief;\nuniform float uKeep;\nvarying vec2 vFace;\nvarying vec3 vPeakSide;\nvarying vec2 vPeak;')
+      // Mist and snowfall pale the far ranges but never quite swallow them: an outline always stands behind the valley.
+      .replace('#include <fog_fragment>', `
+	vec3 skClear = gl_FragColor.rgb;
+	#include <fog_fragment>
+	#ifdef USE_FOG
+		gl_FragColor.rgb = mix( gl_FragColor.rgb, mix( skClear, fogColor * 0.8, 0.55 ), uKeep * smoothstep( -150.0, 210.0, vPeak.x ) );
+	#endif`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 	{
-		// Along the ring and up the face; stretched down the fall line like ribs and runnels.
-		vec2 face = vec2( atan( vPeak.x, vPeak.z + 0.001 ) * 620.0, vPeak.y );
-		face.x += pNoise( face * 0.021 ) * 34.0 + face.y * ( pNoise( face * 0.006 ) - 0.5 ) * 1.6;
-		vec2 q = face * vec2( 0.03, 0.027 );
-		float r0 = pRidge( q );
-		float rx = pRidge( q + vec2( 0.09, 0.0 ) );
-		float ry = pRidge( q + vec2( 0.0, 0.09 ) );
-		vec3 side = normalize( vec3( vPeak.z, 0.0, -vPeak.x ) );
-		vec3 bump = side * ( r0 - rx ) * 2.6 + vec3( 0.0, 1.0, 0.0 ) * ( r0 - ry ) * 1.6;
-		normal = normalize( normal + ( viewMatrix * vec4( bump, 0.0 ) ).xyz );
+		vec3 relief = texture2D( uRelief, vFace ).rgb;
+		float r0 = relief.r;
+		vec2 fall = ( relief.gb - 0.5 ) / 1.5;
+		normal = normalize( normal + vPeakSide * fall.x * 2.6 + viewMatrix[ 1 ].xyz * fall.y * 1.6 );
 		// Rock shows on the ribs, snow lies in the runnels.
 		float lum = dot( diffuseColor.rgb, vec3( 0.333 ) );
 		float white = smoothstep( 0.2, 0.52, lum );
-		float steep = 1.0 - vPeakN.y;
+		float steep = 1.0 - vPeak.y;
 		float bare = smoothstep( 0.5, 0.74, r0 + steep * 0.55 - 0.2 ) * smoothstep( 0.24, 0.52, steep );
 		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.105, 0.107, 0.122 ) * ( 0.7 + r0 * 0.7 ), white * bare * 0.86 );
 		diffuseColor.rgb *= mix( 0.66 + 0.6 * r0, 1.0, white * 0.75 );
 	}`);
   };
   material.customProgramCacheKey = () => 'shikhar-backdrop';
+  return relief;
 }
 
 /** Blowing snow for the plume; `uTime` moves it. */
 export function plumeMaterial(time: { value: number }): THREE.MeshBasicMaterial {
-  const material = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, opacity: 1 });
+  const material = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, opacity: 1 });
   material.defines = { USE_UV: '' };
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = time;
@@ -249,9 +328,32 @@ void main() {`)
   return material;
 }
 
+const LOOK = new THREE.Vector3();
+
+/** Leaves out the part of the ring behind the viewer: the columns are sorted by heading. */
+export function trimBackdrop({ mesh, angles }: Backdrop, camera: THREE.PerspectiveCamera): void {
+  camera.getWorldDirection(LOOK);
+  const { geometry } = mesh;
+  const flat = Math.hypot(LOOK.x, LOOK.z);
+  // The ring is centred on the hero, not on the camera: allow for the few metres between them.
+  const half = Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect) / Math.max(0.5, flat) + 0.12;
+  const yaw = Math.atan2(LOOK.x, LOOK.z);
+  let first = 0;
+  let last = angles.length - 1;
+  if (flat > 0.5 && yaw - half > angles[0] && yaw + half < angles[last]) {
+    while (angles[first + 1] < yaw - half) first++;
+    while (angles[last - 1] > yaw + half) last--;
+  }
+  const perColumn = (ROWS - 1) * 6;
+  geometry.setDrawRange(first * perColumn, (last - first) * perColumn);
+}
+
 /** Keeps the ring centred on the viewer and inside the camera's far plane. */
 export function placeBackdrop(mesh: THREE.Mesh, focus: THREE.Vector3, camera: THREE.PerspectiveCamera): void {
   const scale = Math.min(1, (camera.far * 0.94) / (OUTER * 1.05));
+  if (mesh.scale.x === scale && mesh.position.equals(focus)) return;
   mesh.scale.setScalar(scale);
   mesh.position.copy(focus);
+  mesh.updateMatrix();
+  mesh.matrixWorldNeedsUpdate = true;
 }

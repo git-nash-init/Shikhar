@@ -43,6 +43,7 @@ function stage(tier: QualityTier = 'low') {
   return {
     ctx, creatures, things, scene,
     materials: () => materials,
+    setTier: (next: QualityTier) => void ((ctx.render as { tier: QualityTier }).tier = next),
     step(seconds: number) {
       for (let t = 0; t < seconds - 1e-6; t += 1 / 30) {
         ctx.clock.now += 1 / 30;
@@ -86,6 +87,23 @@ describe('creature pools', () => {
     expect(fresh.length).toBe(0);
     expect(s.materials()).toBe(made);
     expect(geometry).not.toHaveBeenCalled();
+  });
+
+  it('keep the bodies of the run when the quality changes on the way, and draw as little as the cheaper tier', () => {
+    const s = stage();
+    s.creatures.prepare({ yak: 5 });
+    const before = s.things();
+    const geometry = vi.spyOn(rigs, 'createGeometry');
+    for (let i = 0; i < 5; i++) s.creatures.spawn('yak', new THREE.Vector3(i * 3 - 6, 0, 108), {});
+    for (const tier of ['high', 'medium', 'low'] as const) {
+      s.setTier(tier);
+      s.step(0.5);
+    }
+    expect([...s.things()].filter((thing) => !before.has(thing))).toHaveLength(0);
+    expect(geometry).not.toHaveBeenCalled();
+    s.setTier('medium');
+    s.creatures.prepare({ yak: 5 });
+    expect(geometry).toHaveBeenCalled();
   });
 
   it('are shown once on the first frame and hidden again on the next', () => {

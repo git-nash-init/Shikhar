@@ -10,6 +10,9 @@ import { hash32 } from '../core/rng';
 import type { BiomeId, SurfaceKind } from '../core/types';
 import { BENCH, TERRACE, planSites, stageIndexAt, type Sites, type TerrainSpec } from './sites';
 
+/** Plain root of squares: `Math.hypot` boxes its numbers, which is garbage when called for every plant. */
+export const span = (x: number, y: number): number => Math.sqrt(x * x + y * y);
+
 export const ROW = 2;
 export const HALF_COLS = 64;
 export const COLS = HALF_COLS * 2 + 1;
@@ -129,7 +132,7 @@ export class TerrainField {
         stage: crossing.stage,
         x0, z0, y0: this.groundAt(x0, z0) + 0.1,
         x1, z1, y1: this.groundAt(x1, z1) + 0.1,
-        length: Math.hypot(x1 - x0, z1 - z0),
+        length: span(x1 - x0, z1 - z0),
         halfWidth: 1.4,
         sag: 0.45,
         heading: Math.atan2(x1 - x0, z1 - z0),
@@ -290,7 +293,7 @@ export class TerrainField {
 
     if (!this.spec.flat) {
       // Rolling ground, calm on the trail and freer away from it.
-      const away = smoothstep(2.8, 12, a) * (wC > 0 ? smoothstep(9, 26, Math.hypot(x, z)) : 1);
+      const away = smoothstep(2.8, 12, a) * (wC > 0 ? smoothstep(9, 26, span(x, z)) : 1);
       const roll = 2.0 * weights.valley[r] + 3.6 * wF + 1.1 * wR + 2.2 * wG + 1.6 * wC;
       h += away * (roll * noise.fbm(x * 0.021, z * 0.021, 3) + 0.34 * noise.get(x * 0.13, z * 0.13) + 0.13 * noise.get(x * 0.37 + 9, z * 0.37));
       // Boots have worn the trail into the ground and pushed a low berm to either side.
@@ -331,6 +334,10 @@ export class TerrainField {
         const hard = smoothstep(-0.05, 0.4, noise.get(Math.floor(bed) * 2.7, z * 0.008 + side * 40));
         h += down * hard * 13 * 0.62 * (smoothstep(0.34, 0.66, f) - f);
       }
+      if (z < -34 && wC === 0) {
+        // Looking back, the valley bends away behind wooded hills; only the river finds a way through.
+        h += smoothstep(34, 150, -z) * (24 + 20 * noise.fbm(x * 0.018, z * 0.018, 3)) * smoothstep(5, 24, Math.abs(u - this.riverU[r]));
+      }
       if (wC > 0) {
         // The camp meadow is sheltered: low hills close it off downstream.
         h += wC * smoothstep(34, 130, -z) * (26 + 22 * noise.fbm(x * 0.018, z * 0.018, 3)) * smoothstep(6, 26, Math.abs(u + 21));
@@ -351,11 +358,11 @@ export class TerrainField {
         if (d < 5) h = lerp(this.trailAt(pad.z), h, smoothstep(0.6, 5, d));
       }
       for (const cave of sites.caves) {
-        const d = Math.hypot(u - (cave.u - cave.side), z - cave.z);
+        const d = span(u - (cave.u - cave.side), z - cave.z);
         if (d < 13) h = lerp(this.trailAt(cave.z) + 0.8, h, smoothstep(6.5, 13, d));
       }
       for (const fire of sites.fires) {
-        const d = Math.hypot(u - fire.u, z - fire.z);
+        const d = span(u - fire.u, z - fire.z);
         if (d < 9) h = lerp(this.trailAt(fire.z), h, smoothstep(4, 9, d));
       }
     }
@@ -513,7 +520,7 @@ export class TerrainField {
   /** Rise over run of the ground, ignoring bridges. */
   slopeAt(x: number, z: number): number {
     const e = 1;
-    return Math.hypot(this.groundAt(x + e, z) - this.groundAt(x - e, z), this.groundAt(x, z + e) - this.groundAt(x, z - e)) / (2 * e);
+    return span(this.groundAt(x + e, z) - this.groundAt(x - e, z), this.groundAt(x, z + e) - this.groundAt(x, z - e)) / (2 * e);
   }
 
   biomeAt(z: number): BiomeId {
@@ -537,7 +544,7 @@ export class TerrainField {
       }
       return Math.abs(u) < 2.8 ? 'stone' : Math.abs(u) < 9 ? 'dirt' : 'grass';
     }
-    if (Math.abs(u) < 1.7 || (biome === 'camp' && Math.hypot(x, z) < 3.5)) return 'dirt';
+    if (Math.abs(u) < 1.7 || (biome === 'camp' && span(x, z) < 3.5)) return 'dirt';
     return 'grass';
   }
 }

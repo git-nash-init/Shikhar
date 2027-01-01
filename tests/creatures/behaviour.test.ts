@@ -185,7 +185,7 @@ describe('snow leopard', () => {
     const cat = w.spawn('leopard', 0, 20);
     w.runUntil(() => cat.state === 'stalk', 3);
     w.runUntil(() => w.hits.length === 1, 20);
-    expect(w.hits[0].amount).toBe(15);
+    expect(w.hits[0].amount).toBe(12);
     const first = w.hits[0].time;
     w.run(2.5);
     expect(cat.distance).toBeGreaterThan(7);

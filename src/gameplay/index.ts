@@ -608,6 +608,7 @@ export function createGameplay(ctx: GameContext): GameplayApi {
       warmUp.arm();
 
       ctx.events.emit('run:started', { plan, characterId });
+      ctx.events.emit('run:layout', { relics: layout.items.filter((i) => i.kind === 'relic').length });
       ctx.events.emit('run:stageEntered', { index: 0, biome: plan.stages[0].biome });
     },
     damagePlayer(amount, source, from) {
