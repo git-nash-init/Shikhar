@@ -102,6 +102,8 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
     entry.enter();
     entry.timer = window.setTimeout(() => dropToast(entry), TOAST_MS);
     app.classList.add('has-toast');
+    // In the party's sheet there is room for one.
+    if (party.ui?.settle()) for (const other of toasts) if (other !== entry && other.key) dropToast(other);
   };
 
   const keys = new KeyHints(kit);
@@ -114,7 +116,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
     tutorial.relabel();
   };
   const cover = new RotateCover(kit, () => app.classList.toggle('is-upright', cover.shown));
-  const party = new PartyGate(kit, modals);
+  const party = new PartyGate(kit, modals, toastHost);
   const settings = new SettingsUi(kit, modals, toast, party);
   const camp = new CampScreen(kit, modals, settings, party);
   let hud: Hud;

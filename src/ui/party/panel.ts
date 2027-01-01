@@ -13,6 +13,13 @@ import { dialog } from '../kit';
 import type { PartyUi, Tab, View } from './index';
 import { codeOf, troubleFor, type Way } from './trouble';
 
+interface Spot {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 interface Part {
   el: HTMLElement;
   key: () => string;
@@ -39,6 +46,8 @@ export class Panel {
   private addBusy = false;
   private parts: Part[] = [];
   private number: HTMLElement | null = null;
+  private head: HTMLElement | null = null;
+  private askRow: HTMLElement | null = null;
 
   // ---- two phones in one room
   private scanner: QrScanner | null = null;
@@ -70,6 +79,7 @@ export class Panel {
         this.parts = [];
         this.stopScan();
         this.ui.net.social.watch(false);
+        if (this.ui.view === 'where') this.ui.forgetInvitation();
         if (this.ui.view === 'localJoin' || this.ui.view === 'localAdd') {
           this.endLocal();
           this.ui.view = this.ui.party ? 'lobby' : 'home';
@@ -126,7 +136,7 @@ export class Panel {
     this.number = null;
     const { view } = ui;
     const titles: Record<View, string> = {
-      name: 'party.entry', home: 'party.entry', lobby: 'party.lobby', invite: 'party.lobby.invite', localAdd: 'party.lobby.addLocal', localJoin: 'party.local.join',
+      where: 'party.entry', name: 'party.entry', home: 'party.entry', lobby: 'party.lobby', invite: 'party.lobby.invite', localAdd: 'party.lobby.addLocal', localJoin: 'party.local.join',
     };
     const close = () => ui.modals.pop();
     const title = this.t(titles[view]);
@@ -139,12 +149,39 @@ export class Panel {
       view === 'lobby' ? this.codeStrip() : h('span', 'sk-spacer'),
       kit.button({ action: 'close', icon: 'close', aria: this.t(view === 'lobby' ? 'party.lobby.minimise' : 'ui.close'), className: 'sk-round', sound: 'uiClose', onTap: close }),
     );
-    const body = { name: () => this.nameStep(), home: () => this.home(), lobby: () => this.lobby(), invite: () => this.inviteList(), localAdd: () => this.localAdd(), localJoin: () => this.localJoin() }[view]();
-    const panel = h('section', `sk-glass sk-dialog skp-panel is-${view}`, head, h('div', 'skp-body', body, this.overlay()));
+    const body = { where: () => this.where(), name: () => this.nameStep(), home: () => this.home(), lobby: () => this.lobby(), invite: () => this.inviteList(), localAdd: () => this.localAdd(), localJoin: () => this.localJoin() }[view]();
+    // In the lobby the head is full of buttons, so a question gets a line of its own there.
+    this.askRow = view === 'lobby' ? this.part('skp-ask-row', () => String(ui.asking), (el) => {
+      el.classList.toggle('is-on', ui.asking);
+      return [];
+    }) : null;
+    this.head = head;
+    const panel = h('section', `sk-glass sk-dialog skp-panel is-${view}`, head, this.askRow, h('div', 'skp-body', body, this.overlay()));
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-modal', 'true');
     panel.setAttribute('aria-label', title);
     return panel;
+  }
+
+  /**
+   * Where a short message (`say`) and a question with buttons (`ask`) may stand without covering a
+   * control, in the interface's own coordinates: over the title, between the round buttons. In the
+   * lobby: over the line of advice, and in the line kept free for it.
+   */
+  spots(): { say: Spot; ask: Spot } | null {
+    const { head, askRow } = this;
+    if (!this.isOpen || !head?.isConnected || !head.getClientRects().length) return null;
+    const origin = head.closest('.sk')!.getBoundingClientRect();
+    const spot = (el: Element, left?: number, right?: number): Spot => {
+      const b = el.getBoundingClientRect();
+      const from = left ?? b.left;
+      return { left: from - origin.left, top: b.top - origin.top, width: (right ?? b.right) - from, height: b.height };
+    };
+    if (askRow) return { say: spot(head.parentElement!.querySelector('.skp-note')!), ask: spot(askRow) };
+    const edge = (action: string) => head.querySelector(`[data-action="${action}"]`)?.getBoundingClientRect();
+    const back = edge('party-back');
+    const both = spot(head, back && back.right + 8, edge('close')!.left - 8);
+    return { say: both, ask: both };
   }
 
   private back(): void {
@@ -279,6 +316,27 @@ export class Panel {
 
   private whatsapp(text: string): HTMLElement {
     return this.kit.button({ action: 'party-whatsapp', icon: 'chat', aria: this.t('party.whatsapp'), className: 'sk-round', onTap: () => void window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener') });
+  }
+
+  // ------------------------------------------------------------ app or browser
+
+  /** An invitation opened in an Android browser. A real link: browsers hand over to an app only for a tap. */
+  private where(): HTMLElement {
+    const { kit, ui } = this;
+    const link = h('a', 'sk-btn sk-primary', iconEl('phone'), h('span', 'sk-btn-label', this.t('party.where.app')));
+    link.href = ui.appLink ?? '';
+    link.dataset.action = 'party-open-app';
+    link.addEventListener('click', () => {
+      kit.play('uiTap');
+      ui.appTapped();
+    });
+    return h(
+      'div',
+      'skp-name',
+      h('h3', '', this.t('party.where.title')),
+      h('p', '', this.t('party.where.body', { code: showCode(readInvite(this.roomText) ?? '') })),
+      h('div', 'sk-actions', kit.button({ action: 'party-stay', icon: 'globe', label: this.t('party.where.web'), onTap: () => ui.stayHere() }), link),
+    );
   }
 
   // ------------------------------------------------------------ name
@@ -511,7 +569,12 @@ export class Panel {
       if (!readInvite(this.roomText)) return ui.fail('badCode', null);
       ui.joinRoom(readInvite(this.roomText)!);
     };
-    const input = this.input('party-room-code', this.t('party.room.field'), this.roomText, 300, (text) => (this.roomText = text), join, true);
+    const input = this.input('party-room-code', this.t('party.room.field'), this.roomText, 300, (text) => {
+      // The whole message or its link may be pasted: what counts is shown.
+      const code = /[?=/]/.test(text) ? readInvite(text) : null;
+      if (code) input.value = code;
+      this.roomText = code ?? text;
+    }, join, true);
     return h(
       'div',
       'skp-pane sk-scroll',

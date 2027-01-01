@@ -10,8 +10,8 @@
 export const NET_CONFIG = {
   supabaseUrl: ((import.meta.env.VITE_SUPABASE_URL as string | undefined) ?? 'https://flyjwpzzwfpbtzdtfjzm.supabase.co').trim(),
   supabaseKey: ((import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined) ?? 'sb_publishable_pV85tUdy8uTHGkbesII3Jg_foBLNeae').trim(),
-  /** Where an invite link points. */
-  inviteBaseUrl: 'https://git-nash-init.github.io/shikhar/',
+  /** Where an invite link points. Capitals matter here: GitHub answers any other spelling with 404. */
+  inviteBaseUrl: 'https://git-nash-init.github.io/Shikhar/',
   /** Public STUN servers: they tell a player their own outside address, nothing else. */
   iceServers: [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }] as RTCIceServer[],
 };

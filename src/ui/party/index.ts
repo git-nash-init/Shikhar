@@ -7,10 +7,12 @@
  * camp, whose invitation is on show, and what to say when something fails.
  */
 import './party.css';
+import { Capacitor } from '@capacitor/core';
 import type { CharacterId, GameState, RouteId } from '../../core/types';
-import { checkName, tidyName, type CoopResult, type NetApi, type NetErrorCode, type PartyApi, type PartyMail, type PartyNotice, type PartyState } from '../../net';
+import { checkName, readInvite, showCode, tidyName, type CoopResult, type NetApi, type NetErrorCode, type PartyApi, type PartyMail, type PartyNotice, type PartyState } from '../../net';
 import { h, iconEl } from '../dom';
 import { dialog, type Kit, type Modals } from '../kit';
+import { appLink, cameBack, markTried, offersApp, type HowToJoin } from './applink';
 import { PartyHud } from './hud';
 import { Panel } from './panel';
 import { PARTY_STRINGS } from './strings';
@@ -18,7 +20,7 @@ import { partyTally } from './tally';
 import { codeOf, troubleFor, type Trouble } from './trouble';
 
 export type Tab = 'friends' | 'room' | 'local';
-export type View = 'name' | 'home' | 'lobby' | 'invite' | 'localAdd' | 'localJoin';
+export type View = 'where' | 'name' | 'home' | 'lobby' | 'invite' | 'localAdd' | 'localJoin';
 
 export interface Busy {
   key: string;
@@ -28,6 +30,7 @@ export interface Busy {
 /** The screens on which a notice with buttons may appear. Never over a run. */
 const NOTICE_STATES: readonly GameState[] = ['menu', 'camp', 'runOver'];
 const REQUEST_NOTICE_MS = 12_000;
+const LINK_NOTICE_MS = 300_000;
 
 interface Notice {
   el: HTMLElement;
@@ -66,6 +69,7 @@ export class PartyUi {
     readonly net: NetApi,
     host: HTMLElement,
     private readonly noticeHost: HTMLElement,
+    private readonly toastHost: HTMLElement,
   ) {
     const { ctx } = kit;
     ctx.i18n.register('en', PARTY_STRINGS.en);
@@ -150,7 +154,7 @@ export class PartyUi {
       return;
     }
     if (ctx.flow.state !== 'camp') return;
-    this.view = !this.name ? 'name' : (view ?? (this.party ? 'lobby' : 'home'));
+    this.view = view === 'where' ? view : !this.name ? 'name' : (view ?? (this.party ? 'lobby' : 'home'));
     this.panel.open();
   }
 
@@ -169,10 +173,63 @@ export class PartyUi {
     if (!code) return;
     url.searchParams.delete('join');
     history.replaceState(history.state, '', url);
+    this.enter(code, this.appOffered());
+  }
+
+  /** Android, in a browser of its own: the same invitation may be opened in the app, if the player wants. */
+  private appOffered(): boolean {
+    if (!offersApp(navigator.userAgent, this.framed, Capacitor.isNativePlatform())) return false;
+    try {
+      return !cameBack(sessionStorage);
+    } catch {
+      return true;
+    }
+  }
+
+  get appLink(): string | null {
+    const code = this.invited && readInvite(this.invited);
+    return code ? appLink(code, location.href) : null;
+  }
+
+  appTapped(): void {
+    try {
+      markTried(sessionStorage);
+    } catch {
+      // Without it the choice is only shown once more.
+    }
+  }
+
+  /** The player stays on the web. */
+  stayHere(): void {
+    if (this.name) this.afterName();
+    else this.go('name');
+  }
+
+  /** A link tapped on the phone. Only called at the title or at camp. */
+  linkCame(url: string, how: HowToJoin): void {
+    const code = readInvite(url);
+    if (!code) {
+      this.kit.ctx.ui.toast('party.err.badCode');
+      return;
+    }
+    if (this.party?.state.code === code) return this.openPanel();
+    const go = () => {
+      this.drop('link');
+      if (this.busy) this.giveUp();
+      this.party?.leave();
+      this.enter(code);
+    };
+    if (how === 'join' && !this.party) return go();
+    this.notice('link', 'friends', 'party.link', { code: showCode(code) }, this.party ? 'party.mail.leaves' : null, 'party.mail.join', go, () => this.drop('link'), performance.now() + LINK_NOTICE_MS, false);
+  }
+
+  /** Into a room from a link: the name first if there is none, then straight in. */
+  private enter(code: string, choose = false): void {
     this.invited = code;
     this.tab = 'room';
     this.panel.roomText = code;
     const go = () => {
+      if (choose && this.appLink) return this.openPanel('where');
       this.openPanel();
       // Known already: straight in. Otherwise the name comes first.
       if (this.name) this.afterName();
@@ -183,6 +240,11 @@ export class PartyUi {
     else this.waitingForCamp = go;
   }
   private waitingForCamp: (() => void) | null = null;
+
+  /** The choice was closed without an answer: nothing happens later by itself. The code stays in its field. */
+  forgetInvitation(): void {
+    this.invited = null;
+  }
 
   /** The name step is done. */
   afterName(): void {
@@ -374,11 +436,32 @@ export class PartyUi {
       kit.haptic(20);
     }
     this.tickNotices();
+    this.settle();
   }
 
   private drop(id: string): void {
     this.notices.get(id)?.el.remove();
     this.notices.delete(id);
+    this.panel.sync();
+  }
+
+  get asking(): boolean {
+    return this.notices.size > 0;
+  }
+
+  /**
+   * With the sheet open, short messages and questions stand where it has no control; otherwise in
+   * their usual place under the top edge. True while the sheet decides.
+   */
+  settle(): boolean {
+    const spots = this.panel.spots();
+    for (const [host, spot] of [[this.toastHost, spots?.say], [this.noticeHost, spots?.ask]] as const) {
+      host.classList.toggle('is-spot', !!spot);
+      for (const side of ['left', 'top', 'width', 'height'] as const) host.style[side] = spot ? `${spot[side]}px` : '';
+    }
+    // The same place for both: the question waits until the message has gone.
+    this.noticeHost.classList.toggle('is-shared', !!spots && spots.say === spots.ask);
+    return spots !== null;
   }
 
   private tickNotices(): void {
@@ -640,6 +723,7 @@ export class PartyUi {
   update(dt: number): void {
     const { party } = this;
     if (this.kit.ctx.flow.state === 'run') this.hud.update(dt);
+    if (this.panel.isOpen || this.noticeHost.classList.contains('is-spot')) this.settle();
     if (party?.state.phase === 'countdown') {
       const left = Math.ceil(party.state.secondsLeft);
       if (left !== this.counted && left > 0) {

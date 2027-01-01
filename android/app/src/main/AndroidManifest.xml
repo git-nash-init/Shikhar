@@ -34,6 +34,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- An invitation to a room: shikhar://join?code=CODE, from the web version's "Open in the app".
+                 The owner's preview build has it too; with both installed, Android asks which to open. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="shikhar" android:host="join" />
+            </intent-filter>
+
         </activity>
     </application>
 

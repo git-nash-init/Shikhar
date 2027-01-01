@@ -132,5 +132,11 @@ Write down any problem with the phone model and Android version.
 
 ## Afterwards
 
+- [ ] Optional: let invitation links open the app directly, without the "Open in the app" button.
+      Put a file `.well-known/assetlinks.json` at the root of `https://git-nash-init.github.io`
+      (the repository `git-nash-init.github.io`, not this one) with the package name
+      `com.gitnashinit.shikhar` and the SHA-256 fingerprint of the release key. With Play App
+      Signing that is the **app signing key** shown in Play Console, not your upload key. Then have
+      an `https` intent filter with `android:autoVerify="true"` for `/Shikhar/` added to the app.
 - [ ] Keep the upload key and passwords safe. Keep AdMob and Play Console access for yourself.
 - [ ] Check AdMob reports once a week for invalid traffic warnings.

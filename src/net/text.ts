@@ -43,9 +43,9 @@ export function inviteLink(code: string, base = NET_CONFIG.inviteBaseUrl): strin
   return url.toString();
 }
 
-/** The room code in an invite link, in a message that contains one, or typed on its own. */
+/** The room code in an invite link (web, or the app's own `shikhar://join?code=`), in a message that contains one, or typed on its own. */
 export function readInvite(text: string): string | null {
-  const inLink = /[?&]join=([^&#\s]+)/i.exec(text) ?? /shikhar:\/\/join\/([^/?#\s]+)/i.exec(text);
+  const inLink = /[?&]join=([^&#\s]+)/i.exec(text) ?? /shikhar:\/\/join\/?\?(?:[^#\s]*&)?code=([^&#\s]+)/i.exec(text);
   return readCode(inLink ? inLink[1] : text, ROOM_CODE_LENGTH);
 }
 
