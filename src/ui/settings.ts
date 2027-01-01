@@ -1,6 +1,5 @@
 /** Settings, remove-ads and the small information panels. */
 import { enterFullscreen, exitFullscreen, isFullscreen } from '../core/fullscreen';
-import { detectTier } from '../core/quality';
 import type { PurchaseOutcome } from '../core/types';
 import type { Settings } from '../core/save';
 import { vista } from './art';
@@ -279,8 +278,6 @@ export class SettingsUi {
           s.quality,
           (v) => {
             this.apply((st) => (st.quality = v as Settings['quality']));
-            // The shell only applies explicit tiers, so "auto" is applied here.
-            if (v === 'auto' && !ctx.debug.quality) ctx.render.setQuality(detectTier());
             this.tierChanged();
           },
           this.qualityHint,
