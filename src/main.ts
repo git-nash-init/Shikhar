@@ -19,6 +19,7 @@ import { createPlayer } from './player';
 import { createGameplay } from './gameplay';
 import { createCreatures } from './creatures';
 import { createUi } from './ui';
+import { createMap } from './map';
 import { createAudio } from './audio';
 import { createMonetization } from './monetization';
 import { createContent } from './content';
@@ -69,6 +70,8 @@ async function boot(): Promise<void> {
   ctx.creatures = createCreatures(ctx);
   ctx.audio = createAudio(ctx);
   ctx.monetization = createMonetization(ctx);
+  // Created before the interface so that Back and Esc reach an open map first.
+  const map = createMap(ctx);
   ctx.ui = createUi(ctx, uiRoot);
   const flow = new Flow(ctx);
   ctx.flow = flow;
@@ -94,6 +97,9 @@ async function boot(): Promise<void> {
       console.error('[boot] an optional module failed to start', error);
     }
   }
+
+  map.mount(uiRoot);
+  map.setLastFall(null);
 
   const settings = save.data.settings;
   ctx.render.setQuality(debug.quality ?? (settings.quality === 'auto' ? detectTier() : settings.quality));
@@ -187,6 +193,7 @@ async function boot(): Promise<void> {
     ctx.clock.frame++;
     step('audio', () => ctx.audio.update?.(dt));
     step('ui', () => ctx.ui.update?.(dt));
+    step('map', () => map.update(dt));
     step('monetization', () => ctx.monetization.update?.(dt));
     step('render', () => ctx.render.render(state === 'paused' || state === 'boot' ? 0 : playDt));
   };
