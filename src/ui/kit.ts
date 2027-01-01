@@ -4,6 +4,7 @@ import { drawnFace, ridge } from './art';
 import { h, iconEl, type Child } from './dom';
 import type { IconName } from './icons';
 import { formatNumber, prettifyId } from './logic';
+import { sayLine, type Line } from '../meta';
 
 export interface UiPrefs {
   sprintToggle: boolean;
@@ -56,6 +57,11 @@ export class Kit {
     return fallbackId === undefined ? '' : prettifyId(fallbackId);
   }
 
+  /** A sentence the meta layer put together. */
+  line(line: Line): string {
+    return sayLine(line, (key, params) => this.t(key, params), (n) => this.num(n));
+  }
+
   num(value: number): string {
     return formatNumber(value);
   }
@@ -64,8 +70,8 @@ export class Kit {
     return this.ctx.save.module<UiPrefs>('ui', { sprintToggle: false });
   }
 
-  play(id: SfxId, volume = 1): void {
-    this.ctx.audio.play(id, volume === 1 ? undefined : { volume });
+  play(id: SfxId, volume = 1, pitch = 1): void {
+    this.ctx.audio.play(id, volume === 1 && pitch === 1 ? undefined : { volume, pitch });
   }
 
   /** The small click of a counter, a slider step or a card going by. Never a buzz. */

@@ -220,6 +220,7 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
           if (phase !== 'none') runOver.begin(phase);
           render();
         }),
+        on('run:started', () => hud.begin()),
         on('run:stageEntered', ({ index }) => hud.stageEntered(index)),
         on('player:damaged', (event) => hud.onDamage(event)),
         on('player:died', ({ cause }) => (runOver.lastCause = cause)),
