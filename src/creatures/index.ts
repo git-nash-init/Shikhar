@@ -12,7 +12,11 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { smoothNoise } from './figures/sculpt';
 import { createCreatureMaterials, type CreatureMaterials } from './figures/surface';
 import { MarkerPool } from './markers';
-import { CreatureSystem, THINK_FAR, type CreatureHost } from './system';
+import { onTheMountain } from '../core/shared';
+import { TOOLS } from '../gameplay/balance';
+import type { CoopHero } from '../coop/types';
+import { CreatureMirror } from './mirror';
+import { CreatureSystem, THINK_FAR, type CreatureHost, type HeroTarget } from './system';
 
 /**
  * What each tier can afford: how far bodies appear and how many (nearest first), how many of those
@@ -77,7 +81,58 @@ export function createCreatures(ctx: GameContext): PreparedCreatures {
     }
   };
 
+  // ---- playing together
+  /** The run is shared and this machine is the one that decides. */
+  const hosting = () => (ctx.coop?.host ? ctx.coop.party : null);
+  const targets = new Map<CoopHero, HeroTarget>();
+  const others: HeroTarget[] = [];
+  const targetOf = (h: CoopHero): HeroTarget => {
+    let t = targets.get(h);
+    if (!t) {
+      t = {
+        slot: h.slot,
+        position: h.position,
+        velocity: h.velocity,
+        get sprinting() {
+          return h.state === 'sprint';
+        },
+        get down() {
+          return h.down;
+        },
+        get light() {
+          return h.lantern ? TOOLS.lanternRadius : 0;
+        },
+      };
+      targets.set(h, t);
+    }
+    return t;
+  };
+
   const host: CreatureHost = {
+    get slot() {
+      return ctx.coop?.self ?? 0;
+    },
+    get others() {
+      others.length = 0;
+      if (ctx.coop) for (const h of ctx.coop.heroes) others.push(targetOf(h));
+      return others;
+    },
+    get keepIds() {
+      return !!ctx.coop;
+    },
+    healthScale: (boss) => (ctx.coop ? (boss ? ctx.coop.scale.bossHealth : ctx.coop.scale.creatureHealth) : 1),
+    struck(c, attack) {
+      const party = hosting();
+      party?.sendHost('creatureStrike', { id: c.id, attack: attack.id, time: party.time, x: c.position.x, z: c.position.z, heading: c.heading, aimX: c.aimX, aimZ: c.aimZ });
+    },
+    threw(b, c) {
+      const party = hosting();
+      party?.sendHost('projectile', {
+        id: system.boulders.indexOf(b), owner: c.id, attack: c.lastAttack, time: party.time, span: b.span,
+        fromX: b.fromX, fromY: b.fromY, fromZ: b.fromZ, toX: b.toX, toY: b.toY, toZ: b.toZ,
+      });
+    },
+    gone: (c) => hosting()?.sendHost('creatureGone', { id: c.id }),
     get now() {
       return ctx.clock.now;
     },
@@ -97,7 +152,7 @@ export function createCreatures(ctx: GameContext): PreparedCreatures {
       return ctx.player.invulnerable;
     },
     get heroDown() {
-      return ctx.flow.state !== 'run' || (ctx.gameplay.run?.down ?? false);
+      return !onTheMountain(ctx) || (ctx.gameplay.run?.down ?? false);
     },
     get minZ() {
       return ctx.world.bounds.minZ;
@@ -116,9 +171,16 @@ export function createCreatures(ctx: GameContext): PreparedCreatures {
     impulse(x, y, z) {
       ctx.player.applyImpulse(impulse.set(x, y, z));
     },
-    emit(type, c, damage) {
+    emit(type, c, damage, by = 0) {
+      const party = hosting();
+      if (party) {
+        const { x, z } = c.position;
+        if (type === 'spawned') party.sendHost('creatureSpawned', { id: c.id, kind: c.kind, x, z, heading: c.heading, maxHealth: c.maxHealth, boss: c.boss, difficulty: c.difficulty });
+        else if (type === 'hit') party.sendHost('creatureHit', { id: c.id, damage: Math.round(damage), by, health: Math.ceil(c.health) });
+        else if (type === 'died') party.sendHost('creatureDied', { id: c.id, kind: c.kind, by, x, z });
+      }
       if (type === 'hit') ctx.events.emit('creature:hit', { kind: c.kind, position: c.position, damage });
-      else if (type === 'died') ctx.events.emit('creature:died', { kind: c.kind, position: c.position.clone() });
+      else if (type === 'died') ctx.events.emit('creature:died', { kind: c.kind, position: c.position.clone(), ...(ctx.coop ? { by } : null) });
       else ctx.events.emit(EVENT[type], { kind: c.kind, position: c.position });
     },
     particles(kind, x, y, z, count, scale) {
@@ -149,9 +211,15 @@ export function createCreatures(ctx: GameContext): PreparedCreatures {
     },
     bossMoment(kind, c, seconds) {
       ctx.events.emit('thrill:cinematic', { kind, target: c.position.clone(), seconds, titleKey: BOSS_NAME_KEY });
+      // Its fall is told by its death; that it rises has to be said.
+      const party = kind === 'bossIntro' ? hosting() : null;
+      party?.sendHost('cinematic', { kind, time: party.time, seconds, x: c.position.x, z: c.position.z });
     },
   };
   const system = new CreatureSystem(host);
+  const mirror = new CreatureMirror(system, host, (z) => ctx.gameplay.run?.plan.stages.find((st) => z < st.zEnd)?.difficulty ?? 0.5);
+  /** On a guest's machine nothing here decides anything. */
+  const guest = () => !!ctx.coop && !ctx.coop.host;
 
   // ------------------------------------------------------------ bodies
 
@@ -321,20 +389,20 @@ export function createCreatures(ctx: GameContext): PreparedCreatures {
   const showBody = (c: Creature, rank: number, dt: number, view: (typeof VIEW)[QualityTier]) => {
     let figure = figures.get(c);
     const show = view.show * (c.boss ? BOSS_SHOW : c.driven || c.boltFor > 6 ? HERD_SHOW : 1);
-    if (c.removed || rank >= view.max || c.distance > show) {
+    if (c.removed || rank >= view.max || c.viewDistance > show) {
       if (figure) release(c, figure);
       return;
     }
     figure ??= acquire(c, tier as QualityTier);
     const { rig } = figure;
     const { mesh } = rig;
-    const detail: Detail = rank < view.near && c.distance < view.detail ? 'near' : 'far';
+    const detail: Detail = rank < view.near && c.viewDistance < view.detail ? 'near' : 'far';
     if (mesh.userData.detail !== detail) {
       mesh.userData.detail = detail;
       mesh.geometry = geometryOf(c.kind, tier as QualityTier, detail);
     }
-    const shadow = c.kind !== 'wraith' && rank < view.shadows && c.distance < view.shadow;
-    const shells = view.shells > 0 && detail === 'near' && rank < view.furred && c.distance < FUR_DISTANCE && isFurry(c.kind) ? view.shells : 0;
+    const shadow = c.kind !== 'wraith' && rank < view.shadows && c.viewDistance < view.shadow;
+    const shells = view.shells > 0 && detail === 'near' && rank < view.furred && c.viewDistance < FUR_DISTANCE && isFurry(c.kind) ? view.shells : 0;
     // A detailed body leaves its shadow (and its fur) to the simple build it wears.
     const coat = rig.coat as THREE.SkinnedMesh;
     coat.visible = detail === 'near' && (shadow || shells > 0);
@@ -343,7 +411,7 @@ export function createCreatures(ctx: GameContext): PreparedCreatures {
 
     // Limbs: every frame up close, less often further away, in turns.
     figure.pending += dt;
-    const every = c.distance < POSE_HALF || c.boss ? 1 : c.distance < POSE_THIRD ? 2 : 3;
+    const every = c.viewDistance < POSE_HALF || c.boss ? 1 : c.viewDistance < POSE_THIRD ? 2 : 3;
     if (every === 1 || (frame + c.id) % every === 0) {
       figure.pose(c, figure.pending);
       figure.pending = 0;
@@ -357,8 +425,8 @@ export function createCreatures(ctx: GameContext): PreparedCreatures {
     const snow = c.kind === 'yeti' ? Math.max(0.75, snowfall) : c.kind === 'wraith' || c.kind === 'crawler' ? 0 : snowfall;
     // Beyond this distance creatures think ten times a second: glide between the steps.
     const ease = c.distance > THINK_FAR && !c.attack ? Math.min(1, dt * 9) : 1;
-    figure.place(c, dt, ease, c.boss ? BOSS_SCALE : 1, snow, shells, Math.max(0, (c.distance - show) / THIN_OVER + 1));
-    if (c.distance < 22) breathe(c, figure, dt);
+    figure.place(c, dt, ease, c.boss ? BOSS_SCALE : 1, snow, shells, Math.max(0, (c.viewDistance - show) / THIN_OVER + 1));
+    if (c.viewDistance < 22) breathe(c, figure, dt);
   };
 
   /** Vapour from the mouth in cold air: with each breath, faster in a fight. */
@@ -398,7 +466,7 @@ export function createCreatures(ctx: GameContext): PreparedCreatures {
 
   const showMarker = (c: Creature) => {
     const def = c.attack;
-    if (!markers || !def || def.marker === 'none' || c.distance > 42) return;
+    if (!markers || !def || def.marker === 'none' || c.viewDistance > 42) return;
     if (c.state === 'windup' || c.state === 'travel') {
       const total = c.stateSpan + (c.state === 'windup' ? def.travel : 0);
       const progress = c.state === 'windup' ? c.stateTime / total : 1;
@@ -452,7 +520,7 @@ export function createCreatures(ctx: GameContext): PreparedCreatures {
         const c = list[i];
         let at = order.length;
         order.push(c);
-        while (at > 0 && order[at - 1].distance > c.distance) {
+        while (at > 0 && order[at - 1].viewDistance > c.viewDistance) {
           order[at] = order[at - 1];
           at--;
         }
@@ -489,7 +557,7 @@ export function createCreatures(ctx: GameContext): PreparedCreatures {
     async init() {
       ctx.render.scene.add(root);
       ctx.events.on('item:collected', (item) => {
-        if (item.kind === 'relic') system.relicTaken(item.position);
+        if (item.kind === 'relic' && !guest()) system.relicTaken(item.position);
       });
       ctx.events.on('player:dodge', () => system.heroDodged());
       // Development only: loaded on request, so it adds nothing to the normal game.
@@ -502,8 +570,33 @@ export function createCreatures(ctx: GameContext): PreparedCreatures {
       return system.spawn(kind, position, opts?.difficulty ?? 0, opts?.boss === true);
     },
     list: () => system.live,
-    damageInArc: (origin, direction, range, arc, damage) => system.damageInArc(origin, direction, range, arc, damage),
-    scare: (position, radius, seconds) => system.scare(position, radius, seconds),
+    damageInArc(origin, direction, range, arc, damage) {
+      const { coop } = ctx;
+      if (!coop) return system.damageInArc(origin, direction, range, arc, damage);
+      if (!coop.host) return mirror.strike(coop.party, origin, direction, range, arc, damage);
+      const hits = system.damageInArc(origin, direction, range, arc, damage);
+      // For the tally in the results; the blow itself has just been struck.
+      if (hits > 0) coop.party.send('strike', { targets: new Array<number>(hits).fill(0), damage: Math.round(damage), dir: 0 });
+      return hits;
+    },
+    scare(position, radius, seconds) {
+      if (!guest()) system.scare(position, radius, seconds);
+    },
+    receive(event) {
+      const { coop } = ctx;
+      if (!coop) return;
+      if (!coop.host) {
+        mirror.receive(event, coop.party);
+        if (event.type === 'cinematic') {
+          const { kind, seconds, x, z } = event.data;
+          ctx.events.emit('thrill:cinematic', { kind, target: new THREE.Vector3(x, ctx.world.heightAt(x, z), z), seconds, titleKey: BOSS_NAME_KEY });
+        }
+        return;
+      }
+      if (event.type === 'strike') system.strikeIds(event.data.targets, event.data.damage, Math.sin(event.data.dir), Math.cos(event.data.dir), event.from);
+      else if (event.type === 'pickup' && event.data.item === 'relic') system.relicTaken(particleAt.set(event.data.x, 0, event.data.z));
+      else if (event.type === 'flare') system.scare(particleAt.set(event.data.x, ctx.world.heightAt(event.data.x, event.data.z), event.data.z), TOOLS.flareRadius, TOOLS.flareSeconds);
+    },
     setLantern: (on, radius) => system.setLantern(on, radius),
     prepare(wanted) {
       need = { ...wanted };
@@ -517,6 +610,8 @@ export function createCreatures(ctx: GameContext): PreparedCreatures {
     clear() {
       // The bodies go back to the pool: this is also called in the middle of a run.
       system.clear();
+      mirror.clear();
+      targets.clear();
       figures.forEach((figure, c) => release(c, figure));
       markers?.clear();
       if (boulders) boulders.visible = false;
@@ -524,10 +619,12 @@ export function createCreatures(ctx: GameContext): PreparedCreatures {
     },
     update(dt) {
       warmUp.restore();
-      const state = ctx.flow.state;
-      if (state === 'run') {
+      const { coop } = ctx;
+      if (coop && !coop.host) mirror.update(dt, coop.party.creatures);
+      else if (onTheMountain(ctx)) {
         waitingTime = 0;
         system.update(dt);
+        coop?.party.publish(system.live);
       } else {
         // The run is over: they finish stepping back from the fallen hero, then just breathe.
         waitingTime += dt;

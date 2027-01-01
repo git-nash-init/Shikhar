@@ -526,9 +526,10 @@ Sounds are generated in code like the others. None may cover a warning of danger
 
 - Every device runs its own layer for its own player. Nothing of it has to be sent, except what friends see: `equipped`, title and rank.
 - `player:*`, `thrill:nearMiss` and `item:used` only from the own hero. Getting this wrong would break flow for hits on friends.
-- `creature:died`, `bossDown`, `setPiece:*` and `checkpoint:reached` reach everyone who is in the stage, in full. No splitting and no last-hit rule.
+- `creature:died` counts only when `by` is this player's slot (`src/meta/connect.ts`); alone there is no `by` and every kill counts.
+- `bossDown`, `setPiece:*` and `checkpoint:reached` reach everyone who is in the stage, in full. No splitting and no last-hit rule.
 - `item:collected`: a stone or relic picked up by one counts for all. That keeps co-op from paying less.
-- When the own hero goes down, emit `player:died`; when a friend helps them up, `run:revived`. Flow restarts from zero, and that run cannot earn "untouched".
+- When the own hero goes down, `player:downed` is emitted and treated like `player:died` by the layer; when a friend helps them up, `run:revived`. Flow restarts from zero, and that run cannot earn "untouched".
 - `coop:party` keeps the largest number seen, so a lost connection takes nothing away.
 
 ## 3.12 The save

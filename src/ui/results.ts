@@ -284,8 +284,17 @@ export class Results {
       at = when;
     }
 
+    at = this.partyTally(at);
     at = this.rank(report, at);
     at = this.moved(report, at);
+    return at;
+  }
+
+  /**
+   * The place for the party's page after a shared run: build a `section` from `flow.lastCoop.members`,
+   * `turnTo` it at `at`, and return when the next page may come. Until there is one, nothing is shown.
+   */
+  private partyTally(at: number): number {
     return at;
   }
 

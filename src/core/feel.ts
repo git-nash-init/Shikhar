@@ -12,6 +12,8 @@ const MIN_SCALE = 0.2;
 export class Feel implements FeelApi {
   /** When true (the player's "reduce motion" setting) both effects are ignored. */
   reduced = false;
+  /** Playing together: time is shared, so nobody may bend it. */
+  shared = false;
   private freeze = 0;
   private slowScale = 1;
   private slowLeft = 0;
@@ -22,12 +24,12 @@ export class Feel implements FeelApi {
   }
 
   hitStop(seconds: number): void {
-    if (this.reduced || !(seconds > 0)) return;
+    if (this.reduced || this.shared || !(seconds > 0)) return;
     this.freeze = Math.max(this.freeze, Math.min(seconds, MAX_HIT_STOP));
   }
 
   slowMo(scale: number, seconds: number): void {
-    if (this.reduced || !(seconds > 0)) return;
+    if (this.reduced || this.shared || !(seconds > 0)) return;
     const clamped = Math.min(1, Math.max(MIN_SCALE, scale));
     // A stronger or longer request replaces a weaker one; it never stacks.
     if (this.slowLeft > 0 && clamped > this.slowScale && seconds <= this.slowLeft) return;

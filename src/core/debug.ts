@@ -11,6 +11,8 @@ import { REALISM_LAYERS, type QualityTier, type RealismLayer, type RouteId } fro
  *   ?god=1              the hero takes no damage
  *   ?mute=1             no audio
  *   ?scene=camp         open straight on the camp
+ *   ?coop=host&room=TEST01   two windows of one browser play together, without menus or internet;
+ *   ?coop=join&room=TEST01   both addresses need the room. &party=3 waits for three players
  */
 export interface DebugOptions {
   enabled: boolean;
@@ -22,6 +24,7 @@ export interface DebugOptions {
   god: boolean;
   mute: boolean;
   scene: 'camp' | null;
+  coop: { role: 'host' | 'join'; room: string; players: number } | null;
 }
 
 export function parseDebugOptions(search: string): DebugOptions {
@@ -39,8 +42,14 @@ export function parseDebugOptions(search: string): DebugOptions {
   }
   const autostart = params.get('autostart');
   const seed = params.get('seed');
+  const role = params.get('coop');
+  const room = (params.get('room') ?? '').toUpperCase();
+  // Both words are needed, and the room in full: no ordinary link can lead here.
+  const coop = (role === 'host' || role === 'join') && /^[A-Z0-9]{6}$/.test(room)
+    ? { role, room, players: Math.max(2, Math.min(4, Math.floor(Number(params.get('party'))) || 2)) } as const
+    : null;
   return {
-    enabled: params.has('debug') || params.has('autostart') || params.has('layers'),
+    enabled: coop !== null || params.has('debug') || params.has('autostart') || params.has('layers'),
     autostart: autostart && /^route[1-5]$/.test(autostart) ? (autostart as RouteId) : null,
     seed: seed !== null && Number.isFinite(Number(seed)) ? Number(seed) >>> 0 : null,
     quality: quality === 'low' || quality === 'medium' || quality === 'high' ? quality : null,
@@ -48,5 +57,6 @@ export function parseDebugOptions(search: string): DebugOptions {
     god: params.get('god') === '1',
     mute: params.get('mute') === '1',
     scene: params.get('scene') === 'camp' ? 'camp' : null,
+    coop,
   };
 }

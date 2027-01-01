@@ -8,6 +8,17 @@ import { Creature } from './creature';
 import { INTRO_SECONDS, OPENING_BONUS, PHASE_HASTE, PHASE_OPENER, TURNING_ARMOUR, bossPhase, chooseBossAttack } from './boss';
 import { BRACE_SPEED, HERO_RADIUS, inArc, inRing, isPerfectDodge, windupTime, wrapAngle, type AttackDef } from './kinds';
 
+/** Someone the creatures may go for. Alone there is only the player's own hero. */
+export interface HeroTarget {
+  readonly slot: number;
+  readonly position: THREE.Vector3;
+  readonly velocity: THREE.Vector3;
+  readonly sprinting: boolean;
+  readonly down: boolean;
+  /** Radius of their light; 0 when it is off. */
+  readonly light: number;
+}
+
 /** Everything the behaviour needs from the rest of the game. */
 export interface CreatureHost {
   readonly now: number;
@@ -26,7 +37,7 @@ export interface CreatureHost {
   resolveCollision(position: THREE.Vector3, radius: number): boolean;
   damage(amount: number, kind: CreatureKind, from: THREE.Vector3): void;
   impulse(x: number, y: number, z: number): void;
-  emit(type: 'spawned' | 'alert' | 'attack' | 'hit' | 'died', creature: Creature, damage: number): void;
+  emit(type: 'spawned' | 'alert' | 'attack' | 'hit' | 'died', creature: Creature, damage: number, by?: number): void;
   particles(kind: ParticleKind, x: number, y: number, z: number, count: number, scale: number): void;
   shake(amount: number, x: number, z: number): void;
   /** A bridge deck (with a little of both banks). Creatures never fight on one. */
@@ -35,6 +46,20 @@ export interface CreatureHost {
   perfectDodge?(creature: Creature): void;
   /** The boss is met for the first time, or falls. */
   bossMoment?(kind: 'bossIntro' | 'bossDown', creature: Creature, seconds: number): void;
+
+  // Playing together. All of it may be left out.
+  /** The seat of the own hero, whom `heroPosition` and the rest are about. */
+  readonly slot?: number;
+  /** The other heroes on the mountain. */
+  readonly others?: readonly HeroTarget[];
+  /** In a shared run a number is never used twice, or guests would take one creature for another. */
+  readonly keepIds?: boolean;
+  healthScale?(boss: boolean): number;
+  /** A blow lands now: every other game checks it against its own hero. */
+  struck?(creature: Creature, attack: AttackDef): void;
+  threw?(boulder: Boulder, creature: Creature): void;
+  /** Taken off the mountain without a death. */
+  gone?(creature: Creature): void;
 }
 
 export interface Boulder {
@@ -74,6 +99,8 @@ const DRIVEN = 1.55;
 const RUNS_AWAY = 3.5;
 /** Speed of a wolf or leopard gathering itself to leap at someone who runs: between the hero's run and sprint. */
 const PACE_KEPT = 7;
+/** A creature that has picked a hero stays with them for this long, unless someone else strikes it. */
+export const TARGET_SECONDS = 4;
 /** Pause between the blocks of a volley. */
 const VOLLEY_GAP = 0.45;
 
@@ -87,16 +114,22 @@ export class CreatureSystem {
   lanternRadius = 0;
 
   private nextId = 1;
-  private lastAttackStart = new Map<CreatureKind, number>();
-  /** Wolf that currently has the pack's permission to dart in, and until when. */
-  private wolfTurn = 0;
-  private wolfTurnUntil = 0;
+  /** Per kind, and per seat of the hero it was against. */
+  private readonly lastAttackStart = new Map<CreatureKind, number[]>();
+  /** Per seat: the wolf that currently has the pack's permission to dart in, and until when. */
+  private readonly wolfTurn: number[] = [];
+  private readonly wolfTurnUntil: number[] = [];
   /** When the hero last began a dodge. */
   private dodgedAt = -99;
   /** The boss has been introduced; everything stands still until `truceUntil`. */
   private introduced = false;
   private truceUntil = -99;
-  private heroOnBridge = false;
+  private readonly onBridge: boolean[] = [];
+  /** The own hero, and everyone: the same list every frame. */
+  private readonly own: HeroTarget;
+  private readonly heroes: HeroTarget[] = [];
+  /** The one that the creature whose turn it is goes for. */
+  private hero: HeroTarget;
   /** Filled in anew for every choice, so that choosing allocates nothing. */
   private readonly choice = { phase: 0 as 0 | 1 | 2, distance: 0, facing: 0, specialReady: false, closing: 0, previous: '', roll: 0 };
 
@@ -104,10 +137,88 @@ export class CreatureSystem {
     for (let i = 0; i < 3; i++) {
       this.boulders.push({ active: false, t: 0, span: 1, owner: null, x: 0, y: 0, z: 0, fromX: 0, fromY: 0, fromZ: 0, toX: 0, toY: 0, toZ: 0 });
     }
+    const light = () => (this.lanternOn ? this.lanternRadius : 0);
+    this.own = this.hero = {
+      get slot() {
+        return host.slot ?? 0;
+      },
+      get position() {
+        return host.heroPosition;
+      },
+      get velocity() {
+        return host.heroVelocity;
+      },
+      get sprinting() {
+        return host.heroSprinting;
+      },
+      get down() {
+        return host.heroDown;
+      },
+      get light() {
+        return light();
+      },
+    };
+    this.heroes.push(this.own);
+  }
+
+  /** Everyone on the mountain, the own hero first. */
+  private gather(): void {
+    const { heroes } = this;
+    const { others } = this.host;
+    heroes.length = 1;
+    if (others) for (let i = 0; i < others.length; i++) heroes.push(others[i]);
+    for (let i = 0; i < heroes.length; i++) this.onBridge[heroes[i].slot] = this.host.onBridge?.(heroes[i].position.x, heroes[i].position.z) ?? false;
+  }
+
+  /** The hero with this seat, or the own one. */
+  private heroOf(slot: number): HeroTarget {
+    for (let i = 1; i < this.heroes.length; i++) if (this.heroes[i].slot === slot) return this.heroes[i];
+    return this.own;
+  }
+
+  /** Whom it goes for: the nearest who stands, kept for a while and never changed in the middle of a blow. */
+  private choose(c: Creature): HeroTarget {
+    const { heroes } = this;
+    if (heroes.length === 1) {
+      c.target = this.own.slot;
+      return this.own;
+    }
+    let current: HeroTarget | null = null;
+    let best: HeroTarget | null = null;
+    let near = Infinity;
+    let fallen: HeroTarget = this.own;
+    let nearFallen = Infinity;
+    for (let i = 0; i < heroes.length; i++) {
+      const h = heroes[i];
+      const d = Math.hypot(h.position.x - c.position.x, h.position.z - c.position.z);
+      if (h.down) {
+        if (d < nearFallen) {
+          nearFallen = d;
+          fallen = h;
+        }
+        continue;
+      }
+      if (h.slot === c.target) current = h;
+      if (d < near) {
+        near = d;
+        best = h;
+      }
+    }
+    if (!best) return fallen;
+    if (current && (c.busy || this.host.now < c.targetUntil)) return current;
+    if (best !== current) this.turnTo(c, best.slot);
+    c.targetUntil = this.host.now + TARGET_SECONDS;
+    return best;
+  }
+
+  private turnTo(c: Creature, slot: number): void {
+    if (this.wolfTurn[c.target] === c.id) this.wolfTurn[c.target] = 0;
+    c.target = slot;
+    c.targetUntil = this.host.now + TARGET_SECONDS;
   }
 
   spawn(kind: CreatureKind, at: THREE.Vector3, difficulty: number, boss: boolean): Creature {
-    const c = new Creature(this.nextId++, kind, at, this.host.seed, difficulty, boss);
+    const c = new Creature(this.nextId++, kind, at, this.host.seed, difficulty, boss, this.host.healthScale?.(boss));
     c.position.y = this.groundAt(c, at.x, at.z);
     c.home.copy(c.position);
     if (boss || kind === 'guardian') {
@@ -120,14 +231,17 @@ export class CreatureSystem {
   }
 
   clear(): void {
-    for (const c of this.live) c.removed = true;
+    for (const c of this.live) {
+      c.removed = true;
+      this.host.gone?.(c);
+    }
     for (const c of this.dying) c.removed = true;
     this.live.length = 0;
     this.dying.length = 0;
     for (const b of this.boulders) b.active = false;
-    this.nextId = 1;
+    if (!this.host.keepIds) this.nextId = 1;
     this.lastAttackStart.clear();
-    this.wolfTurn = 0;
+    this.wolfTurn.length = 0;
     this.lanternOn = false;
     this.lanternRadius = 0;
     this.introduced = false;
@@ -153,6 +267,19 @@ export class CreatureSystem {
   // ------------------------------------------------------------ hero acts on creatures
 
   damageInArc(origin: THREE.Vector3, direction: THREE.Vector3, range: number, arc: number, damage: number): number {
+    return this.inReach(origin, direction, range, arc, (c, dx, dz) => this.hurt(c, damage, dx, dz, this.own.slot));
+  }
+
+  /** A teammate's blow, as their game reported it. */
+  strikeIds(ids: readonly number[], damage: number, dx: number, dz: number, by: number): void {
+    for (const id of ids) {
+      const c = this.live.find((other) => other.id === id);
+      if (c) this.hurt(c, damage, dx, dz, by);
+    }
+  }
+
+  /** Calls `touch` for each creature the axe reaches and says how many there were. */
+  inReach(origin: THREE.Vector3, direction: THREE.Vector3, range: number, arc: number, touch: (c: Creature, dx: number, dz: number) => void): number {
     let dx = direction.x;
     let dz = direction.z;
     const length = Math.hypot(dx, dz);
@@ -169,27 +296,36 @@ export class CreatureSystem {
       if (Math.abs(c.position.y + c.lift - origin.y) > 3) continue;
       if (!inArc(origin.x, origin.z, dx, dz, range, arc, c.position.x, c.position.z, c.def.radius)) continue;
       hits++;
-      this.hurt(c, damage, dx, dz);
+      touch(c, dx, dz);
     }
     return hits;
   }
 
-  private hurt(c: Creature, damage: number, dx: number, dz: number): void {
+  /** What a hit looks like, on every machine. */
+  showHit(c: Creature, dx: number, dz: number): void {
     const p = c.position;
     c.flash = 1;
-    const dormant = c.state === 'dormant' || c.state === 'waking';
-    // Solid stone shrugs off most of a blow until it moves.
-    const opening = c.boss && (c.state === 'recover' || c.state === 'stagger');
-    const amount = dormant ? damage * 0.5 : opening ? damage * OPENING_BONUS : c.boss && c.phase > 0 && c.state === 'alert' ? damage * TURNING_ARMOUR : damage;
-    c.health = Math.max(0, c.health - amount);
     const y = p.y + c.lift + c.def.height * 0.55;
     if (c.kind === 'guardian') this.host.particles('rockDebris', p.x - dx * 0.5, y, p.z - dz * 0.5, 8, 0.7);
     else if (c.kind === 'crawler') this.host.particles('iceShards', p.x, y, p.z, 8, 0.6);
     else if (c.kind === 'wraith') this.host.particles('wraithMist', p.x, y, p.z, 8, 0.9);
     this.host.particles('hit', p.x - dx * c.def.radius * 0.6, y, p.z - dz * c.def.radius * 0.6, 8, 1);
-    this.host.emit('hit', c, amount);
+  }
+
+  private hurt(c: Creature, damage: number, dx: number, dz: number, by: number): void {
+    const p = c.position;
+    // Whoever strikes it has its attention, but it finishes the blow it has begun.
+    if (this.heroes.length > 1 && by !== c.target && !c.busy && !this.heroOf(by).down) this.turnTo(c, by);
+    this.hero = this.heroOf(c.target);
+    const dormant = c.state === 'dormant' || c.state === 'waking';
+    // Solid stone shrugs off most of a blow until it moves.
+    const opening = c.boss && (c.state === 'recover' || c.state === 'stagger');
+    const amount = dormant ? damage * 0.5 : opening ? damage * OPENING_BONUS : c.boss && c.phase > 0 && c.state === 'alert' ? damage * TURNING_ARMOUR : damage;
+    c.health = Math.max(0, c.health - amount);
+    this.showHit(c, dx, dz);
+    this.host.emit('hit', c, amount, by);
     if (c.health <= 0) {
-      this.kill(c);
+      this.kill(c, by);
       return;
     }
     if (dormant) {
@@ -238,7 +374,8 @@ export class CreatureSystem {
     }
   }
 
-  private kill(c: Creature): void {
+  /** On guests the host's word that it is dead leads here. */
+  kill(c: Creature, by?: number): void {
     const p = c.position;
     c.alerted = false;
     c.attack = null;
@@ -253,14 +390,14 @@ export class CreatureSystem {
       this.host.particles('rockDebris', p.x, y, p.z, 26, 1.4);
       this.host.particles('dust', p.x, p.y + 0.3, p.z, 14, 1.5);
     } else if (c.kind === 'crawler') this.host.particles('iceShards', p.x, y, p.z, 18, 1);
-    if (this.wolfTurn === c.id) this.wolfTurn = 0;
+    if (this.wolfTurn[c.target] === c.id) this.wolfTurn[c.target] = 0;
     if (c.boss) {
       for (const b of this.boulders) b.active = false;
       this.puff(c, p.x, p.z, 26, 1.8);
       this.host.shake(0.8, p.x, p.z);
       this.host.bossMoment?.('bossDown', c, 2.6);
     }
-    this.host.emit('died', c, 0);
+    this.host.emit('died', c, 0, by);
   }
 
   scare(position: THREE.Vector3, radius: number, seconds: number): void {
@@ -268,6 +405,7 @@ export class CreatureSystem {
     for (const c of this.live) {
       const d = Math.hypot(c.position.x - position.x, c.position.z - position.z);
       if (d > radius || c.kind === 'guardian') continue;
+      this.hero = this.heroOf(c.target);
       if (c.boss) {
         c.attack = null;
         c.cooldown = Math.max(c.cooldown, 0.8);
@@ -309,7 +447,7 @@ export class CreatureSystem {
     if (c.state === 'stampede' || c.state === 'windup' || c.delay > 0) return;
     if (direction === 0) {
       // Along the trail, more often than not past the hero: that is what makes it dangerous.
-      const past = this.host.heroPosition.z >= c.position.z ? 1 : -1;
+      const past = this.hero.position.z >= c.position.z ? 1 : -1;
       const away = c.position.z >= fromZ ? 1 : -1;
       direction = c.rng.chance(0.6) ? past : away;
     }
@@ -337,22 +475,27 @@ export class CreatureSystem {
   // ------------------------------------------------------------ per frame
 
   update(dt: number): void {
-    const host = this.host;
-    const hero = host.heroPosition;
-    this.heroOnBridge = host.onBridge?.(hero.x, hero.z) ?? false;
+    const { host, own } = this;
+    this.gather();
+    let rear = own.position.z;
+    for (let i = 1; i < this.heroes.length; i++) rear = Math.min(rear, this.heroes[i].position.z);
     for (let i = this.live.length - 1; i >= 0; i--) {
       const c = this.live[i];
+      this.hero = this.choose(c);
+      const hero = this.hero.position;
       const dx = hero.x - c.position.x;
       const dz = hero.z - c.position.z;
       const d = Math.hypot(dx, dz);
       c.distance = d;
+      c.viewDistance = this.hero === own ? d : Math.hypot(own.position.x - c.position.x, own.position.z - c.position.z);
       if (d > 1e-4) {
         c.toHeroX = dx / d;
         c.toHeroZ = dz / d;
       }
-      if (c.position.z < hero.z - REMOVE_BEHIND && !c.hold) {
+      if (c.position.z < rear - REMOVE_BEHIND && !c.hold) {
         c.removed = true;
         this.live.splice(i, 1);
+        host.gone?.(c);
         continue;
       }
       let step = dt;
@@ -375,6 +518,11 @@ export class CreatureSystem {
       this.step(c, step);
     }
     this.separate(dt);
+    this.fade(dt);
+  }
+
+  /** What goes on without any decision: deaths play out and thrown blocks fly. The same on every machine. */
+  fade(dt: number): void {
     for (let i = this.dying.length - 1; i >= 0; i--) {
       const c = this.dying[i];
       c.stateTime += dt;
@@ -394,7 +542,6 @@ export class CreatureSystem {
   }
 
   private step(c: Creature, dt: number): void {
-    const host = this.host;
     c.age += dt;
     c.stateTime += dt;
     c.cooldown = Math.max(0, c.cooldown - dt);
@@ -410,7 +557,7 @@ export class CreatureSystem {
       if (c.delay <= 0) this.startle(c);
     }
 
-    if (host.heroDown) this.backOff(c);
+    if (this.hero.down) this.backOff(c);
     else if (this.truce && !(c.boss && c.state === 'alert')) this.standStill(c);
     else if (c.state === 'flee') this.flee(c);
     else if (!this.combat(c, dt)) this.think(c, dt);
@@ -442,7 +589,7 @@ export class CreatureSystem {
 
   /** The hero is on a bridge: nobody follows, strikes across or waits right at its end. */
   private waitForBridge(c: Creature): boolean {
-    if (!this.heroOnBridge || c.busy || !c.alerted || c.kind === 'yak' || c.kind === 'guardian') return false;
+    if (!this.onBridge[this.hero.slot] || c.busy || !c.alerted || c.kind === 'yak' || c.kind === 'guardian') return false;
     if (c.state === 'idle' || c.state === 'patrol' || c.state === 'flee') return false;
     c.cooldown = Math.max(c.cooldown, 0.5);
     c.faceHero = true;
@@ -467,11 +614,12 @@ export class CreatureSystem {
 
   /** Limits how many of a kind strike together so the hero is not buried. */
   private mayAttack(c: Creature): boolean {
-    if (c.cooldown > 0 || this.host.heroDown || this.heroOnBridge) return false;
-    const last = this.lastAttackStart.get(c.kind);
+    const { slot } = this.hero;
+    if (c.cooldown > 0 || this.hero.down || this.onBridge[slot]) return false;
+    const last = this.lastAttackStart.get(c.kind)?.[slot];
     if (last !== undefined && this.host.now - last < c.def.attackGap) return false;
     let busy = 0;
-    for (const other of this.live) if (other !== c && other.kind === c.kind && other.busy) busy++;
+    for (const other of this.live) if (other !== c && other.kind === c.kind && other.busy && other.target === c.target) busy++;
     return busy < c.def.maxAttackers;
   }
 
@@ -482,7 +630,9 @@ export class CreatureSystem {
     c.setState('windup', windupTime(def, c.boss ? PHASE_HASTE[c.phase] : 1));
     c.thrown = 0;
     c.lastAttack = def.id;
-    this.lastAttackStart.set(c.kind, this.host.now);
+    let started = this.lastAttackStart.get(c.kind);
+    if (!started) this.lastAttackStart.set(c.kind, (started = []));
+    started[this.hero.slot] = this.host.now;
     this.aim(c, def);
     this.keepPace(c);
     this.host.emit('attack', c, 0);
@@ -494,12 +644,12 @@ export class CreatureSystem {
 
   /** Works out where the blow or leap will land if nothing changes. */
   private aim(c: Creature, def: AttackDef): void {
-    const host = this.host;
+    const { position: at, velocity: v } = this.hero;
     if (def.shape === 'projectile') {
       const flight = this.flightTime(c.distance);
       const left = Math.max(0, c.stateSpan - c.stateTime) + flight;
-      c.aimX = host.heroPosition.x + host.heroVelocity.x * left * def.lead;
-      c.aimZ = host.heroPosition.z + host.heroVelocity.z * left * def.lead;
+      c.aimX = at.x + v.x * left * def.lead;
+      c.aimZ = at.z + v.z * left * def.lead;
       return;
     }
     if (def.leap <= 0) {
@@ -511,8 +661,8 @@ export class CreatureSystem {
     const pursuit = this.pursues(c);
     const crouch = Math.max(0, c.stateSpan - c.stateTime);
     const left = (crouch + def.travel) * (pursuit ? Math.max(def.lead, 0.9) : def.lead);
-    const hx = host.heroPosition.x + host.heroVelocity.x * left;
-    const hz = host.heroPosition.z + host.heroVelocity.z * left;
+    const hx = at.x + v.x * left;
+    const hz = at.z + v.z * left;
     const dx = hx - c.position.x;
     const dz = hz - c.position.z;
     const d = Math.hypot(dx, dz) || 1;
@@ -549,7 +699,7 @@ export class CreatureSystem {
         }
         return true;
       }
-      if (c.kind === 'wraith' && this.lanternOn && this.lanternRadius > 1) {
+      if (c.kind === 'wraith' && this.hero.light > 1) {
         // The light came on: any lunge would have to cross it.
         this.cancel(c);
         return false;
@@ -619,14 +769,21 @@ export class CreatureSystem {
   /** The active window opens: the one moment the attack can hurt. */
   private strike(c: Creature, def: AttackDef): void {
     const host = this.host;
-    const p = c.position;
     c.setState('active', def.active);
-    const fx = Math.sin(c.heading);
-    const fz = Math.cos(c.heading);
     if (def.shape === 'projectile') {
       this.throwBoulder(c);
       return;
     }
+    host.struck?.(c, def);
+    this.land(c, def);
+  }
+
+  /** The blow lands here and now: how it looks, and whether the own hero is under it. The same on every machine. */
+  land(c: Creature, def: AttackDef): void {
+    const host = this.host;
+    const p = c.position;
+    const fx = Math.sin(c.heading);
+    const fz = Math.cos(c.heading);
     if (def.id === 'roar') {
       this.puff(c, p.x + fx * 2, p.z + fz * 2, 26, 2);
       host.shake(0.8, p.x, p.z);
@@ -682,12 +839,8 @@ export class CreatureSystem {
 
   private throwBoulder(c: Creature): void {
     c.thrown++;
-    let b: Boulder | null = null;
-    for (const candidate of this.boulders) if (!candidate.active && !b) b = candidate;
+    const b = this.freeBoulder(c);
     if (!b) return;
-    b.active = true;
-    b.owner = c;
-    b.t = 0;
     b.span = this.flightTime(Math.hypot(c.aimX - c.position.x, c.aimZ - c.position.z));
     b.fromX = c.position.x + Math.sin(c.heading) * 1.2;
     b.fromZ = c.position.z + Math.cos(c.heading) * 1.2;
@@ -698,6 +851,18 @@ export class CreatureSystem {
     b.x = b.fromX;
     b.y = b.fromY;
     b.z = b.fromZ;
+    this.host.threw?.(b, c);
+  }
+
+  freeBoulder(owner: Creature): Boulder | null {
+    for (const b of this.boulders) {
+      if (b.active) continue;
+      b.active = true;
+      b.owner = owner;
+      b.t = 0;
+      return b;
+    }
+    return null;
   }
 
   private updateBoulders(dt: number): void {
@@ -732,7 +897,7 @@ export class CreatureSystem {
 
   private afterAttack(c: Creature): void {
     if (c.kind === 'wolf') {
-      if (this.wolfTurn === c.id) this.wolfTurn = 0;
+      if (this.wolfTurn[c.target] === c.id) this.wolfTurn[c.target] = 0;
       c.setState('retreat', c.rng.range(0.9, 1.4));
     } else if (c.kind === 'leopard') {
       c.side = -c.side;
@@ -755,7 +920,7 @@ export class CreatureSystem {
   private senses(c: Creature): boolean {
     const front = c.toHeroX * Math.sin(c.heading) + c.toHeroZ * Math.cos(c.heading);
     let range = c.def.sense * (front > -0.2 ? 1 : 0.55);
-    if (this.host.heroSprinting) range *= 1.25;
+    if (this.hero.sprinting) range *= 1.25;
     return c.distance < range;
   }
 
@@ -819,7 +984,7 @@ export class CreatureSystem {
 
   /** Is the hero running away from this creature? Then it gives chase instead of circling. */
   private runsAway(c: Creature): boolean {
-    const v = this.host.heroVelocity;
+    const v = this.hero.velocity;
     return v.x * c.toHeroX + v.z * c.toHeroZ > RUNS_AWAY;
   }
 
@@ -845,6 +1010,9 @@ export class CreatureSystem {
 
   private thinkWolf(c: Creature): void {
     const now = this.host.now;
+    const { slot } = this.hero;
+    const turn = this.wolfTurn[slot] ?? 0;
+    const turnOver = now > (this.wolfTurnUntil[slot] ?? 0);
     switch (c.state) {
       case 'idle':
       case 'patrol':
@@ -876,8 +1044,8 @@ export class CreatureSystem {
         return;
       case 'chase': {
         // This wolf holds the turn and darts in.
-        if (this.wolfTurn !== c.id || now > this.wolfTurnUntil) {
-          if (this.wolfTurn === c.id) this.wolfTurn = 0;
+        if (turn !== c.id || turnOver) {
+          if (turn === c.id) this.wolfTurn[slot] = 0;
           c.cooldown = Math.max(c.cooldown, 0.8);
           c.setState('circle');
           return;
@@ -899,10 +1067,10 @@ export class CreatureSystem {
           c.stateTime = 0;
           if (c.rng.chance(0.4)) c.side = -c.side;
         }
-        const free = this.wolfTurn === 0 || now > this.wolfTurnUntil;
+        const free = turn === 0 || turnOver;
         if (free && c.distance < 9.5 && this.mayAttack(c)) {
-          this.wolfTurn = c.id;
-          this.wolfTurnUntil = now + 2.6;
+          this.wolfTurn[slot] = c.id;
+          this.wolfTurnUntil[slot] = now + 2.6;
           c.setState('chase');
         }
       }
@@ -1033,8 +1201,8 @@ export class CreatureSystem {
       return;
     }
     c.alerted = true;
-    const hold = this.lanternOn ? this.lanternRadius : 0;
-    if (this.lanternOn && c.distance < this.lanternRadius) {
+    const hold = this.hero.light;
+    if (hold > 0 && c.distance < hold) {
       // Caught inside the light: driven out fast.
       if (c.state !== 'circle') c.setState('circle');
       this.go(c, -c.toHeroX, -c.toHeroZ, c.def.run * 1.3);
@@ -1145,8 +1313,8 @@ export class CreatureSystem {
     const host = this.host;
     if (c.state !== 'stampede') {
       c.alerted = false;
-      if (host.heroSprinting && c.distance < c.def.sense) {
-        this.spook(c, host.heroPosition.x, host.heroPosition.z, 0);
+      if (this.hero.sprinting && c.distance < c.def.sense) {
+        this.spook(c, this.hero.position.x, this.hero.position.z, 0);
         return;
       }
       if (c.state !== 'idle' && c.state !== 'patrol') c.setState('idle');
@@ -1178,24 +1346,33 @@ export class CreatureSystem {
     if (c.position.z > host.maxZ - 12) c.side = -1;
     if (c.stateTime % 0.4 < dt) this.puff(c, c.position.x, c.position.z, 4, 0.9);
 
+    this.trample(c);
+    if (c.stateTime >= c.stateSpan) {
+      c.alerted = false;
+      c.home.copy(c.position);
+      c.timer = c.rng.range(4, 9);
+      c.setState('idle');
+    }
+  }
+
+  /** A bolting yak throws whoever is in its way. Every machine looks after its own hero. */
+  trample(c: Creature): void {
+    const host = this.host;
     const def = c.def.attacks.stampede;
     if (c.special <= 0 && c.speed > 3 && Math.abs(host.heroPosition.y - c.position.y) < 1.6) {
       const fx = Math.sin(c.heading);
       const fz = Math.cos(c.heading);
       if (inArc(c.position.x, c.position.z, fx, fz, def.reach, def.arc, host.heroPosition.x, host.heroPosition.z, HERO_RADIUS)) {
         // Thrown to whichever side the hero is on, not dragged along in front.
-        const across = c.toHeroX * fz - c.toHeroZ * fx;
+        const own = this.hero === this.own;
+        const x = own ? c.toHeroX : host.heroPosition.x - c.position.x;
+        const z = own ? c.toHeroZ : host.heroPosition.z - c.position.z;
+        const across = x * fz - z * fx;
         const s = across >= 0 ? 1 : -1;
         const hit = this.hitHero(c, def, c.position, fz * s * 0.85 + fx * 0.5, -fx * s * 0.85 + fz * 0.5);
         c.special = hit ? def.cooldown : 0.45;
         if (!hit) this.judgeDodge(c, 0);
       }
-    }
-    if (c.stateTime >= c.stateSpan) {
-      c.alerted = false;
-      c.home.copy(c.position);
-      c.timer = c.rng.range(4, 9);
-      c.setState('idle');
     }
   }
 
@@ -1255,7 +1432,7 @@ export class CreatureSystem {
       }
     }
     // The guard of the pass bounds after anyone who tries to run past; nobody outruns it.
-    const bounding = c.boss && this.host.heroSprinting && c.distance > 4.5;
+    const bounding = c.boss && this.hero.sprinting && c.distance > 4.5;
     const pace = bounding ? 2.5 : (c.boss ? 1.15 : 1) * (c.enraged ? 1.4 : 1);
     if (c.distance > 2.4) this.approach(c, c.def.run * pace);
     else c.faceHero = true;
@@ -1279,7 +1456,7 @@ export class CreatureSystem {
     c.heading = wrapAngle(c.heading + Math.max(-max, Math.min(max, delta)));
   }
 
-  private groundAt(c: Creature, x: number, z: number): number {
+  groundAt(c: Creature, x: number, z: number): number {
     const ground = this.host.heightAt(x, z);
     return c.kind === 'wraith' ? ground + Math.max(0, this.host.waterDepthAt(x, z)) : ground;
   }
@@ -1386,7 +1563,7 @@ export class CreatureSystem {
       if (p.x !== c.settledX || p.z !== c.settledZ) this.settle(c);
     } else p.y = this.groundAt(c, p.x, p.z);
 
-    if (c.kind === 'wraith' && this.lanternOn && !c.busy) this.holdAtLight(c, startX, startZ);
+    if (c.kind === 'wraith' && !c.busy) this.holdAtLight(c, startX, startZ);
 
     const moved = Math.hypot(p.x - startX, p.z - startZ) / Math.max(dt, 1e-4);
     c.speed = moved;
@@ -1421,11 +1598,14 @@ export class CreatureSystem {
 
   /** A wraith that was outside the light may not step into it. */
   private holdAtLight(c: Creature, startX: number, startZ: number): void {
-    const hero = this.host.heroPosition;
-    const before = Math.hypot(startX - hero.x, startZ - hero.z);
-    const after = Math.hypot(c.position.x - hero.x, c.position.z - hero.z);
-    if (before >= this.lanternRadius && after < this.lanternRadius && after > 1e-3) {
-      const k = this.lanternRadius / after;
+    for (let i = 0; i < this.heroes.length; i++) {
+      const radius = this.heroes[i].light;
+      if (radius <= 0) continue;
+      const hero = this.heroes[i].position;
+      const before = Math.hypot(startX - hero.x, startZ - hero.z);
+      const after = Math.hypot(c.position.x - hero.x, c.position.z - hero.z);
+      if (before < radius || after >= radius || after <= 1e-3) continue;
+      const k = radius / after;
       c.position.x = hero.x + (c.position.x - hero.x) * k;
       c.position.z = hero.z + (c.position.z - hero.z) * k;
       c.position.y = this.groundAt(c, c.position.x, c.position.z);

@@ -44,6 +44,40 @@ describe('the layer in the game', () => {
     expect(h.progress.report!.stones.total).toBeGreaterThan(0);
   });
 
+  it('counts only the own kills in a shared run, and every kill alone', () => {
+    const h = joined();
+    const died = (by?: number) => h.ctx.events.emit('creature:died', { kind: 'wolf', position: h.player.position, ...(by === undefined ? null : { by }) });
+    const points = () => h.progress.hud.score;
+    h.start();
+    died();
+    const alone = points();
+    expect(alone).toBeGreaterThan(0);
+    const ctx = h.ctx as unknown as { coop: { self: number } | null };
+    ctx.coop = { self: 1 };
+    died(0);
+    died();
+    expect(points()).toBe(alone);
+    died(1);
+    expect(points()).toBeGreaterThan(alone);
+    ctx.coop = null;
+  });
+
+  it('starts flow again when down in a shared run, and the run goes on', () => {
+    const h = joined();
+    h.start();
+    for (let i = 0; i < 12; i++) h.ctx.events.emit('creature:died', { kind: 'wolf', position: h.player.position });
+    expect(h.progress.hud.multiplier).toBeGreaterThan(1);
+    h.ctx.events.emit('player:downed', { cause: 'wolf' });
+    h.progress.update(0.1);
+    expect(h.progress.hud.multiplier).toBe(1);
+    expect(h.progress.report).toBeNull();
+    expect(h.progress.hud.active).toBe(true);
+    h.ctx.events.emit('run:revived', {});
+    const before = h.progress.hud.score;
+    h.ctx.events.emit('creature:died', { kind: 'wolf', position: h.player.position });
+    expect(h.progress.hud.score).toBeGreaterThan(before);
+  });
+
   it('says once that the cairn of the last fall was passed', () => {
     const h = joined();
     h.start();

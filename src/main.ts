@@ -24,6 +24,7 @@ import { connectProgress } from './meta/connect';
 import { createAudio } from './audio';
 import { createMonetization } from './monetization';
 import { createContent } from './content';
+import type { CoopSession } from './coop';
 
 async function boot(): Promise<void> {
   startScrollReporter();
@@ -60,6 +61,8 @@ async function boot(): Promise<void> {
     debug,
     clock: { now: 0, frame: 0 },
     vitals: { health: 100, maxHealth: 100, warmth: 100, maxWarmth: 100, stamina: 100, maxStamina: 100 },
+    net: null,
+    coop: null,
   } as unknown as GameContext;
 
   ctx.progress = connectProgress(ctx);
@@ -78,6 +81,19 @@ async function boot(): Promise<void> {
   ctx.ui = createUi(ctx, uiRoot);
   const flow = new Flow(ctx);
   ctx.flow = flow;
+
+  // Playing together is loaded when it is first asked for. Alone, not a byte of it is fetched.
+  let session: CoopSession | null = null;
+  let opening: Promise<CoopSession> | null = null;
+  const openCoop = (dev: boolean) => (opening ??= import('./coop').then(
+    ({ createCoopSession }) => (session = createCoopSession(ctx, { storage, dev, teammates: (list) => map.setTeammates(list) })),
+    (error) => {
+      // No connection just now: the next attempt may succeed.
+      opening = null;
+      throw error;
+    },
+  ));
+  ctx.openNet = () => openCoop(false).then((s) => s.net);
 
   const modules: Module[] = [
     ctx.content,
@@ -129,7 +145,11 @@ async function boot(): Promise<void> {
   if (debug.enabled) (window as unknown as { __shikhar: GameContext }).__shikhar = ctx;
 
   await ctx.world.buildCamp();
-  if (debug.autostart) await flow.startRun(debug.autostart);
+  if (debug.coop) {
+    await flow.toMenu();
+    void openCoop(true).then((s) => s.meet(debug.coop!, debug.autostart ?? 'route1', debug.seed ?? 0))
+      .catch((error: unknown) => console.error('[coop] could not meet', error));
+  } else if (debug.autostart) await flow.startRun(debug.autostart);
   else if (debug.scene === 'camp') {
     await flow.toMenu();
     await flow.toCamp();
@@ -165,10 +185,15 @@ async function boot(): Promise<void> {
     lastFrame = now;
     perf.beginFrame(now);
 
+    // Before anything else, in every state, and always in real time.
+    if (session) step('coop', () => session?.update(dt));
     const before = flow.state;
-    step('flow', () => flow.update(before === 'run' ? dt : 0));
+    step('flow', () => flow.update(before === 'run' || ctx.coop ? dt : 0));
     const state = flow.state;
-    const simulating = state === 'run' || state === 'runOver';
+    // A shared run does not wait for anyone's menu, and nobody may bend its time.
+    const shared = ctx.coop !== null;
+    feel.shared = shared;
+    const simulating = state === 'run' || state === 'runOver' || (shared && state === 'paused');
     const idleScene = state === 'menu' || state === 'camp';
     // Hit-stop and slow motion act on play time only; they end with the run.
     if (state !== 'run') feel.reset();
@@ -176,7 +201,7 @@ async function boot(): Promise<void> {
     if (simulating) {
       ctx.clock.now += playDt;
       step('gameplay', () => ctx.gameplay.update?.(playDt));
-      if (state === 'run') step('progress', () => ctx.progress?.update(playDt));
+      if (state === 'run' || (shared && state === 'paused')) step('progress', () => ctx.progress?.update(playDt));
       step('creatures', () => ctx.creatures.update?.(playDt));
       step('player', () => ctx.player.update?.(playDt));
       step('world', () => ctx.world.update(playDt, ctx.player.position));
@@ -198,7 +223,7 @@ async function boot(): Promise<void> {
     step('ui', () => ctx.ui.update?.(dt));
     step('map', () => map.update(dt));
     step('monetization', () => ctx.monetization.update?.(dt));
-    step('render', () => ctx.render.render(state === 'paused' || state === 'boot' ? 0 : playDt));
+    step('render', () => ctx.render.render((state === 'paused' && !shared) || state === 'boot' ? 0 : playDt));
   };
   requestAnimationFrame(frame);
 
