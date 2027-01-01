@@ -22,7 +22,7 @@ export interface SfxDef extends SfxSpec {
 
 /** The contract's ids, for the measurement hook and tests. */
 /** Interface sounds that are in the contract but defined with the rest of their family in sfxExtra. */
-const CONTRACT_UI = ['uiTab', 'uiOpen', 'uiClose', 'uiSelect', 'uiTick', 'uiLocked'] as const;
+const CONTRACT_UI = ['uiTab', 'uiOpen', 'uiClose', 'uiSelect', 'uiTick', 'uiLocked', 'uiToast', 'uiBest', 'flowStep', 'flowToken', 'gradeStamp', 'medalTap', 'chestOpen', 'rankUp'] as const;
 export const SFX_IDS = [...Object.keys(CORE_SFX), ...CONTRACT_UI] as SfxId[];
 export const EXTRA_IDS = [...Object.keys(EXTRA_SFX), ...Object.keys(THRILL_SFX)].filter(
   (id) => !(CONTRACT_UI as readonly string[]).includes(id),

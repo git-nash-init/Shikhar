@@ -13,6 +13,8 @@ import type { InputState } from './input';
 import type { SaveStore } from './save';
 import type { I18n } from './i18n';
 import type { DebugOptions } from './debug';
+import type { MapApi } from '../map/types';
+import type { Progress } from '../meta/connect';
 import type { CoopResult, HeroSample, IncomingEvent, NetApi } from '../net';
 import type { CoopRun } from '../coop/types';
 
@@ -253,6 +255,12 @@ export interface GameEvents {
   'hazard:cleared': { kind: HazardKind; untouched: boolean };
   /** Right after `run:started`: what this run has to find. */
   'run:layout': { relics: number };
+  /** The hero went past the cairn of their last fall on this route. */
+  'cairn:passed': Record<string, never>;
+  /** Co-op: climbers in the party, this one included. After `run:started` and when someone joins. */
+  'coop:party': { players: number };
+  /** Co-op: this player helped a friend back up. */
+  'coop:revivedTeammate': Record<string, never>;
   'item:collected': { kind: ItemKind; amount: number; position: THREE.Vector3 };
   'item:used': { kind: ToolId };
   'weather:changed': { weather: WeatherState };
@@ -367,6 +375,11 @@ export interface MaterialLibrary {
 }
 
 export type ParticleKind =
+  | 'trailEmbers'
+  | 'trailPetals'
+  | 'trailGlow'
+  | 'trailStars'
+  | 'trailFireflies'
   | 'snowPuff'
   | 'dust'
   | 'splash'
@@ -546,6 +559,8 @@ export interface PlayerApi extends Module {
    * figure, as an image address usable in <img src>. Cached per id and expression.
    * Returns null when it cannot be made (no renderer yet).
    */
+  /** The climber at camp shows a gesture from the wardrobe; false when it has no movement yet. */
+  emote?(id: string): boolean;
   getPortrait?(id: CharacterId | NpcId, opts?: { size?: number; expression?: ExpressionId }): string | null;
 }
 
@@ -581,6 +596,8 @@ export interface UpgradeView {
   maxLevel: number;
   /** Cost of the next level in stones; null at max level. */
   cost: number | null;
+  /** The cost before the rank's discount, when there is one. */
+  fullCost?: number;
 }
 
 export interface RouteView {
@@ -654,6 +671,14 @@ export type SfxId =
   | 'uiSelect'
   | 'uiTick'
   | 'uiLocked'
+  | 'uiToast'
+  | 'uiBest'
+  | 'flowStep'
+  | 'flowToken'
+  | 'gradeStamp'
+  | 'medalTap'
+  | 'chestOpen'
+  | 'rankUp'
   | 'stepGrass'
   | 'stepSnow'
   | 'stepRock'
@@ -795,6 +820,10 @@ export interface GameContext {
   audio: AudioApi;
   monetization: MonetizationApi;
   content: ContentApi;
+  /** Flow, missions, rank and the rest of the layer between runs (src/meta). Missing in some tests. */
+  progress?: Progress;
+  /** The route map (src/map). Missing in some tests. */
+  map?: MapApi;
   /** Playing together, menus included. Null until `openNet` has been called. */
   net: NetApi | null;
   /** The run the party is on. Null alone, in the lobby and at camp. */

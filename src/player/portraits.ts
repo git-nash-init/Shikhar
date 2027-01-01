@@ -9,6 +9,7 @@ import { DogRig } from './dogRig';
 import { gradeFor, type FigureMaterials } from './figure';
 import { HumanRig } from './humanRig';
 import { sculptSteps } from './modelCache';
+import { PLAIN, outfitOf, type Outfit } from './outfit';
 import { getHumanSpec } from './skeleton';
 
 export type PortraitId = CharacterId | NpcId;
@@ -56,12 +57,21 @@ export class Portraits {
 
   constructor(private ctx: GameContext, private materials: () => FigureMaterials) {}
 
+  /** Climbers are pictured in what they wear; the people of the camp never change. */
+  private wear(id: PortraitId): Outfit {
+    return id === 'pema' || id === 'tenzin' || id === 'sheru' ? PLAIN : outfitOf(this.ctx);
+  }
+
+  private keyOf(id: PortraitId, expression: ExpressionId | undefined, size: number | undefined): string {
+    return `${portraitKey(id, expression, size)}|${this.wear(id).key}`;
+  }
+
   /** What the camp screens will ask for: the roster, then the chosen climber for the trail. */
   private next(): Job | null {
     const chosen = this.ctx.save.data.selectedCharacter;
     const roster: Job[] = (['tara', 'dorje', 'kabir', 'meher'] as const).map((id) => ({ id, size: ROSTER_SIZE }));
     roster.push({ id: chosen, size: RUN_SIZE, expression: 'neutral' }, { id: chosen, size: RUN_SIZE });
-    return roster.find((job) => !this.pictures.has(portraitKey(job.id, job.expression, job.size))) ?? null;
+    return roster.find((job) => !this.pictures.has(this.keyOf(job.id, job.expression, job.size))) ?? null;
   }
 
   /** Called every frame at camp: does one small piece of the next picture. */
@@ -94,9 +104,9 @@ export class Portraits {
   }
 
   private *make(job: Job): Generator<void, void> {
-    if (job.id !== 'sheru') yield* sculptSteps(job.id, gradeFor(this.ctx, 'close'));
+    if (job.id !== 'sheru') yield* sculptSteps(job.id, gradeFor(this.ctx, 'close'), this.wear(job.id));
     yield;
-    const key = portraitKey(job.id, job.expression, job.size);
+    const key = this.keyOf(job.id, job.expression, job.size);
     if (this.pictures.has(key)) return;
     // The picture's light needs its own shader: let the driver build it on the side.
     const { scene, camera } = this.setStage();
@@ -123,7 +133,7 @@ export class Portraits {
   private compiled = false;
 
   get(id: PortraitId, opts: { size?: number; expression?: ExpressionId } = {}): string | null {
-    const key = portraitKey(id, opts.expression, opts.size);
+    const key = this.keyOf(id, opts.expression, opts.size);
     const known = this.pictures.get(key);
     if (known) return known;
     const { ctx } = this;
@@ -169,7 +179,7 @@ export class Portraits {
   private render(id: PortraitId, expression: ExpressionId, size: number, later = false): string | null | Promise<string | null> {
     const { scene, camera, quad, flat } = this.setStage();
     const { renderer } = this.ctx.render;
-    const rig = id === 'sheru' ? new DogRig(this.materials(), gradeFor(this.ctx, 'close')) : new HumanRig(id, this.materials(), gradeFor(this.ctx, 'close'), 'none');
+    const rig = id === 'sheru' ? new DogRig(this.materials(), gradeFor(this.ctx, 'close')) : new HumanRig(id, this.materials(), gradeFor(this.ctx, 'close'), 'none', this.wear(id));
     const wide = size * 2;
     const large = new THREE.WebGLRenderTarget(wide, wide, { type: renderer.extensions.has('EXT_color_buffer_float') ? THREE.HalfFloatType : THREE.UnsignedByteType });
     const small = new THREE.WebGLRenderTarget(size, size, { depthBuffer: false });

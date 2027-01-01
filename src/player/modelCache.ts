@@ -9,6 +9,7 @@ import { buildShapes, type Shape } from './faceRig';
 import type { Grade } from './figure';
 import { buildHumanSteps, getHumanSpec, type HumanId } from './humanModel';
 import { finish, type FaceData } from './meshBuilder';
+import { PLAIN, type Outfit } from './outfit';
 
 interface Sculpt {
   geometry: THREE.BufferGeometry;
@@ -20,15 +21,15 @@ interface Sculpt {
 const LIMIT = 10;
 const cache = new Map<string, Sculpt>();
 
-const keyOf = (id: HumanId, grade: Grade): string => `${id}:${grade.detail.toFixed(2)}:${grade.fit.triangles}:${grade.fit.influences}`;
+const keyOf = (id: HumanId, grade: Grade, wear: Outfit): string => `${id}:${wear.key}:${grade.detail.toFixed(2)}:${grade.fit.triangles}:${grade.fit.influences}`;
 
 /** Makes sure a figure is in the cache, a piece at a time. */
-export function* sculptSteps(id: HumanId, grade: Grade): Generator<void, Sculpt> {
-  const key = keyOf(id, grade);
+export function* sculptSteps(id: HumanId, grade: Grade, wear: Outfit = PLAIN): Generator<void, Sculpt> {
+  const key = keyOf(id, grade, wear);
   let made = cache.get(key);
   if (made) cache.delete(key);
   else {
-    const { geometry, face } = yield* buildHumanSteps(id, grade.detail, grade.fit);
+    const { geometry, face } = yield* buildHumanSteps(id, grade.detail, grade.fit, wear);
     yield;
     made = { geometry, face, shapes: yield* buildShapes(getHumanSpec(id).face, face) };
     if (cache.size >= LIMIT) cache.delete(cache.keys().next().value!);
@@ -38,8 +39,8 @@ export function* sculptSteps(id: HumanId, grade: Grade): Generator<void, Sculpt>
 }
 
 /** The geometry returned is the caller's to dispose. */
-export function sculptHuman(id: HumanId, grade: Grade): Sculpt {
-  const made = finish(sculptSteps(id, grade));
+export function sculptHuman(id: HumanId, grade: Grade, wear: Outfit = PLAIN): Sculpt {
+  const made = finish(sculptSteps(id, grade, wear));
   // Only the skin moves; every other buffer could be shared, but three frees GPU
   // buffers per geometry, so a plain clone is the safe choice.
   return { ...made, geometry: made.geometry.clone() };

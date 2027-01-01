@@ -37,7 +37,7 @@ export { localDay, type LocalDay } from './day';
 export { metaStrings, sayLine, type Line } from './strings';
 export type { HudState, Pop, PopKind } from './scorer';
 export type { Perks } from './collections';
-export type { CosmeticDef, CosmeticSlot } from './cosmetics';
+export { SLOTS, cosmetic, type CosmeticDef, type CosmeticSlot } from './cosmetics';
 export type { Chest, ChestCard } from './chest';
 export type { Grade, MedalId } from './tables';
 
@@ -201,6 +201,8 @@ export interface MetaLayer {
   /** Wears a piece the player owns, or takes the slot off with null. */
   equip(slot: CosmeticSlot, id: string | null): boolean;
   perks(): Perks;
+  /** What is worn, by slot. */
+  readonly equipped: Readonly<Partial<Record<CosmeticSlot, string>>>;
   /** Where the hero last fell on this route, for the cairn. */
   lastFall(routeId: RouteId): Readonly<Cairn> | null;
 }
@@ -675,6 +677,10 @@ export function createMeta(save: MetaSave, now: LocalDay): MetaLayer {
     },
     update(dt) {
       scorer.update(dt);
+    },
+    get equipped() {
+      fresh();
+      return state.equipped;
     },
     missionNow(index) {
       const slot = dayRecord?.slots[index];

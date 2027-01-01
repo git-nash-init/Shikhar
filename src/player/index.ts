@@ -18,6 +18,7 @@ import {
   ATTACK, DODGE, GRIP_SECONDS, MOVE, SCRAMBLE_ENTER, SLIDE_EXIT, SLIDE_ENTER, Pacer, SprintGate,
   angleDelta, approach, dampAngle, dodgeSpeed, fall, gradeFactor, jumpVelocity, shouldSlide, slopeAngle, wadeFactor, type Axis,
 } from './movement';
+import { leaveTrail, outfitOf } from './outfit';
 import { Portraits } from './portraits';
 import { TeammateFigure } from './remoteHero';
 
@@ -115,10 +116,11 @@ export function createPlayer(ctx: GameContext): PlayerApi {
   const heightAt = (x: number, z: number) => ctx.world.heightAt(x, z);
 
   function buildRig(id: CharacterId): void {
-    const key = `${id}:${ctx.render.tier}`;
+    const wear = outfitOf(ctx);
+    const key = `${id}:${ctx.render.tier}:${wear.key}`;
     if (rig && rigKey === key) return;
     rig?.dispose();
-    rig = new HumanRig(id, getMaterials(), gradeFor(ctx, 'hero'), 'axe');
+    rig = new HumanRig(id, getMaterials(), gradeFor(ctx, 'hero'), 'axe', wear);
     rigKey = key;
     rig.anchor = object;
     rig.ground = heightAt;
@@ -255,6 +257,7 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     if (surface === 'water') ctx.render.spawnParticles('splash', puff, puffOpts);
     else if (surface === 'snow') ctx.render.spawnParticles('footSnow', puff, puffOpts);
     else if ((surface === 'dirt' && !low) || (sprint && (surface === 'dirt' || surface === 'grass' || surface === 'rock' || surface === 'stone'))) ctx.render.spawnParticles('footDust', puff, puffOpts);
+    leaveTrail(ctx, puff, sprint);
   }
 
   function landed(impact: number): void {
@@ -788,6 +791,7 @@ export function createPlayer(ctx: GameContext): PlayerApi {
     setCameraMode(mode, target) {
       camera.setMode(mode, target);
     },
+    emote: (id) => camp.emote(id),
     getPortrait(id, opts) {
       return portraits.get(id, opts);
     },

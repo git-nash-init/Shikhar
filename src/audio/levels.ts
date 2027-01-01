@@ -53,6 +53,8 @@ export const LEVELS: Partial<Record<AnySfxId, number>> = {
   uiToast: 0.809,
   uiReveal: 0.628,
   uiBest: 0.639,
+  gradeStamp: 0.7,
+  rankUp: 0.47,
   nearMiss: 3.298,
   slowIn: 0.564,
   slowOut: 1.668,

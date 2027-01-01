@@ -4,6 +4,7 @@ import { getRouteDef } from '../core/constants';
 import { vista, wordmark } from './art';
 import { h, iconEl } from './dom';
 import { dialog, type Kit, type Modals } from './kit';
+import { goalBar } from './metaParts';
 import { formatTime } from './logic';
 import { fullscreenButton } from './screenmode';
 import { keyLine, type KeyId } from './keys';
@@ -111,13 +112,20 @@ export function pauseScreen(kit: Kit, modals: Modals, settings: SettingsUi): HTM
       ),
     );
   const run = kit.ctx.gameplay.run;
+  const { progress } = kit.ctx;
+  // The three of today with this climb counted in: what is nearly done is a reason to go on.
+  const missions = progress && run && kit.ctx.save.data.tutorialDone ? progress.camp(progress.today()).missions.slice(0, 3) : [];
+  const goals = missions.length === 0 ? null : h('div', 'sk-pause-goals', ...missions.map((m, i) => {
+    const at = m.done ? m.target : Math.min(m.target, progress!.missionNow(i));
+    return h('p', at >= m.target ? 'is-done' : '', h('span', '', h('span', '', kit.line(m.text)), h('b', 'sk-num', kit.t('meta.progress', { n: kit.num(at), target: kit.num(m.target) }))), goalBar(at / m.target));
+  }));
   let soFar: HTMLElement | null = null;
   if (run) {
     const fact = (icon: Parameters<typeof iconEl>[0], label: string, value: string) =>
       h('div', 'sk-fact', iconEl(icon), h('span', '', h('small', '', label), h('b', 'sk-num', value)));
     soFar = h(
       'section',
-      'sk-glass sk-sofar',
+      `sk-glass sk-sofar${goals ? ' has-goals' : ''}`,
       h('div', 'sk-sofar-art', vista(run.plan.routeId), h('div', '', h('small', 'sk-kicker', kit.t('ui.pause.soFar')), h('h2', '', kit.name(`route.${run.plan.routeId}.name`, run.plan.routeId)))),
       journey(kit, run.plan.stages.map((stage) => stage.biome), run.stageIndex),
       h(
@@ -128,6 +136,7 @@ export function pauseScreen(kit: Kit, modals: Modals, settings: SettingsUi): HTM
         fact('clock', kit.t('ui.result.time'), formatTime(run.elapsed)),
         fact('trail', kit.t('ui.result.distance'), kit.t('ui.metres', { n: kit.num(run.distance) })),
       ),
+      goals,
     );
   }
   return h(

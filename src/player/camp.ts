@@ -8,6 +8,7 @@ import { Pace, bodyRate, faceRate, inView } from './attention';
 import { FigureMaterials, gradeFor } from './figure';
 import { HumanRig } from './humanRig';
 import { angleDelta } from './movement';
+import { outfitOf } from './outfit';
 import { getHumanSpec } from './skeleton';
 
 /**
@@ -24,6 +25,7 @@ export class Camp {
   readonly fire = new THREE.Vector3();
   private tier = '';
   private climberId: CharacterId | null = null;
+  private worn = '';
   private climber: HumanRig | null = null;
   private pema: HumanRig | null = null;
   private tenzin: HumanRig | null = null;
@@ -82,11 +84,13 @@ export class Camp {
   refreshClimber(): boolean {
     if (!this.active) return false;
     const id = this.ctx.save.data.selectedCharacter;
-    if (this.climber && this.climberId === id) return false;
+    const wear = outfitOf(this.ctx);
+    if (this.climber && this.climberId === id && this.worn === wear.key) return false;
     const change = this.climber !== null;
     this.climber?.dispose();
     this.climberId = id;
-    this.climber = new HumanRig(id, this.materials(), gradeFor(this.ctx, 'close'), 'none');
+    this.worn = wear.key;
+    this.climber = new HumanRig(id, this.materials(), gradeFor(this.ctx, 'close'), 'none', wear);
     this.place(this.climber, SPOTS.climber);
     this.climber.object.rotation.y = CLIMBER_FACING;
     this.climber.headShare = 0.62;
@@ -96,6 +100,20 @@ export class Camp {
     this.head(this.climber, this.heads.climber, this.seat.eyes);
     this.climber.play(change ? 'wave' : 'idle');
     this.fresh = change ? 0 : 10;
+    return true;
+  }
+
+  /** The climber shows a gesture from the wardrobe. False for one that has no movement yet. */
+  emote(id: string): boolean {
+    const { climber } = this;
+    if (!this.active || !climber) return false;
+    if (id === 'emote.wave') climber.play('wave');
+    else if (id === 'emote.sit') climber.play('sit');
+    else if (id === 'emote.salute') {
+      climber.progress = 0;
+      climber.setClip('cheer', 0.25);
+    } else return false;
+    this.fresh = 0;
     return true;
   }
 
@@ -136,6 +154,7 @@ export class Camp {
     const { climber, pema, tenzin, sheru } = this;
     if (!climber || !pema || !tenzin || !sheru) return;
     this.fresh += dt;
+    if (this.climber?.clip === 'cheer') this.climber.progress = Math.min(1, this.fresh / 0.9);
     const camera = this.ctx.render.camera.position;
     // A small round of talk: Pema, then Tenzin, then a pause.
     const turn = this.time % 26;

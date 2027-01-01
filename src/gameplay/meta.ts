@@ -4,9 +4,9 @@ import type { GameContext, MetaApi, RouteId } from '../core/types';
 import { dailyRoute, dailySeed, dayKeyUtc } from './plan';
 import { UPGRADES, upgradeCost, upgradeLevel } from './upgrades';
 
-type MetaContext = Pick<GameContext, 'save' | 'events'>;
+type MetaContext = Pick<GameContext, 'save' | 'events' | 'progress'>;
 
-export function createMeta(ctx: MetaContext): MetaApi {
+export function createCampMeta(ctx: MetaContext): MetaApi {
   const isRouteUnlocked = (id: RouteId): boolean => {
     const { requires } = getRouteDef(id);
     return requires === null || ctx.save.data.summitedRoutes.includes(requires);
@@ -15,17 +15,23 @@ export function createMeta(ctx: MetaContext): MetaApi {
     ctx.save.commit();
     ctx.events.emit('meta:changed', {});
   };
+  /** The rank's share off the gear, rounded to five stones like every price. */
+  const priceOf = (full: number | null): number | null =>
+    full === null ? null : Math.round((full * (1 - (ctx.progress?.perks().gearDiscount ?? 0) / 100)) / 5) * 5;
   return {
     listUpgrades: () =>
       UPGRADES.map((def) => {
         const level = upgradeLevel(ctx.save.data.upgrades, def);
+        const full = upgradeCost(def, level);
+        const cost = priceOf(full);
         return {
           id: def.id,
           nameKey: `upgrade.${def.id}.name`,
           descKey: `upgrade.${def.id}.desc`,
           level,
           maxLevel: def.maxLevel,
-          cost: upgradeCost(def, level),
+          cost,
+          ...(full !== null && cost !== full ? { fullCost: full } : {}),
         };
       }),
     buyUpgrade(id) {
@@ -33,7 +39,7 @@ export function createMeta(ctx: MetaContext): MetaApi {
       if (!def) return false;
       const { data } = ctx.save;
       const level = upgradeLevel(data.upgrades, def);
-      const cost = upgradeCost(def, level);
+      const cost = priceOf(upgradeCost(def, level));
       if (cost === null || data.stones < cost) return false;
       data.stones -= cost;
       data.upgrades[id] = level + 1;

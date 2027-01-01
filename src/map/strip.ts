@@ -241,7 +241,9 @@ export class RouteStrip {
     // Start, checkpoints, destination.
     const base = view.toY(trailX(map, 0));
     stamp(g, sprites.camp, view.toX(0) - 4, base - 6);
-    this.under(words('map.start'), view.toX(0), base + 18 * u, '#ffe2a3');
+    // At the start the hero's ring lies over the camp: the name steps below it.
+    const ring = live !== null && Math.abs(view.toX(live.z) - view.toX(0)) < 40 * u ? view.toY(live.x) - base : -99;
+    this.under(words('map.start'), view.toX(0), base + (Math.abs(ring) < 40 * u ? Math.max(18 * u, ring + 29 * u) : 18 * u), '#ffe2a3');
     const next = live ? nextCheckpoint(checkpoints, stageIndex) : -1;
     checkpoints.forEach((c, i) => {
       const x = view.toX(c.z);
