@@ -218,4 +218,4 @@
 .sk-coach-keys .sk-caps { min-width: 96px; }
 .sk-coach-keys .is-now { opacity: 1; color: var(--gold); font-weight: 700; }
 .sk-coach-keys .is-done { opacity: 0.42; text-decoration: line-through; }
-.sk.is-keys.has-coach[data-state='run'] .sk-perf { bottom: calc(var(--b) + 44px); }
+.sk.is-keys.has-coach[data-state='run'] .sk-perf { top: auto; bottom: var(--b); left: calc(var(--l) + 276px); }
