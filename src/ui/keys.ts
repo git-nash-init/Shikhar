@@ -7,7 +7,7 @@ import { classToggler, h, iconEl, textSetter } from './dom';
 import type { IconName } from './icons';
 import type { Kit } from './kit';
 
-export type KeyId = 'move' | 'look' | 'sprint' | 'jump' | 'attack' | 'dodge' | 'interact' | 'flare' | 'tea' | 'lantern' | 'pause';
+export type KeyId = 'move' | 'walkLock' | 'look' | 'sprint' | 'jump' | 'attack' | 'dodge' | 'interact' | 'flare' | 'tea' | 'lantern' | 'pause';
 
 export interface KeyHint {
   /** Caps to draw. Names of keys are the same in every language. */
@@ -22,6 +22,7 @@ const framed = typeof window !== 'undefined' && window.parent !== window;
 
 export const KEYS: Record<KeyId, KeyHint> = {
   move: { keys: ['W', 'A', 'S', 'D'], label: 'ui.key.move' },
+  walkLock: { keys: ['R'], label: 'ui.act.walkLock' },
   look: { keys: [], icon: 'mouse', label: framed ? 'ui.key.lookDrag' : 'ui.key.look' },
   sprint: { keys: ['Shift'], label: 'ui.act.sprint' },
   jump: { keys: ['Space'], label: 'ui.act.jump' },

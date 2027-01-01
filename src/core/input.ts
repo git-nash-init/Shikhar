@@ -21,6 +21,8 @@ export class InputState {
   lookDX = 0;
   lookDY = 0;
   sprint = false;
+  /** Keep walking forward with no thumb on the stick; the view steers. Set by the stick's lock or the R key. */
+  walkLock = false;
   /** Which half of the screen a look finger uses; follows the left-handed setting. */
   lookOnLeft = false;
   private on = true;
@@ -64,6 +66,12 @@ export class InputState {
     this.refreshMove();
   }
 
+  setWalkLock(on: boolean): void {
+    if (on === this.walkLock) return;
+    this.walkLock = on;
+    this.refreshMove();
+  }
+
   setSprint(on: boolean): void {
     this.touchSprint = on;
     this.refreshMove();
@@ -102,6 +110,7 @@ export class InputState {
     this.touchMoveX = 0;
     this.touchMoveY = 0;
     this.touchSprint = false;
+    this.walkLock = false;
     this.lookDX = 0;
     this.lookDY = 0;
     this.lookPointers.clear();
@@ -138,6 +147,9 @@ export class InputState {
       this.keys.add(event.code);
       const action = keyActions[event.code];
       if (action) this.press(action);
+      // R keeps the hero walking; R again, or stepping back, hands the walking back.
+      if (event.code === 'KeyR' && this.on) this.walkLock = !this.walkLock;
+      else if (event.code === 'KeyS' || event.code === 'ArrowDown') this.walkLock = false;
       this.refreshMove();
     });
     window.addEventListener('keyup', (event) => {
@@ -249,6 +261,7 @@ export class InputState {
     const k = this.keys;
     let x = this.touchMoveX;
     let y = this.touchMoveY;
+    if (this.walkLock) y += 1;
     if (k.has('KeyA') || k.has('ArrowLeft')) x -= 1;
     if (k.has('KeyD') || k.has('ArrowRight')) x += 1;
     if (k.has('KeyW') || k.has('ArrowUp')) y += 1;

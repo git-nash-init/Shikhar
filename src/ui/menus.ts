@@ -50,7 +50,7 @@ export function titleScreen(kit: Kit, settings: SettingsUi, party: PartyGate): H
 }
 
 /** The biomes of a route as a line of stops. */
-const PAUSE_KEYS: readonly KeyId[] = ['move', 'look', 'sprint', 'jump', 'attack', 'dodge', 'interact', 'flare', 'tea', 'lantern'];
+const PAUSE_KEYS: readonly KeyId[] = ['move', 'walkLock', 'look', 'sprint', 'jump', 'attack', 'dodge', 'interact', 'flare', 'tea', 'lantern'];
 
 export function journey(kit: Kit, biomes: readonly BiomeId[], reached = -1): HTMLElement {
   const row = h('ol', 'sk-journey');

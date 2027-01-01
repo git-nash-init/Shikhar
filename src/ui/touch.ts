@@ -9,9 +9,12 @@
  */
 import type { InputAction } from '../core/types';
 import { classToggler, h, iconEl, textSetter } from './dom';
-import type { IconName } from './icons';
+import { icon, type IconName } from './icons';
 import type { Kit } from './kit';
-import { joystickVector } from './logic';
+import { JOYSTICK_RADIUS, joystickVector } from './logic';
+
+/** How far above the stick's middle the thumb must be to arm the walk lock (the lock's own middle is at 100). */
+const LOCK_REACH = 80;
 
 export type ControlId = InputAction | 'sprint';
 
@@ -29,6 +32,14 @@ export class TouchControls {
   private base = h('div', 'sk-stick');
   private knob = h('div', 'sk-knob');
   private compass = h('i', 'sk-stick-dir');
+  /** Slide the thumb up onto it and let go: the hero keeps walking. */
+  private lock = h('i', 'sk-stick-lock');
+  private lockFwd: (on: boolean) => void;
+  private lockArmed: (on: boolean) => void;
+  private lockHeld: (on: boolean) => void;
+  private armed = false;
+  private lockShown = false;
+  private lockTold = false;
   private actions = h('div', 'sk-actpad');
   private tools = h('div', 'sk-tools');
   private movePointer: number | null = null;
@@ -58,7 +69,11 @@ export class TouchControls {
 
   constructor(private kit: Kit) {
     this.compass.innerHTML = '<svg viewBox="0 0 128 128" aria-hidden="true"><path d="M117.700 33a62 62 0 0 1 0 62"/></svg>';
-    this.base.append(this.compass, this.knob);
+    this.lock.innerHTML = icon('lock');
+    this.base.append(this.compass, this.knob, this.lock);
+    this.lockFwd = classToggler(this.base, 'is-fwd');
+    this.lockArmed = classToggler(this.base, 'is-armed');
+    this.lockHeld = classToggler(this.base, 'is-locked');
     const measure = () => (this.half = window.innerWidth / 2);
     window.addEventListener('resize', measure);
     measure();
@@ -173,6 +188,8 @@ export class TouchControls {
     const isMove = e.pointerType !== 'mouse' && leftHalf !== this.kit.ctx.save.data.settings.leftHanded;
     if (isMove) {
       if (this.movePointer !== null) return;
+      // A thumb back on the stick takes the walking over again.
+      this.kit.ctx.input.setWalkLock(false);
       this.movePointer = e.pointerId;
       this.originX = e.clientX;
       this.originY = e.clientY;
@@ -188,7 +205,13 @@ export class TouchControls {
 
   private move(e: PointerEvent): void {
     if (e.pointerId === this.movePointer) {
-      const v = joystickVector(e.clientX - this.originX, e.clientY - this.originY);
+      const dx = e.clientX - this.originX;
+      const dy = e.clientY - this.originY;
+      const v = joystickVector(dx, dy);
+      // The lock shows once the stick points ahead, and arms when the thumb is on it.
+      this.lockFwd(dy < -30 && Math.abs(dx) < -dy);
+      this.armed = dy < -LOCK_REACH && Math.abs(dx) < 46;
+      this.lockArmed(this.armed);
       this.knobX = v.knobX;
       this.knobY = v.knobY;
       this.knobMoved = true;
@@ -208,10 +231,20 @@ export class TouchControls {
 
   private up(e: PointerEvent): void {
     if (e.pointerId === this.movePointer) {
+      const lock = this.armed;
       this.movePointer = null;
       this.rest();
       this.pushed(false);
       this.kit.ctx.input.setMove(0, 0);
+      if (lock) {
+        this.kit.ctx.input.setWalkLock(true);
+        this.kit.haptic(18);
+        // Said once a run: after that the lit lock on the stick says it.
+        if (!this.lockTold) {
+          this.lockTold = true;
+          this.kit.ctx.events.emit('ui:toast', { key: 'ui.walkLock.on' });
+        }
+      }
     }
     this.looks.delete(e.pointerId);
   }
@@ -234,6 +267,9 @@ export class TouchControls {
     this.base.style.transform = '';
     this.knobX = this.knobY = 0;
     this.knobMoved = true;
+    this.armed = false;
+    this.lockFwd(false);
+    this.lockArmed(false);
   }
 
   /** Coach mark ring on one control (or none). */
@@ -253,6 +289,16 @@ export class TouchControls {
   update(): void {
     const run = this.kit.ctx.gameplay.run;
     if (!run) return;
+    // The lock can also be set or dropped by a key, so the stick follows the input, not its own memory.
+    const locked = this.kit.ctx.input.walkLock;
+    if (locked !== this.lockShown) {
+      this.lockShown = locked;
+      this.lockHeld(locked);
+      if (this.movePointer === null) {
+        this.knobY = locked ? -JOYSTICK_RADIUS : 0;
+        this.knobMoved = true;
+      }
+    }
     if (this.knobMoved) this.drawKnob();
     for (const view of this.toolViews) {
       const count = Math.max(0, Math.ceil(run.tools?.[view.id] ?? 0));

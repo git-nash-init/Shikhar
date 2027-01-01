@@ -222,6 +222,8 @@ const S: Record<string, [string, string]> = {
   'ui.act.jump': ['Jump', 'कूदें'],
   'ui.act.sprint': ['Sprint', 'दौड़ें'],
   'ui.act.interact': ['Interact', 'उठाएँ'],
+  'ui.act.walkLock': ['Keep walking', 'चलते रहें'],
+  'ui.walkLock.on': ['Walking on its own. Touch the stick to stop.', 'अपने आप चल रहे हैं। रोकने के लिए स्टिक छुएँ।'],
   'ui.act.flare': ['Flare', 'मशाल'],
   'ui.act.tea': ['Tea', 'चाय'],
   'ui.act.lantern': ['Lantern', 'लालटेन'],
@@ -238,8 +240,8 @@ const S: Record<string, [string, string]> = {
   'ui.pause.abandonYes': ['Turn back', 'लौट चलें'],
   'ui.pause.soFar': ['So far', 'अब तक'],
   'ui.pause.controls': [
-    'Left thumb moves. Drag on the right to look around. Buttons: attack, dodge, jump, sprint, and your tools.',
-    'बायाँ अंगूठा चलाता है। दाईं ओर खींचकर चारों ओर देखें। बटन: वार, बचाव, कूद, दौड़ और आपके औज़ार।',
+    'Left thumb moves. Push the stick up onto the lock and let go to keep walking. Drag on the right to look around. Buttons: attack, dodge, jump, sprint, and your tools.',
+    'बायाँ अंगूठा चलाता है। चलते रहने के लिए स्टिक को ऊपर ताले तक ले जाकर छोड़ दें। दाईं ओर खींचकर चारों ओर देखें। बटन: वार, बचाव, कूद, दौड़ और आपके औज़ार।',
   ],
 
   'ui.over.hold': ['Expedition over', 'अभियान समाप्त'],

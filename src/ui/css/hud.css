@@ -120,6 +120,13 @@
 .sk-stick-dir { position: absolute; inset: 0; opacity: 0; }
 .sk-stick-dir path { fill: none; stroke: var(--gold); stroke-width: 4.5; stroke-linecap: round; }
 .sk-stick.is-pushed .sk-stick-dir { opacity: 1; }
+/* Walk lock: appears above the stick when it points ahead; let go on it and the hero keeps walking. */
+.sk-stick-lock { position: absolute; left: 42px; top: -58px; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; opacity: 0; transform: scale(0.82); transition: opacity 0.12s, transform 0.12s; background: rgba(8, 12, 18, 0.74); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.4); color: #fff; pointer-events: none; }
+.sk-stick-lock svg { width: 22px; height: 22px; }
+.sk-stick.is-fwd .sk-stick-lock { opacity: 0.9; transform: none; }
+.sk-stick.is-armed .sk-stick-lock, .sk-stick.is-locked .sk-stick-lock { opacity: 1; transform: scale(1.14); background: var(--gold); color: #1a1408; box-shadow: 0 0 0 2px rgba(5, 9, 14, 0.45); }
+.sk-stick.is-locked { opacity: 1; }
+.sk-stick.is-locked .sk-stick-lock { transform: none; }
 .sk-knob { position: absolute; left: 36px; top: 36px; width: 56px; height: 56px; border-radius: 50%; background: radial-gradient(circle at 34% 26%, #fffaf0, #cfc5ab 58%, #93896f); box-shadow: 0 0 0 1.5px rgba(5, 9, 14, 0.4); }
 
 .sk-actpad, .sk-tools { position: absolute; bottom: 0; right: 0; }
