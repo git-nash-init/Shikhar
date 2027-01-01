@@ -117,6 +117,12 @@ every contract gap or cross-module assumption, and any dependency you added.
   built behind the loading screen and every material is drawn once there, so no shader compiles mid-run.
   Check with `node scripts/playtest.mjs stutter`. A shader that fails to compile fails no test: look at a
   screenshot after every merge.
-- **`src/net/`** (co-op sessions, transports, friends; see docs/MULTIPLAYER.md) and **`src/meta/`** (flow and
-  score, missions, streak, ranks, chests; see docs/RETENTION.md) are built and tested but not yet wired into
-  the game.
+- **`src/net/`** (co-op sessions, transports, friends; see docs/MULTIPLAYER.md) is built and tested but not yet
+  wired into the game.
+- **`src/meta/`** (flow and score, missions, streak, ranks, chests; see docs/RETENTION.md) reaches the game as
+  `ctx.progress`, made once in `src/main.ts` by `connectProgress`. It listens to the event bus; screens read
+  `progress.hud`, `progress.report` (the run that just ended) and `progress.camp(progress.today())`, and never
+  its save slot. Its score is the only one a player sees; `RunResult.score` stays for old saves.
+- **Wardrobe.** `src/player/outfit.ts` turns what is worn into colours for the sculptor. Everything kept per
+  climber (sculpts, pictures, rigs) has the outfit in its key. Figures are dressed at camp and behind the
+  loading screen, never during a run.

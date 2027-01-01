@@ -215,6 +215,8 @@ export class Goals {
     const { kit } = this;
     const families = new Map<string, AchievementView>();
     for (const a of view.achievements) {
+      // Nothing is asked for that cannot be done: climbs with friends show once there has been one.
+      if (a.category === 'coop' && a.progress === 0) continue;
       const shown = families.get(a.name.key);
       if (!shown || (shown.claimed && !open(shown))) families.set(a.name.key, a);
     }

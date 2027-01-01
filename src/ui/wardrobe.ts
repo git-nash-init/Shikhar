@@ -5,7 +5,7 @@ import type { Kit } from './kit';
 import { cosmeticArt } from './metaParts';
 
 /** Gestures the figures have no movement for yet. They can be earned, and say so. */
-const NO_MOVE = new Set(['emote.salute', 'emote.snowball']);
+const NO_MOVE = new Set(['emote.dance', 'emote.snowball']);
 
 export class Wardrobe {
   private slot: CosmeticSlot = 'jacket';

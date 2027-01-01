@@ -109,7 +109,7 @@ export class Camp {
     if (!this.active || !climber) return false;
     if (id === 'emote.wave') climber.play('wave');
     else if (id === 'emote.sit') climber.play('sit');
-    else if (id === 'emote.dance') {
+    else if (id === 'emote.salute') {
       climber.progress = 0;
       climber.setClip('cheer', 0.25);
     } else return false;
