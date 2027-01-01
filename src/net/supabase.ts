@@ -28,7 +28,7 @@ export interface SupaClient {
     signInAnonymously(): Promise<{ data: { user: { id: string } | null }; error: SupaError | null }>;
     signOut(options: { scope: 'local' }): Promise<unknown>;
   };
-  realtime: { setAuth(): Promise<void> };
+  realtime: { setAuth(): Promise<void>; disconnect(): Promise<unknown>; isConnected(): boolean; isDisconnecting(): boolean };
   rpc(name: string, args?: Record<string, unknown>): PromiseLike<{ data: unknown; error: SupaError | null }>;
   channel(topic: string, options: { config: { private: boolean; broadcast: { self: boolean; ack: boolean }; presence: { key: string } } }): SupaChannel;
   removeChannel(channel: SupaChannel): Promise<unknown>;
@@ -72,6 +72,23 @@ export async function signedIn(client: SupaClient, create = true): Promise<strin
   return fresh.user.id;
 }
 
+/**
+ * Puts the old line down, so that the next room is asked for over a new one.
+ *
+ * The library keeps one socket for everything and for 50 s after the last room. When the internet
+ * went in between, that socket is dead without knowing it, or its next attempt is up to ten
+ * seconds away; a room asked for over it gets no answer in time. Putting it down also clears that
+ * wait. A socket that does not manage to close is given up by the library after 1.5 s.
+ */
+async function freshLine({ realtime }: SupaClient): Promise<void> {
+  for (let tries = 0; tries < 20; tries++) {
+    await realtime.disconnect();
+    // While the old one is closing, the library would quietly not open a new one.
+    if (!realtime.isDisconnecting()) return;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+}
+
 // ---------------------------------------------------------------- rooms
 
 const OPEN_MS = 10_000;
@@ -105,6 +122,7 @@ export class SupabaseSignalling extends Announcer implements Signalling {
     await signedIn(client);
     // Private rooms are checked against the database rules with the player's own token.
     await client.realtime.setAuth();
+    await freshLine(client);
     if (this.disposed) throw new NetError('failed');
     const channel = (this.channel = client.channel(roomTopic(code), { config: { private: true, broadcast: { self: false, ack: false }, presence: { key: self } } }));
     channel
@@ -112,7 +130,7 @@ export class SupabaseSignalling extends Announcer implements Signalling {
       .on('broadcast', { event: 's' }, (m) => this.onNote(m.payload))
       .on('broadcast', { event: 'r' }, (m) => this.onPacket(m.payload));
     try {
-      await this.subscribe(channel);
+      await this.subscribe(client, channel);
       const host = await this.findHost(role === 'host' ? 1_200 : HOST_WAIT_MS);
       if (role === 'host' && host) throw new NetError('codeTaken');
       if (role === 'guest' && !host) throw new NetError('roomNotFound');
@@ -132,9 +150,10 @@ export class SupabaseSignalling extends Announcer implements Signalling {
     this.timers.add(timer);
   }
 
-  private subscribe(channel: SupaChannel): Promise<void> {
+  private subscribe(client: SupaClient, channel: SupaChannel): Promise<void> {
     return new Promise((resolve, reject) => {
-      this.wait(OPEN_MS, () => reject(new NetError('timeout')));
+      let late = new NetError('timeout');
+      this.wait(OPEN_MS, () => reject(late));
       channel.subscribe((status, error) => {
         if (this.disposed) return;
         const before = this.joined;
@@ -147,7 +166,10 @@ export class SupabaseSignalling extends Announcer implements Signalling {
         } else {
           if (before) this.rejoining = true;
           // Refused by the rules, or the plan's limit has been reached: the service does not say which in a stable way.
-          reject(new NetError(status === 'TIMED_OUT' ? 'timeout' : 'serviceBusy', error?.message));
+          const why = new NetError(status === 'TIMED_OUT' ? 'timeout' : 'serviceBusy', error?.message);
+          // No line at all, as in the first moment of being back on the internet: the library tries again in a second.
+          if (status === 'CHANNEL_ERROR' && !client.realtime.isConnected()) late = why;
+          else reject(why);
         }
       });
     });

@@ -137,6 +137,34 @@ describe('through the online service', () => {
     expect((await joining).state.members).toHaveLength(3);
   });
 
+  it('asks over a fresh line, so the first attempt after the internet was gone gets through', async () => {
+    const a = make();
+    const hosting = a.host({ mode: 'online', ...who });
+    await run(2);
+    const { state } = await hosting;
+    for (const [name, trouble] of [
+      ['Binod', { stale: true, closing: 0, unreachable: 0 }],
+      ['Chandra', { stale: true, closing: 3, unreachable: 0 }],
+      // Back on the internet, but the very first connection still fails.
+      ['Divya', { stale: false, closing: 0, unreachable: 2 }],
+    ] as const) {
+      Object.assign(hub, trouble);
+      const joining = make().join(state.code, { name, climber: 'dorje' });
+      await run(3);
+      expect((await joining).state.members.map((m) => m.name)).toContain(name);
+    }
+  });
+
+  it('says that the service is busy when no line comes about at all', async () => {
+    hub.unreachable = Infinity;
+    let error: unknown;
+    make().join('BCDFGH', who).catch((e) => (error = e));
+    await run(8);
+    expect(error).toBeUndefined();
+    await run(3);
+    expect(error).toMatchObject({ code: 'serviceBusy' });
+  });
+
   it('a restarted app is offered its seat, and takes it', async () => {
     const storage = new Store();
     const { a, b, host, guest } = await together({ storage });
