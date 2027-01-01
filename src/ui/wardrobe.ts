@@ -4,8 +4,8 @@ import { h, iconEl } from './dom';
 import type { Kit } from './kit';
 import { cosmeticArt } from './metaParts';
 
-/** Gestures the figures have no movement for yet. They can be earned, and say so. */
-const NO_MOVE = new Set(['emote.dance', 'emote.snowball']);
+/** Gestures the figures have no movement for yet (none at present): they can be earned, say so, and cannot be worn. */
+export const NO_MOVE: ReadonlySet<string> = new Set<string>();
 
 export class Wardrobe {
   private slot: CosmeticSlot = 'jacket';

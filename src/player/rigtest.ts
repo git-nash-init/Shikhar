@@ -4,15 +4,18 @@
  *   ?rigtest=faces&who=tara        all ten expressions side by side
  *   &expr=joy  one expression, &gaze=1 look at the camera, &fov=20 lens, &talk=1 speaking
  *   ?rigtest=gait:7,die:1&who=tara,tara  one pose for each figure
+ *   ?rigtest=dance&strip=8&from=0&to=3.6   one figure after another through a gesture (also snowball), with the ball
  * Lines figures up on flat ground in one pose. Never part of the normal game.
  */
 import * as THREE from 'three';
+import { lerp } from '../core/noise';
 import type { ExpressionId, GameContext, PlayerApi } from '../core/types';
 import { DogRig } from './dogRig';
 import { EXPRESSIONS } from './expression';
 import { FigureMaterials, gradeFor, type Grade, type Role } from './figure';
 import { outfitOf } from './outfit';
 import { HumanRig, type HumanClip } from './humanRig';
+import { Snowball } from './snowball';
 
 export function startRigTest(ctx: GameContext, player: PlayerApi, materials: FigureMaterials): void {
   const params = new URLSearchParams(location.search);
@@ -22,6 +25,10 @@ export function startRigTest(ctx: GameContext, player: PlayerApi, materials: Fig
   let who = (params.get('who') || 'tara,dorje,kabir,meher,pema,tenzin,sheru').split(',');
   const some = EXPRESSIONS.filter((_, i) => !params.has('half') || (i < 5) === (params.get('half') === '0'));
   if (faces) who = some.map(() => who[0]);
+  // A strip: the same climber at even steps of a gesture.
+  const strip = Number(params.get('strip') || 0);
+  if (strip) who = Array.from({ length: strip }, () => who[0]);
+  const since = (i: number) => lerp(Number(params.get('from') || 0), Number(params.get('to') || 3.6), i / Math.max(1, strip - 1));
   const view = params.get('view') || 'front';
   const dist = Number(params.get('dist') || 5);
   const look = Number(params.get('look') || 0.95);
@@ -43,7 +50,7 @@ export function startRigTest(ctx: GameContext, player: PlayerApi, materials: Fig
   const rigs = who.map((id, i) => {
     const rig = id === 'sheru' ? new DogRig(materials, gradeOf(id)) : new HumanRig(id as 'tara', materials, gradeOf(id), params.has('gear') ? 'axe' : 'none', outfitOf({ progress: { equipped: { jacket: wear[0], pack: wear[1], hat: wear[2] } } as never }));
     const gap = Number(params.get('gap') || (faces ? 0.42 : 0.95));
-    rig.object.position.x = -(i - (who.length - 1) / 2) * gap;
+    rig.object.position.x = (strip ? 1 : -1) * (i - (who.length - 1) / 2) * gap;
     rig.object.rotation.y = view === 'side' ? Math.PI / 2 : view === 'back' ? Math.PI : view === 'quarter' ? 0.55 : 0;
     report[id] = rig.triangles;
     stage.add(rig.object);
@@ -66,6 +73,28 @@ export function startRigTest(ctx: GameContext, player: PlayerApi, materials: Fig
         rig.speed = Number(k ?? 4);
       }
     }
+    if (rig instanceof HumanRig && (main === 'dance' || main === 'snowball')) {
+      rig.calm = params.has('calm');
+      rig.setClip(main, 0.25);
+      if (strip) {
+        rig.setExpression('joy', 0.9);
+        const ball = new Snowball(ctx, () => 60);
+        ball.enter(ctx.render.scene);
+        ctx.render.scene.add(stage);
+        stage.updateMatrixWorld(true);
+        // The ball asks for the way the climber faces in the world; the stage is turned round.
+        const facing = rig.object.rotation.y;
+        const world = new THREE.Object3D();
+        rig.object.getWorldPosition(world.position);
+        world.rotation.y = facing + Math.PI;
+        rig.anchor = world;
+        for (let s = 0; s < since(i); s += 1 / 60) {
+          rig.update(1 / 60);
+          ball.update(rig, 1 / 60);
+        }
+        return rig;
+      }
+    }
     const expression = faces ? some[i] : (params.get('expr') as ExpressionId | null);
     if (expression) rig.setExpression(expression);
     if (params.has('gaze')) rig.setGaze(eye);
@@ -78,7 +107,7 @@ export function startRigTest(ctx: GameContext, player: PlayerApi, materials: Fig
   document.getElementById('ui')?.remove();
   (window as unknown as { __rigs: unknown }).__rigs = report;
   player.update = (dt) => {
-    if (freeze === null) for (const rig of rigs) rig.update(dt);
+    if (freeze === null && !strip) for (const rig of rigs) rig.update(dt);
     const camera = ctx.render.camera;
     camera.fov = Number(params.get('fov') || 40);
     camera.position.set(0, 60 + look + dist * Number(params.get('rise') || 0.12), -dist);

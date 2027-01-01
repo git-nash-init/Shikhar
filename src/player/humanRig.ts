@@ -4,6 +4,7 @@ import { clamp, damp, lerp, smoothstep } from '../core/noise';
 import type { CharacterRig, ExpressionId, RigAnimation } from '../core/types';
 import { Face, FaceMesh } from './faceRig';
 import { FigureMaterials, Spring, assembleFigure, visibleTriangles, type Grade } from './figure';
+import { dance, snowball } from './gestures';
 import { B, JOINT, SHIN, THIGH, bonePositions, buildAxeGeometry, buildLanternGeometry, getHumanSpec, type HumanId } from './humanModel';
 import { solveLeg } from './ik';
 import { sculptHuman } from './modelCache';
@@ -11,7 +12,7 @@ import { PLAIN, type Outfit } from './outfit';
 import { ATTACK, angleDelta, strideLength } from './movement';
 import * as P from './pose';
 
-export type HumanClip = 'idle' | 'gait' | 'scramble' | 'air' | 'slide' | 'roll' | 'die' | 'sit' | 'rise' | 'cheer';
+export type HumanClip = 'idle' | 'gait' | 'scramble' | 'air' | 'slide' | 'roll' | 'die' | 'sit' | 'rise' | 'cheer' | 'dance' | 'snowball';
 
 const LOOKUP: [number, number][] = [
   [B.hips, P.J.hips], [B.spine, P.J.spine], [B.chest, P.J.chest], [B.neck, P.J.neck], [B.head, P.J.head],
@@ -41,6 +42,10 @@ export class HumanRig implements CharacterRig {
   verticalSpeed = 0;
   /** Progress 0..1 of the roll or the collapse. */
   progress = 0;
+  /** Seconds since the clip began; the dance and the snowball run on it. */
+  moment = 0;
+  /** "Reduce motion": smaller movements, no turning round. */
+  calm = false;
   /** 0..1 shivering. */
   cold = 0;
   /** Rise of the ground straight ahead (tangent). */
@@ -98,6 +103,7 @@ export class HumanRig implements CharacterRig {
   private last = new THREE.Vector3(NaN, 0, 0);
   private seed: number;
   private scale: number;
+  private shoulder: number;
   private stoop: number;
   private robe: boolean;
   private gaze: THREE.Vector3 | null = null;
@@ -110,6 +116,7 @@ export class HumanRig implements CharacterRig {
     const spec = getHumanSpec(id);
     this.id = id;
     this.scale = spec.scale;
+    this.shoulder = spec.shoulder;
     this.stoop = spec.stoop;
     this.robe = spec.robe;
     this.seed = id.length * 7.3 + id.charCodeAt(0);
@@ -160,6 +167,8 @@ export class HumanRig implements CharacterRig {
     // A finished roll has turned once: treat it as upright again.
     const turn = Math.PI * 2;
     this.from[P.PIVOT] -= Math.round(this.from[P.PIVOT] / turn) * turn;
+    this.from[P.PIVOT + 2] -= Math.round(this.from[P.PIVOT + 2] / turn) * turn;
+    this.moment = 0;
     this.fade = 0;
     this.fadeTime = fade;
   }
@@ -190,6 +199,21 @@ export class HumanRig implements CharacterRig {
   }
   set speaking(on: boolean) {
     this.wantTalk = on;
+  }
+
+  /** World position of something held in the palm of the left (1) or right (-1) hand. */
+  palm(side: 1 | -1, out: THREE.Vector3): THREE.Vector3 {
+    return this.bones[side > 0 ? B.handL : B.handR].localToWorld(out.set(-0.055 * side, -0.07, 0.004));
+  }
+
+  /** True while the whole body is busy with a gesture from the wardrobe. */
+  get showing(): boolean {
+    return this.clip === 'dance' || this.clip === 'snowball';
+  }
+
+  /** How far the body is turned from the way the figure is placed, 0..pi. */
+  get facingAway(): number {
+    return Math.abs(angleDelta(0, this.out[P.PIVOT + 2]));
   }
 
   /** Jumps to the current pose and mood, for stills. */
@@ -237,6 +261,7 @@ export class HumanRig implements CharacterRig {
 
   update(dt: number): void {
     this.time += dt;
+    this.moment += dt;
     const { pose } = this;
     const o = this.anchor;
 
@@ -271,9 +296,11 @@ export class HumanRig implements CharacterRig {
       case 'sit': P.sit(pose, this.time, this.robe); break;
       case 'rise': P.rise(pose, this.progress); break;
       case 'cheer': P.cheer(pose, this.time, this.progress); break;
+      case 'dance': dance(pose, this.moment, this.calm, this.shoulder); break;
+      case 'snowball': snowball(pose, this.moment, this.shoulder); break;
       default: P.idle(pose, this.time, this.cold);
     }
-    if (!this.axe && this.clip !== 'sit') pose[P.J.handR] = 0.05;
+    if (!this.axe && this.clip !== 'sit' && !this.showing) pose[P.J.handR] = 0.05;
     pose[P.GRIP_R] = this.axe ? 0.98 : pose[P.GRIP_R];
 
     // Cross-fade from wherever the figure was.
@@ -336,7 +363,7 @@ export class HumanRig implements CharacterRig {
       const o = this.anchor;
       const eyes = 1.6 * this.scale + pose[P.HIP + 1];
       const dx = this.gaze.x - o.position.x, dz = this.gaze.z - o.position.z;
-      const turn = pose[P.J.hips + 1] + pose[P.J.spine + 1] + pose[P.J.chest + 1];
+      const turn = pose[P.PIVOT + 2] + pose[P.J.hips + 1] + pose[P.J.spine + 1] + pose[P.J.chest + 1];
       to = this.gazeAngles;
       to.yaw = angleDelta(o.rotation.y + turn, Math.atan2(dx, dz));
       to.pitch = Math.atan2(o.position.y + eyes - this.gaze.y, Math.max(0.3, Math.hypot(dx, dz)));
@@ -393,8 +420,10 @@ export class HumanRig implements CharacterRig {
     if (this.ground) {
       const g = this.ground;
       if (follow > 0.01) {
-        left = this.under(g, pose[P.FOOT_L], pose[P.FOOT_L + 2]) * follow;
-        right = this.under(g, pose[P.FOOT_R], pose[P.FOOT_R + 2]) * follow;
+        // A body turned on the spot has its boots elsewhere than the figure's own frame says.
+        const c = Math.cos(pose[P.PIVOT + 2]), n = Math.sin(pose[P.PIVOT + 2]);
+        left = this.under(g, c * pose[P.FOOT_L] + n * pose[P.FOOT_L + 2], c * pose[P.FOOT_L + 2] - n * pose[P.FOOT_L]) * follow;
+        right = this.under(g, c * pose[P.FOOT_R] + n * pose[P.FOOT_R + 2], c * pose[P.FOOT_R + 2] - n * pose[P.FOOT_R]) * follow;
       }
       if (this.clip === 'die' || this.clip === 'rise') {
         const k = 1 - follow;
