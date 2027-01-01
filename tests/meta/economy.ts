@@ -38,13 +38,14 @@ export interface Habit {
 export const CASUAL: Habit = { runsPerDay: 2, goal: blend(AVERAGE, EXPERT, 0.15), learning: 45 };
 export const KEEN: Habit = { runsPerDay: 8, goal: blend(AVERAGE, EXPERT, 0.75), learning: 160 };
 
-/** Prices to try: the growth per level of gear, and a factor on the climbers. */
+/** Prices to compare: the growth per level of gear, and a factor on the climbers. */
 export interface Prices {
   growth: number;
   climbers: number;
 }
 export const TODAY: Prices = { growth: COST_GROWTH, climbers: 1 };
-export const PROPOSED: Prices = { growth: 2.1, climbers: 2.5 };
+/** As they were before the meta layer: 400, 700 and 1,000 stones for the climbers. */
+export const EARLIER: Prices = { growth: 1.6, climbers: 0.4 };
 
 type Upgrade = (typeof UPGRADES)[number];
 function price(def: Upgrade, level: number, prices: Prices): number | null {

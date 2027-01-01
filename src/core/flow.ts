@@ -153,6 +153,10 @@ export class Flow implements FlowApi {
       ctx.gameplay.clearRun();
       ctx.creatures.clear();
       await ctx.world.buildRun(plan);
+      if (ctx.map) {
+        await ctx.map.prepare(plan);
+        ctx.map.setLastFall(ctx.progress?.lastFall(routeId)?.z ?? null);
+      }
       const startZ = 6;
       const startX = ctx.world.pathCenterX(startZ);
       const characterId = ctx.save.data.selectedCharacter;

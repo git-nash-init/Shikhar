@@ -52,19 +52,19 @@ export const CHARACTERS: readonly CharacterDef[] = [
   },
   {
     id: 'dorje',
-    cost: 400,
+    cost: 1000,
     perk: { coldLoss: 0.65, staminaUse: 1, healing: 1, senseRadius: 18, maxHealth: 110 },
     palette: { skin: 0xb9805c, hair: 0x15100d, jacket: 0x2f6f8f, trousers: 0x3a3028, accent: 0xe8e2d0 },
   },
   {
     id: 'kabir',
-    cost: 700,
+    cost: 1750,
     perk: { coldLoss: 1, staminaUse: 0.85, healing: 1, senseRadius: 40, maxHealth: 95 },
     palette: { skin: 0xa9724f, hair: 0x2a1c14, jacket: 0x5a7d3a, trousers: 0x4a4038, accent: 0xd98b2b },
   },
   {
     id: 'meher',
-    cost: 1000,
+    cost: 2500,
     perk: { coldLoss: 0.9, staminaUse: 1, healing: 1.6, senseRadius: 18, maxHealth: 105 },
     palette: { skin: 0xd09a78, hair: 0x100c0a, jacket: 0x7a3f8f, trousers: 0x2a2a30, accent: 0xffffff },
   },

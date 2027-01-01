@@ -13,6 +13,8 @@ import type { InputState } from './input';
 import type { SaveStore } from './save';
 import type { I18n } from './i18n';
 import type { DebugOptions } from './debug';
+import type { MapApi } from '../map/types';
+import type { Progress } from '../meta/connect';
 
 // ---------------------------------------------------------------- identifiers
 
@@ -248,6 +250,12 @@ export interface GameEvents {
   'hazard:cleared': { kind: HazardKind; untouched: boolean };
   /** Right after `run:started`: what this run has to find. */
   'run:layout': { relics: number };
+  /** The hero went past the cairn of their last fall on this route. */
+  'cairn:passed': Record<string, never>;
+  /** Co-op: climbers in the party, this one included. After `run:started` and when someone joins. */
+  'coop:party': { players: number };
+  /** Co-op: this player helped a friend back up. */
+  'coop:revivedTeammate': Record<string, never>;
   'item:collected': { kind: ItemKind; amount: number; position: THREE.Vector3 };
   'item:used': { kind: ToolId };
   'weather:changed': { weather: WeatherState };
@@ -557,6 +565,8 @@ export interface UpgradeView {
   maxLevel: number;
   /** Cost of the next level in stones; null at max level. */
   cost: number | null;
+  /** The cost before the rank's discount, when there is one. */
+  fullCost?: number;
 }
 
 export interface RouteView {
@@ -759,4 +769,8 @@ export interface GameContext {
   audio: AudioApi;
   monetization: MonetizationApi;
   content: ContentApi;
+  /** Flow, missions, rank and the rest of the layer between runs (src/meta). Missing in some tests. */
+  progress?: Progress;
+  /** The route map (src/map). Missing in some tests. */
+  map?: MapApi;
 }

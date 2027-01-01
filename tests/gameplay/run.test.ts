@@ -222,10 +222,10 @@ describe('a run', () => {
     const { meta } = h.gameplay;
     expect(meta.listUpgrades()).toHaveLength(9);
     expect(meta.buyUpgrade('vitality')).toBe(false);
-    h.ctx.save.data.stones = 520;
+    h.ctx.save.data.stones = 1120;
     expect(meta.buyUpgrade('vitality')).toBe(true);
     expect(meta.buyUpgrade('nope')).toBe(false);
-    expect(h.ctx.save.data.stones).toBe(410);
+    expect(h.ctx.save.data.stones).toBe(1010);
     expect(meta.unlockCharacter('dorje')).toBe(true);
     meta.selectCharacter('dorje');
     meta.selectCharacter('meher');
