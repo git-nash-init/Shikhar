@@ -1,0 +1,163 @@
+/* The route map. Same glass as the run display: cheap fills, no live blur. */
+.sk-map {
+  --map-w: 150px;
+  --map-h: 110px;
+  --map-r: max(16px, calc(env(safe-area-inset-right, 0px) + 6px));
+  --map-l: max(16px, calc(env(safe-area-inset-left, 0px) + 6px));
+  --map-t: max(8px, env(safe-area-inset-top, 0px));
+  --map-font: 'Khand', 'Noto Sans Devanagari', sans-serif;
+  --map-glass: linear-gradient(170deg, rgb(46, 59, 72), rgb(20, 28, 37));
+  --map-ease: cubic-bezier(0.2, 0.8, 0.25, 1);
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  color: #e8e2d0;
+  font: 600 14px/1.3 'Mukta', 'Noto Sans Devanagari', sans-serif;
+}
+.sk-map.is-on { visibility: visible; }
+.sk-map *, .sk-map-preview * { box-sizing: border-box; }
+.sk-map-canvas, .sk-map-strip { display: block; width: 100%; height: 100%; }
+
+/* ---- the small one: under the pause button */
+.sk-map-small {
+  position: absolute;
+  right: var(--map-r);
+  top: calc(var(--map-t) + var(--sk-map-drop, 52px));
+  width: var(--map-w);
+  height: var(--map-h);
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #27323a;
+  color: inherit;
+  font: inherit;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  transform-origin: 100% 0;
+  transition: transform 0.16s var(--map-ease);
+  contain: strict;
+}
+.sk-map-small::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.62), inset 0 0 0 3px rgba(9, 14, 20, 0.55);
+}
+.is-danger .sk-map-small::after { box-shadow: inset 0 0 0 2.5px #ff5a38, inset 0 0 0 4px rgba(9, 14, 20, 0.6); }
+.sk-map-small:active { transform: scale(0.96); }
+.sk-map-small:focus-visible, .sk-map-round:focus-visible { outline: 3px solid #f2c14e; outline-offset: 2px; }
+.sk-map-distance {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: 3px;
+  height: 18px;
+  border-radius: 0 0 11px 11px;
+  background: rgba(9, 14, 20, 0.8);
+  color: #ffe2a3;
+  font: 700 16px/20px var(--map-font);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.sk-map-distance::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 11px;
+  margin-right: 5px;
+  background: #ffc93c;
+  clip-path: polygon(0 0, 100% 25%, 22% 55%, 22% 100%, 0 100%);
+}
+/* On a short screen the "rest here" button needs the room below. */
+@media (max-height: 480px) {
+  .is-tucked .sk-map-small { transform: scale(0.52); }
+}
+.is-open .sk-map-small { visibility: hidden; }
+
+/* ---- the large one: a band across the top, the controls stay free below it */
+.sk-map-large {
+  position: absolute;
+  left: 50%;
+  top: var(--map-t);
+  width: min(calc(100% - var(--map-l) - var(--map-r)), 1320px);
+  height: clamp(190px, 57%, 480px);
+  margin-left: calc(min(calc(100% - var(--map-l) - var(--map-r)), 1320px) / -2);
+  display: none;
+  flex-direction: column;
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--map-glass);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22), 0 14px 34px rgba(2, 6, 12, 0.5);
+  pointer-events: auto;
+  touch-action: none;
+  transform-origin: calc(100% - 60px) 80px;
+}
+.is-open .sk-map-large { display: flex; animation: sk-map-open 0.2s var(--map-ease); }
+@keyframes sk-map-open { from { opacity: 0; transform: scale(0.22); } }
+.is-danger .sk-map-large { box-shadow: 0 0 0 3px #ff5a38, 0 0 26px rgba(255, 90, 56, 0.6); }
+.sk-map-head { display: flex; align-items: center; gap: 16px; flex: none; height: 46px; padding: 0 3px 0 18px; white-space: nowrap; }
+.sk-map-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; font: 700 21px/1.35 var(--map-font); color: #fff8e8; }
+.sk-map-fact { display: inline-flex; align-items: baseline; gap: 6px; }
+.sk-map-fact small { font-size: 13px; color: #c4ced6; }
+.sk-map-fact b { font: 700 19px/1.3 var(--map-font); font-variant-numeric: tabular-nums; }
+.sk-map-fact.is-left b { color: #ffe2a3; }
+.sk-map-bars { display: grid; gap: 5px; width: 76px; }
+.sk-map-bar { height: 7px; border-radius: 4px; overflow: hidden; background: rgba(2, 5, 9, 0.7); }
+.sk-map-bar i { display: block; height: 100%; border-radius: inherit; background: #f0693f; transform-origin: 0 0; }
+.sk-map-bar.is-warmth i { background: #ffc65a; }
+.sk-map-bar.is-low { box-shadow: 0 0 0 1.5px #fff; }
+.sk-map-round {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(155deg, rgba(74, 92, 110, 0.95), rgba(20, 28, 37, 0.95));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
+  color: #fff8e8;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+}
+.sk-map-round:active { background: #5b7086; }
+.sk-map-head .sk-map-round { margin-left: -8px; }
+.sk-map-round svg { width: 22px; height: 22px; }
+.sk-map-body { position: relative; flex: 1; min-height: 0; }
+.sk-map-strip { touch-action: none; cursor: grab; }
+.sk-map-strip:active { cursor: grabbing; }
+.sk-map-tools { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 8px; }
+
+.sk-map-preview { position: relative; width: 100%; height: 100%; min-height: 160px; overflow: hidden; border-radius: 16px; background: #1a242d; pointer-events: auto; }
+.sk-map-preview .sk-map-strip { opacity: 0; transition: opacity 0.25s; }
+.sk-map-preview.is-ready .sk-map-strip { opacity: 1; }
+
+@media (max-width: 700px) {
+  .sk-map-head { gap: 11px; padding-left: 13px; }
+  .sk-map-title { font-size: 18px; }
+  .sk-map-bars { width: 54px; }
+  .sk-map-fact small { font-size: 12px; }
+  .sk-map-fact b { font-size: 17px; }
+  .sk-map-head .sk-map-round { width: 40px; margin-left: -6px; }
+}
+@media (max-width: 520px) {
+  .sk-map-fact.is-time, .sk-map-bars { display: none; }
+}
+@media (min-height: 700px) {
+  .sk-map-head { height: 54px; gap: 24px; }
+  .sk-map-title { font-size: 26px; }
+  .sk-map-round { height: 46px; }
+  .sk-map-fact small { font-size: 16px; }
+  .sk-map-fact b { font-size: 24px; }
+  .sk-map-bars { width: 110px; }
+  .sk-map-distance { height: 24px; font-size: 20px; line-height: 26px; }
+}
+.sk-map.is-calm .sk-map-large { animation: none; }
+.sk-map.is-calm .sk-map-small { transition: none; }
