@@ -8,8 +8,10 @@
 -- Deletes, for good:
 --   - expired party mail;
 --   - anonymous identities without a profile after 7 days (sign-in abuse leaves these behind);
---   - anonymous identities not seen for 365 days, with everything that belongs to them;
---   - reports older than 365 days.
+--   - anonymous identities not seen for 365 days, with everything that belongs to them.
+--
+-- Reports are NOT deleted by age: the owner approved the three deletions above only. A report
+-- still goes when the player who sent it is deleted.
 --
 -- Optional: the game works without it, but old rows would pile up and "how long is it kept"
 -- in the privacy policy would have no answer. Safe to run again.
@@ -22,7 +24,6 @@ returns void
 language sql security definer set search_path = ''
 as $$
   delete from public.party_mail where expires_at < now();
-  delete from public.reports where created_at < now() - interval '365 days';
   delete from auth.users u
   where u.is_anonymous
     and (
