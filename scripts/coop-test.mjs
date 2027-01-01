@@ -3,7 +3,8 @@
  * channels that meet through BroadcastChannel. Nothing leaves this computer.
  *
  *   node scripts/coop-test.mjs                 the story below, about three minutes
- *   node scripts/coop-test.mjs --players 4     measures what four players send and what it costs
+ *   node scripts/coop-test.mjs --players 4     measures what four players send and what it costs (--measure: with two)
+ *   node scripts/coop-test.mjs --host-lost     the host's page is closed in the middle of a run
  *   ... --quality medium                       another tier (default low)
  *
  * The story: both set off on the same mountain; the host walks and the guest sees it; wolves go for
@@ -58,8 +59,12 @@ async function openPage(role) {
   await page.waitForFunction(() => window.__shikhar && !document.getElementById('boot-splash'), null, { polling: 200 });
   await page.evaluate(() => {
     // As in the real game, the frames behind the loading screen are drawn: they warm everything up.
-    __bot.draw = true;
-    window.__timer = setInterval(() => __bot.frames(1), 33);
+    window.__timer = setInterval(() => {
+      const { flow, coop } = __shikhar;
+      __bot.draw = flow.state === 'run' && !!coop && !coop.live;
+      __bot.frames(1);
+      __bot.draw = false;
+    }, 33);
   });
   return page;
 }
@@ -96,7 +101,6 @@ try {
   const started = (await Promise.all(pages.map((p) => until(p, '__shikhar.coop?.live', 240_000)))).every(Boolean);
   check('everyone is on the mountain', started, started ? '' : JSON.stringify(await both(() => [__shikhar.flow.state, __shikhar.net?.party?.state])));
   if (!started) throw new Error('no run');
-  await both(() => void (__bot.draw = false));
 
   const ground = await both(() => {
     const { world, gameplay } = __shikhar;
@@ -107,7 +111,8 @@ try {
   const apart = Math.max(...ground[0].heights.map((h, i) => Math.abs(h - ground[1].heights[i])));
   check('the same mountain', ground[0].seed === ground[1].seed && apart < 1e-6 && ground[0].parts.join() === ground[1].parts.join(), `${ground[0].heights.length} heights, ${ground[0].parts.length} parts`);
 
-  if (players > 2) await measure();
+  if (players > 2 || args.includes('--measure')) await measure();
+  else if (args.includes('--host-lost')) await hostLost(host, guest);
   else await story(host, guest);
 
   check('nothing was asked of the internet', requests.length === 0, requests.slice(0, 3).join(' '));
@@ -334,6 +339,40 @@ async function story(host, guest) {
   await wait(2500);
   await shoot('12-summit-results');
   await sheet();
+
+  // The host leaves through the menu: everyone keeps what they found.
+  const setOff = async () => {
+    await host.evaluate(() => __shikhar.flow.retry());
+    await guest.evaluate(() => __shikhar.flow.retry());
+    await until(host, "__shikhar.flow.state === 'camp' && __shikhar.net.party.state.members.every((m) => m.ready)", 30_000);
+    await host.evaluate(() => __shikhar.net.party.start());
+    return (await Promise.all(pages.map((p) => until(p, '__shikhar.coop?.live', 120_000)))).every(Boolean);
+  };
+  const third = await setOff();
+  await host.evaluate(() => void (__shikhar.flow.pause(), __shikhar.flow.abandonRun()));
+  const over = (await Promise.all(pages.map((p) => until(p, "__shikhar.flow.runOverPhase === 'results' && __shikhar.flow.lastCoop?.end === 'hostEnded'", 20_000)))).every(Boolean);
+  check('when the host ends the run it ends for everyone', third && over);
+
+  // A guest leaves: the host plays on.
+  const fourth = await setOff();
+  await guest.evaluate(() => void (__shikhar.flow.pause(), __shikhar.flow.abandonRun()));
+  const gone = await until(guest, "__shikhar.flow.state === 'camp' && !__shikhar.coop && !__shikhar.net.party", 15_000);
+  await wait(1500);
+  const alone = await host.evaluate(() => [__shikhar.flow.state, __shikhar.coop?.live, __shikhar.coop?.heroes.length]);
+  check('when a guest leaves, the host plays on', fourth && gone && alone.join() === 'run,true,0', alone.join());
+  // And a run of one's own afterwards is an ordinary one.
+  await guest.evaluate(() => void __shikhar.flow.startRun('route1', { seed: 7 }));
+  const solo = await until(guest, "__shikhar.flow.state === 'run' && __shikhar.gameplay.run?.elapsed > 0.5", 60_000);
+  const plain = await guest.evaluate(() => [__shikhar.coop, __shikhar.render.scene.children.filter((o) => o.name.startsWith('teammate:')).length, __shikhar.gameplay.canRevive()]);
+  check('a run alone afterwards has nothing of the party in it', solo && plain[0] === null && plain[1] === 0, JSON.stringify(plain));
+}
+
+/** Its own story, because the host's page is closed for good. */
+async function hostLost(host, guest) {
+  await host.close();
+  const over = await until(guest, "__shikhar.flow.runOverPhase === 'results' && __shikhar.flow.lastCoop?.end === 'hostLost'", 60_000);
+  check("when the host's game is gone the guest gets their results", over, JSON.stringify(await guest.evaluate(() => [__shikhar.flow.state, __shikhar.flow.lastCoop, __shikhar.flow.lastResult?.outcome])));
+  pages.shift();
 }
 
 async function measure() {
