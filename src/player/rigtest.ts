@@ -11,6 +11,7 @@ import type { ExpressionId, GameContext, PlayerApi } from '../core/types';
 import { DogRig } from './dogRig';
 import { EXPRESSIONS } from './expression';
 import { FigureMaterials, gradeFor, type Grade, type Role } from './figure';
+import { outfitOf } from './outfit';
 import { HumanRig, type HumanClip } from './humanRig';
 
 export function startRigTest(ctx: GameContext, player: PlayerApi, materials: FigureMaterials): void {
@@ -27,6 +28,8 @@ export function startRigTest(ctx: GameContext, player: PlayerApi, materials: Fig
   const eye = new THREE.Vector3(0, look, dist);
   const freeze = params.has('t') ? Number(params.get('t')) : null;
   // &role=hero|close|company|dog picks the build used in the game; &detail= an unlimited one.
+  // &wear=jacket.glacier,pack.rust,hat.sky dresses the climbers from the wardrobe.
+  const wear = (params.get('wear') || '').split(',').map((piece) => piece || undefined);
   const gradeOf = (id: string): Grade => params.has('detail')
     ? { detail: Number(params.get('detail')), fit: { triangles: 1e6, shadow: 5000, influences: 4 } }
     : gradeFor(ctx, (params.get('role') as Role | null) ?? (faces ? 'close' : id === 'sheru' ? 'dog' : id === 'pema' || id === 'tenzin' ? 'company' : 'hero'));
@@ -38,7 +41,7 @@ export function startRigTest(ctx: GameContext, player: PlayerApi, materials: Fig
   stage.rotation.y = Math.PI;
   const report: Record<string, number> = {};
   const rigs = who.map((id, i) => {
-    const rig = id === 'sheru' ? new DogRig(materials, gradeOf(id)) : new HumanRig(id as 'tara', materials, gradeOf(id), params.has('gear') ? 'axe' : 'none');
+    const rig = id === 'sheru' ? new DogRig(materials, gradeOf(id)) : new HumanRig(id as 'tara', materials, gradeOf(id), params.has('gear') ? 'axe' : 'none', outfitOf({ progress: { equipped: { jacket: wear[0], pack: wear[1], hat: wear[2] } } as never }));
     const gap = Number(params.get('gap') || (faces ? 0.42 : 0.95));
     rig.object.position.x = -(i - (who.length - 1) / 2) * gap;
     rig.object.rotation.y = view === 'side' ? Math.PI / 2 : view === 'back' ? Math.PI : view === 'quarter' ? 0.55 : 0;

@@ -32,6 +32,9 @@ export function connectProgress(ctx: Pick<GameContext, 'save' | 'events' | 'i18n
     get report() {
       return report;
     },
+    get equipped() {
+      return layer.equipped;
+    },
     today,
   };
 }

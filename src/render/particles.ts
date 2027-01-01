@@ -62,6 +62,12 @@ export const BURSTS: Record<ParticleKind, BurstSpec> = {
   footDust: { count: 5, life: [0.4, 0.9], size: [0.04, 0.26], speed: [0.3, 0.9], up: 0.5, spread: 1, gravity: -0.3, drag: 2.8, colors: [0xb8a486, 0x8d7b62], alpha: 0.2, glow: 0, shape: 0, radius: 0.08, drops: 0.25 },
   footSnow: { count: 8, life: [0.35, 0.8], size: [0.03, 0.18], speed: [0.5, 1.6], up: 0.7, spread: 1, gravity: -4, drag: 1.8, colors: [0xf6faff, 0xdbe6f3], alpha: 0.34, glow: 0, shape: 0, radius: 0.08, drops: 0.5 },
   hitSpark: { count: 16, life: [0.1, 0.3], size: [0.03, 0.01], speed: [4, 10], up: 0.3, spread: 0.9, gravity: -4, drag: 3.4, colors: [0xffffff, 0xffc26a], alpha: 1, glow: 0.95, shape: 1, radius: 0.04 },
+  /** Trails from the wardrobe, a few a step. Small and low, and never the red or orange rings of a warning. */
+  trailEmbers: { count: 3, life: [0.7, 1.3], size: [0.022, 0.008], speed: [0.2, 0.6], up: 1.5, spread: 0.7, gravity: 0.4, drag: 1, colors: [0xff8a3c, 0xffc070], alpha: 1, glow: 1, shape: 3, radius: 0.1, sway: 0.12 },
+  trailPetals: { count: 3, life: [0.9, 1.6], size: [0.045, 0.045], speed: [0.3, 0.9], up: 1.1, spread: 1, gravity: -0.5, drag: 1.1, colors: [0xe86a92, 0xffd6e2], alpha: 1, glow: 0, shape: 4, radius: 0.16, sway: 0.3 },
+  trailGlow: { count: 3, life: [1, 1.9], size: [0.07, 0.03], speed: [0.02, 0.12], up: 0.2, spread: 1, gravity: 0, drag: 2, colors: [0xbfe8ff, 0x5fb6d9], alpha: 0.6, glow: 0.8, shape: 3, radius: 0.1 },
+  trailStars: { count: 3, life: [0.8, 1.6], size: [0.022, 0.014], speed: [0.1, 0.5], up: 0.9, spread: 1, gravity: 0.1, drag: 1.2, colors: [0xfff1b8, 0xb79bff], alpha: 1, glow: 0.9, shape: 5, radius: 0.18, sway: 0.15 },
+  trailFireflies: { count: 2, life: [1.2, 2], size: [0.02, 0.02], speed: [0.1, 0.4], up: 2.2, spread: 0.6, gravity: 0.05, drag: 0.9, colors: [0xd8f26a, 0xe8ff9a], alpha: 1, glow: 1, shape: 5, radius: 0.3, sway: 0.4 },
   landingDust: { count: 26, life: [0.7, 1.8], size: [0.12, 0.9], speed: [1.6, 4.2], up: 0.06, spread: 1, gravity: 0.12, drag: 2.9, colors: [0xb5a183, 0x857459], alpha: 0.26, glow: 0, shape: 0, radius: 0.35, drops: 0.15 },
   leafFall: { count: 6, life: [3, 6.5], size: [0.04, 0.04], speed: [0.1, 0.5], up: -0.4, spread: 1, gravity: -0.12, drag: 0.7, colors: [0xb98a2e, 0x7c8a35], alpha: 1, glow: 0, shape: 4, radius: 2.2, sway: 0.5 },
   fireflies: { count: 8, life: [3.5, 7], size: [0.02, 0.02], speed: [0.05, 0.25], up: 0.4, spread: 1, gravity: 0.01, drag: 0.6, colors: [0xd8ff7a, 0xffe27a], alpha: 1, glow: 1, shape: 5, radius: 3, sway: 0.6 },

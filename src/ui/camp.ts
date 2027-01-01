@@ -6,20 +6,24 @@ import { upgradeEffects } from '../gameplay/upgrades';
 import { beast, cardArt, fullArt, vista } from './art';
 import { h, iconEl, type Child } from './dom';
 import { hasIcon, type IconName } from './icons';
+import { Goals, perkRibbon } from './goals';
 import { dialog, type Kit, type Modals } from './kit';
 import { difficultyPips } from './logic';
 import { journey } from './menus';
 import type { SettingsUi } from './settings';
 import { Slider } from './slider';
+import { Wardrobe } from './wardrobe';
+import type { CampView } from '../meta';
 
 type Choice = RouteId | 'daily';
 /** Faces the run may need besides the plain one. */
 const MOODS: ExpressionId[] = ['strained', 'hurt', 'cold'];
 
-type Tab = 'expedition' | 'climbers' | 'gear' | 'journal';
+type Tab = 'expedition' | 'goals' | 'climbers' | 'gear' | 'journal';
 
 const TABS: [Tab, IconName, NpcId][] = [
   ['expedition', 'map', 'pema'],
+  ['goals', 'star', 'tenzin'],
   ['climbers', 'person', 'sheru'],
   ['gear', 'pack', 'pema'],
   ['journal', 'book', 'tenzin'],
@@ -74,12 +78,26 @@ export class CampScreen {
   /** The row of routes, kept between visits so its pictures are decoded once. */
   private routes: { key: string; slider: Slider; choices: Choice[]; cards: HTMLElement[]; pick: (choice: Choice, tapped: boolean) => void } | null = null;
   private gearAt = 0;
+  /** What the meta layer shows today; read again at every redraw. */
+  private view: CampView | null = null;
+  private goals: Goals;
+  private wardrobe: Wardrobe;
+  private dressing = false;
+  private rank = h('div', 'sk-chip-slot');
+  /** The mountain each picture showed, so that the run is the one that was looked at. */
+  private seeds = new Map<Choice, number>();
 
   constructor(
     private kit: Kit,
     private modals: Modals,
     private settings: SettingsUi,
-  ) {}
+  ) {
+    this.goals = new Goals(kit, modals, (enter) => this.refresh(false, enter));
+    this.wardrobe = new Wardrobe(kit, () => this.refresh(false), () => {
+      this.dressing = false;
+      this.refresh(false, true);
+    });
+  }
 
   /** Called when the camp is entered: a new line of talk for each character. */
   enter(): void {
@@ -87,6 +105,8 @@ export class CampScreen {
     this.stonesShown = null;
     this.climber = null;
     this.showcase = false;
+    this.dressing = false;
+    this.seeds.clear();
     this.syncCamera();
   }
 
@@ -123,6 +143,7 @@ export class CampScreen {
     this.chip = h('div', 'sk-chip-slot');
     this.talk = h('div', 'sk-talk');
     this.talkOf = null;
+    this.rank = h('div', 'sk-chip-slot');
     const top = h(
       'header',
       'sk-top',
@@ -136,6 +157,7 @@ export class CampScreen {
       }),
       kit.heading('h1', t('ui.camp.title')),
       this.talk,
+      this.rank,
       this.chip,
       kit.button({ action: 'settings', icon: 'gear', aria: t('ui.settings'), className: 'sk-round', sound: 'uiOpen', onTap: () => this.settings.openSettings() }),
     );
@@ -153,6 +175,7 @@ export class CampScreen {
           if (this.tab === tab) return;
           this.tab = tab;
           this.climber = null;
+          this.dressing = false;
           this.refresh(false, true);
         },
       });
@@ -170,18 +193,33 @@ export class CampScreen {
 
     this.stage = h('main', 'sk-stage');
     this.root = h('div', 'sk-screen sk-camp', top, this.stage, dock);
-    // What a run will show of this climber, made while there is time.
-    const climber = kit.ctx.save.data.selectedCharacter;
-    kit.prepareFace(climber, 160);
-    if (kit.ctx.render.tier !== 'low') for (const mood of MOODS) kit.prepareFace(climber, 160, mood);
     this.fill();
     return this.root;
+  }
+
+  private facesFor = '';
+  /** What a run will show of the climber in these clothes, made while there is time. */
+  private prepareFaces(): void {
+    const { kit } = this;
+    const climber = kit.ctx.save.data.selectedCharacter;
+    const key = `${climber} ${JSON.stringify(kit.ctx.progress?.equipped ?? null)}`;
+    if (key === this.facesFor) return;
+    this.facesFor = key;
+    kit.prepareFace(climber, 160);
+    if (kit.ctx.render.tier !== 'low') for (const mood of MOODS) kit.prepareFace(climber, 160, mood);
   }
 
   /** Brings every part that can change up to date. */
   private fill(): void {
     const { kit, stage } = this;
     if (!stage) return;
+    this.view = kit.campView();
+    const { view } = this;
+    this.prepareFaces();
+    if (view) {
+      this.rank.replaceChildren(this.goals.rankChip(view));
+      if (view.autoPaid > 0) this.thank(view.autoPaid);
+    }
     const stones = kit.ctx.save.data.stones;
     if (stones !== this.stonesShown || !this.chip.firstChild) {
       const chip = kit.stonesChip(stones);
@@ -192,7 +230,12 @@ export class CampScreen {
       this.stonesShown = stones;
       this.chip.replaceChildren(chip);
     }
-    for (const [tab, button] of this.tabButtons) button.setAttribute('aria-current', String(tab === this.tab));
+    for (const [tab, button] of this.tabButtons) {
+      button.setAttribute('aria-current', String(tab === this.tab));
+      if (tab !== 'goals') continue;
+      button.querySelector('.sk-badge')?.remove();
+      if (view?.waiting) button.append(h('i', 'sk-badge', String(view.waiting)));
+    }
     this.adsTab?.querySelector('.sk-ic')?.replaceWith(iconEl(kit.ctx.monetization.adsRemoved ? 'check' : 'noads'));
     const npc = TABS.find(([tab]) => tab === this.tab)![2];
     if (npc !== this.talkOf) {
@@ -203,6 +246,14 @@ export class CampScreen {
     this.syncCamera();
     stage.replaceChildren(...(this.buildTab().filter(Boolean) as Node[]));
     this.justBought = null;
+  }
+
+  private thanked = 0;
+  /** Missions of an earlier day that were never collected were paid by themselves: say so once. */
+  private thank(stones: number): void {
+    if (stones === this.thanked) return;
+    this.thanked = stones;
+    this.kit.ctx.events.emit('ui:toast', { key: 'meta.missions.autoPaid', params: { n: this.kit.num(stones) } });
   }
 
   /** Redraws the open tab, keeping scroll positions. `enter` replays the panel entrance. */
@@ -236,7 +287,10 @@ export class CampScreen {
     switch (this.tab) {
       case 'expedition':
         return this.expedition();
+      case 'goals':
+        return [this.view ? this.goals.panel(this.view) : null];
       case 'climbers':
+        if (this.dressing && this.view) return [this.wardrobe.panel(this.view)];
         return this.climbers();
       case 'gear':
         return [this.gear()];
@@ -278,10 +332,11 @@ export class CampScreen {
 
   private routeCard(r: RouteView, pick: () => void): HTMLElement {
     const { kit } = this;
+    const best = this.view?.bests[r.id];
     const note = !r.unlocked
       ? h('small', '', this.lockReason(r))
-      : r.bestScore > 0
-        ? h('small', 'sk-best', iconEl('trophy'), h('span', 'sk-num', kit.num(r.bestScore)))
+      : best
+        ? h('small', 'sk-best', iconEl('trophy'), h('span', 'sk-num', kit.num(best.score)))
         : h('small', '', kit.t('ui.route.unclimbed'));
     const top = [
       this.pips(difficultyPips(r.difficulty), 5, kit.t('ui.route.difficulty'), 'is-peaks'),
@@ -290,8 +345,14 @@ export class CampScreen {
     return this.galleryCard(r.id, r.id, kit.name(`route.${r.id}.name`, r.id), !r.unlocked, top, note, r.biomes, pick);
   }
 
-  private lockReason(route: RouteView): string {
+  /** Climbs until the Daily Expedition opens; 0 once it is open. */
+  private get dailyOpensIn(): number {
+    return this.view && !this.view.features.daily ? (this.view.opensIn.daily ?? 1) : 0;
+  }
+
+  private lockReason(route: RouteView, choice: Choice = route.id): string {
     const { kit } = this;
+    if (choice === 'daily') return kit.t('meta.unlock.in', { n: this.dailyOpensIn });
     return route.lockKey && kit.ctx.i18n.has(route.lockKey) ? kit.t(route.lockKey) : kit.t('ui.locked.route');
   }
 
@@ -304,7 +365,7 @@ export class CampScreen {
       const open = routes.filter((r) => r.unlocked);
       this.routeChoice = (open.find((r) => r.summits === 0) ?? open[open.length - 1])?.id ?? 'route1';
     }
-    const key = JSON.stringify([kit.ctx.i18n.language, routes, daily]);
+    const key = JSON.stringify([kit.ctx.i18n.language, routes, daily, this.view?.bests, this.view?.dailyBest, this.view?.opensIn.daily]);
     if (this.routes?.key !== key) this.routes = this.routeRow(key, routes, daily);
     const { slider, choices, cards } = this.routes;
     this.press(cards, choices);
@@ -344,13 +405,15 @@ export class CampScreen {
     };
     const meta = kit.ctx.gameplay.meta;
     const home = routes.find((r) => r.id === daily.routeId) ?? routes[0];
+    const closed = this.dailyOpensIn;
+    const best = this.view?.dailyBest;
     const today = this.galleryCard(
       'daily',
       daily.routeId,
       kit.t('ui.daily'),
-      false,
+      closed > 0,
       [h('span', 'sk-tag is-gold', iconEl('star'), h('b', '', kit.t('ui.today'))), h('span', 'sk-tag', this.date(daily.dayKey))],
-      daily.bestScore > 0 ? h('small', 'sk-best', iconEl('trophy'), h('span', 'sk-num', kit.num(daily.bestScore))) : h('small', '', kit.t('ui.route.unclimbed')),
+      closed > 0 ? h('small', '', kit.t('meta.unlock.in', { n: closed })) : best ? h('small', 'sk-best', iconEl('trophy'), h('span', 'sk-num', kit.num(best.score))) : h('small', '', kit.t('ui.route.unclimbed')),
       home.biomes,
       () => pick('daily', true),
     );
@@ -372,7 +435,7 @@ export class CampScreen {
     const { kit } = this;
     const isDaily = choice === 'daily';
     const route = routes.find((r) => r.id === (isDaily ? daily.routeId : choice)) ?? routes[0];
-    const locked = !isDaily && !route.unlocked;
+    const locked = isDaily ? this.dailyOpensIn > 0 : !route.unlocked;
     const name = kit.name(`route.${route.id}.name`, route.id);
     return {
       route,
@@ -397,24 +460,41 @@ export class CampScreen {
         kit.loadingRoute = route.id;
         // The run cannot make portraits. The plain one is a must; moods come from quiet frames at camp.
         kit.portraitUrl(kit.ctx.save.data.selectedCharacter, 160);
-        void kit.ctx.flow.startRun(route.id, { daily: choice === 'daily' });
+        void kit.ctx.flow.startRun(route.id, choice === 'daily' ? { daily: true } : { seed: this.seeds.get(choice) });
       },
     });
   }
 
-  /** The route's picture as large as the screen allows, with what one needs to know beside it. */
+  /** The mountain this choice stands for: today's, or one picked now and kept until the run. */
+  private seedOf(choice: Choice, daily: Daily): number {
+    if (choice === 'daily') return daily.seed;
+    let seed = this.seeds.get(choice);
+    if (seed === undefined) this.seeds.set(choice, (seed = this.kit.ctx.debug.seed ?? 1 + Math.floor(Math.random() * 2147483646)));
+    return seed;
+  }
+
+  /** The route's picture as large as the screen allows, with the very map of the run under it. */
   private openPicture(choice: Choice): void {
     const { kit } = this;
+    let map: ReturnType<NonNullable<typeof kit.ctx.map>['preview']> | null = null;
+    let shown: string | null = null;
     this.modals.push(
       () => {
         const meta = kit.ctx.gameplay.meta;
-        const { route, title, kicker, text, locked } = this.about(choice, meta.listRoutes(), meta.getDaily());
+        const daily = meta.getDaily();
+        const { route, title, kicker, text, locked } = this.about(choice, meta.listRoutes(), daily);
+        // A redraw (another language, ads removed) keeps the drawing unless its words changed.
+        if (kit.ctx.map && shown !== kit.ctx.i18n.language) {
+          map?.dispose();
+          map = kit.ctx.map.preview(route.id, this.seedOf(choice, daily));
+          shown = kit.ctx.i18n.language;
+        }
         return dialog(
           kit,
           title,
           'sk-preview',
           () => this.modals.pop(),
-          h('div', 'sk-preview-art', fullArt(route.id)),
+          h('div', `sk-preview-art${map ? ' has-map' : ''}`, fullArt(route.id), map ? h('div', 'sk-preview-map', map.element) : null),
           h(
             'div',
             'sk-preview-side',
@@ -424,7 +504,7 @@ export class CampScreen {
               kicker ? h('small', 'sk-kicker', kicker) : null,
               this.pips(difficultyPips(route.difficulty), 5, kit.t('ui.route.difficulty'), 'is-peaks'),
               h('p', '', text),
-              locked ? h('p', 'sk-why', iconEl('lock'), h('span', '', this.lockReason(route))) : null,
+              locked ? h('p', 'sk-why', iconEl('lock'), h('span', '', this.lockReason(route, choice))) : null,
               h('h3', '', kit.t('ui.route.journey')),
               journey(kit, route.biomes),
             ),
@@ -432,7 +512,7 @@ export class CampScreen {
           ),
         );
       },
-      undefined,
+      () => map?.dispose(),
       true,
     );
   }
@@ -450,7 +530,7 @@ export class CampScreen {
         'sk-scroll sk-brief-body',
         kicker ? h('small', 'sk-kicker', kicker) : null,
         h('h2', '', name),
-        h('p', '', locked ? this.lockReason(route) : text),
+        h('p', '', locked ? this.lockReason(route, choice) : text),
       ),
       journey(kit, route.biomes),
       this.setOut('set-out', choice, route, locked),
@@ -521,6 +601,7 @@ export class CampScreen {
     const perkText = kit.name(`char.${c.id}.perk`);
     const bio = kit.name(`char.${c.id}.bio`);
 
+    const title = this.view?.equipped.title;
     let action: HTMLElement;
     let need: HTMLElement | null = null;
     if (!c.unlocked) {
@@ -556,7 +637,25 @@ export class CampScreen {
     return h(
       'div',
       'sk-profile-main',
-      h('div', 'sk-name', h('h2', '', kit.name(`char.${c.id}.name`, c.id)), h('small', 'sk-kicker', kit.t(`ui.role.${c.id}`))),
+      h(
+        'div',
+        'sk-name',
+        h('h2', '', kit.name(`char.${c.id}.name`, c.id)),
+        h('small', 'sk-kicker', title && c.selected ? kit.t(`meta.cos.${title}`) : kit.t(`ui.role.${c.id}`)),
+        this.view && c.unlocked
+          ? kit.button({
+              action: 'wardrobe',
+              icon: 'person',
+              label: kit.t('meta.wardrobe'),
+              className: 'sk-dress',
+              onTap: () => {
+                this.climber = null;
+                this.dressing = true;
+                this.refresh(false, true);
+              },
+            })
+          : null,
+      ),
       h('div', 'sk-scroll sk-profile-body', perkText ? h('p', 'sk-perk', iconEl('star'), h('span', '', h('b', 'sk-sr', kit.t('ui.char.perk')), perkText)) : null, bio ? h('p', 'sk-bio', bio) : null),
       block,
       need,
@@ -615,7 +714,7 @@ export class CampScreen {
         `sk-tile${max ? ' is-max' : poor ? ' is-poor' : ''}${bought ? ' is-bought' : ''}`,
         h('span', 'sk-medal', iconEl(hasIcon(up.id) ? up.id : 'pack')),
         h('div', 'sk-tile-text', h('b', '', kit.name(up.nameKey, up.id)), pips, this.effect(up) ?? h('small', 'sk-effect', desc)),
-        h('div', 'sk-tile-buy', buy, poor ? h('small', 'sk-short', kit.t('ui.gear.short', { n: kit.num(short) })) : max ? h('small', '', kit.t('ui.gear.max')) : null),
+        h('div', 'sk-tile-buy', buy, up.fullCost && !poor ? h('small', 'sk-was', h('s', 'sk-num', kit.num(up.fullCost))) : poor ? h('small', 'sk-short', kit.t('ui.gear.short', { n: kit.num(short) })) : max ? h('small', '', kit.t('ui.gear.max')) : null),
       );
       tile.title = desc;
       if (bought) tile.append(h('span', 'sk-burst'));
@@ -677,6 +776,8 @@ export class CampScreen {
         );
         chapter.append(slip);
       }
+      const set = this.view?.collections.find((c) => c.kind === 'chapter' && c.routeId === routeId);
+      if (set) chapter.append(perkRibbon(kit, set));
       chapters.push(chapter);
     }
     return new Slider(kit, { items: chapters, className: 'sk-chapters', label: kit.t('ui.journal.pages'), align: 'start' }).element;
@@ -721,6 +822,8 @@ export class CampScreen {
         h('p', '', has ? kit.name(`creature.${chosen}.desc`) : kit.t('ui.journal.unmetHint')),
       ),
     );
+    const set = this.view?.collections.find((c) => c.kind === 'bestiary');
+    if (set) entry.append(perkRibbon(kit, set));
     return h('div', 'sk-bestiary', grid, entry);
   }
 

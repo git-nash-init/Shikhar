@@ -8,6 +8,7 @@ import './css/menus.css';
 import './css/camp.css';
 import './css/hud.css';
 import './css/sheets.css';
+import './css/goals.css';
 import type { GameContext, GameState, UiApi } from '../core/types';
 import { CampScreen } from './camp';
 import { isPhoneOrTablet } from '../core/quality';
@@ -287,6 +288,10 @@ export function createUi(ctx: GameContext, root: HTMLElement): UiApi {
         const { code } = event as KeyboardEvent;
         if (code && code !== 'Escape') usesKeys(true);
       }, lastUsed);
+      // Another day may have begun while the game was away.
+      listen(document, 'visibilitychange', () => {
+        if (!document.hidden && ctx.flow.state === 'camp') camp.refresh();
+      });
       // Audio may only start from a gesture: take the very first one.
       const unlock = () => ctx.audio.unlock();
       window.addEventListener('pointerdown', unlock, { once: true, capture: true });

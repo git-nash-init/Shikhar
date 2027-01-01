@@ -370,6 +370,11 @@ export interface MaterialLibrary {
 }
 
 export type ParticleKind =
+  | 'trailEmbers'
+  | 'trailPetals'
+  | 'trailGlow'
+  | 'trailStars'
+  | 'trailFireflies'
   | 'snowPuff'
   | 'dust'
   | 'splash'
@@ -532,6 +537,8 @@ export interface PlayerApi extends Module {
    * figure, as an image address usable in <img src>. Cached per id and expression.
    * Returns null when it cannot be made (no renderer yet).
    */
+  /** The climber at camp shows a gesture from the wardrobe; false when it has no movement yet. */
+  emote?(id: string): boolean;
   getPortrait?(id: CharacterId | NpcId, opts?: { size?: number; expression?: ExpressionId }): string | null;
 }
 

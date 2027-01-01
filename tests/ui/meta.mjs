@@ -19,15 +19,15 @@ const problems = [];
 
 const SAVE = `(() => {
   const c = window.__shikhar, d = c.save.data;
-  const p = c.progress.today(), day = Math.floor(Date.UTC(p.year, p.month - 1, p.day) / 864e5);
+  const p = c.progress.today(), day = Math.round(Date.parse(p) / 864e5);
   d.stones = 2450; d.tutorialDone = true; d.summitedRoutes = ['route1', 'route2'];
   d.upgrades = { warmCoat: 2, ironLungs: 1, vitality: 5, flarePouch: 1 };
   d.unlockedCharacters = ['tara', 'dorje'];
   const pages = c.content.getJournalPages().map((q) => q.id);
   d.journal = pages.slice(0, 6); d.bestiary = ['wolf', 'yak', 'bear', 'yeti', 'leopard', 'crawler', 'wraith'];
   d.modules.meta = { version: 1, runs: 14, xp: 21500, lastPlayed: day - 1,
-    streak: { count: 4, best: 6, rest: 1, lastDay: day - 1 },
-    relics: ['relic1.0', 'relic1.1'], equipped: {}, life: { runs: 14, distance: 9800, kills: 31, summits: 3, nearMisses: 44, stones: 820 } };
+    streak: { count: 4, best: 6, rest: 1, last: day - 1 },
+    relics: ['yakBell', 'woodFlute'], equipped: {}, life: { runs: 14, distance: 9800, kills: 31, summits: 3, nearMisses: 44, stones: 820 } };
   c.progress.camp(p);
 })()`;
 
@@ -95,23 +95,32 @@ try {
       await shot('hud-chain', 300);
       await run(`${collect} for (let k = 0; k < 9; k++) { take('journalPage'); take('stone', 2); c.events.emit('thrill:nearMiss', { source: 'wolf' }); await wait(420); } await wait(250);`);
       await shot('hud-fever', 300);
+      await run(`c.flow.pause();`);
+      await page.waitForTimeout(900);
+      await shot('hud-pause');
+      await run(`c.flow.resume();`);
+      await page.waitForTimeout(400);
     }
     if (parts.includes('results')) {
       // Past the last stage, then over: everything in the report is earned through the same events as in play.
       await run(`${collect} for (let i = 0; i < 26; i++) take('stone', 2); take('relic'); take('relic'); take('relic');
         for (let i = 0; i < 8; i++) c.events.emit('thrill:nearMiss', { source: 'wolf' });
         for (const kind of ['wolf', 'wolf', 'bear', 'yeti']) c.events.emit('creature:died', { kind, position: at });
-        c.gameplay.finalizeRun;`);
-      await run(`await c.gameplay.endForTest?.('summit');`);
-      if (process.env.END === 'died') await run(`c.events.emit('player:died', { cause: 'wolf' });`);
-      await run(`c.gameplay.debugFinish?.();`);
-      await run(`if (c.flow.state === 'run') c.events.emit('run:summit', { routeId: 'route1' });`);
+        c.gameplay.run.distance = c.gameplay.run.plan.length * (${process.env.END === 'died'} ? 0.62 : 1);
+        c.events.emit(${process.env.END === 'died'} ? 'player:died' : 'run:summit', ${process.env.END === 'died'} ? { cause: 'wolf' } : {});`);
+      if (process.env.END === 'died') {
+        await page.waitForFunction(() => window.__shikhar.flow.runOverPhase !== 'none', null, { timeout: 120000 });
+        await run(`if (c.flow.runOverPhase === 'reviveOffer') void c.flow.declineRevive();`);
+      }
       await page.waitForFunction(() => window.__shikhar.flow.runOverPhase === 'results', null, { timeout: 120000 });
       const began = Date.now();
-      for (const [name, at] of [['1-score', 900], ['2-grade', 2100], ['3-medals', 2700], ['4-chest', 4000], ['5-rank', 5100], ['6-missions', 5900], ['7-end', 8000]]) {
+      for (const [name, at] of [['1-score', 900], ['2-grade', 2100], ['3-medals', 2700], ['4-chest', 4000], ['5-rank', 5100], ['6-missions', 7900]]) {
         await page.waitForTimeout(Math.max(0, at - (Date.now() - began)));
         await shot(`results-${name}`);
       }
+      await page.waitForSelector('.sk-outcome.is-over', { timeout: 60000 });
+      await page.waitForTimeout(400);
+      await shot('results-7-end');
       console.log(JSON.stringify(await run(`const r = c.progress.report; return { score: r.score, grade: r.grade, medals: r.medals.map((m) => m.id), stones: r.stones, rankUps: r.rankUps.length, missions: r.missions.map((m) => m.before + '>' + m.progress + '/' + m.target), chest: r.chest?.tier, near: r.nearMisses };`)));
       await run(`await c.flow.toCamp();`);
     }
@@ -135,6 +144,12 @@ try {
       await tap('tab-climbers');
       await tap('wardrobe');
       await shot('camp-wardrobe');
+      await tap('slot-pack');
+      await tap('wear-pack.rust');
+      await page.waitForTimeout(2500);
+      await shot('camp-wardrobe-pack');
+      await tap('wardrobe-close');
+      await shot('camp-climbers');
       await tap('tab-gear');
       await shot('camp-gear');
       await tap('tab-journal');
