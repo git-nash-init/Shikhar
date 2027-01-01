@@ -29,7 +29,8 @@
 /* ---- name */
 .skp-name { display: grid; align-content: start; gap: 8px; width: min(100%, 560px); margin: 0 auto; }
 .skp-name h3 { font-size: 24px; }
-.skp-panel.is-name { height: auto; }
+.skp-panel.is-name, .skp-panel.is-where { height: auto; }
+.skp-panel a.sk-btn { text-decoration: none; }
 
 /* ---- the three ways */
 .skp-home { display: grid; grid-template-columns: 206px minmax(0, 1fr); gap: 14px; }
@@ -172,6 +173,18 @@ canvas.skp-qr { width: auto; }
 .skp-notice .sk-btn { padding: 0 14px; }
 .skp-notice .sk-btn-label { font-size: 17px; }
 
+/* With the sheet open, in a place where it has no control: see Panel.spots. */
+.sk .sk-toasts.is-spot, .skp-notices.is-spot { transform: none; align-content: center; gap: 0; }
+.sk .sk-toasts.is-spot { align-content: stretch; justify-items: stretch; }
+.sk-toasts.is-spot .sk-toast { min-height: 44px; padding: 2px 14px 2px 12px; font-size: 14px; line-height: 1.15; background: linear-gradient(170deg, #32414f, #0d131a); }
+.skp-notices.is-spot .skp-notice { min-height: 48px; padding: 2px 4px 2px 12px; gap: 6px; border-radius: 24px; }
+.skp-notices.is-spot .skp-notice:nth-child(n + 2) { display: none; }
+.skp-notices.is-spot .skp-notice p { font-size: 14px; line-height: 1.15; }
+.sk.has-toast .skp-notices.is-spot.is-shared { visibility: hidden; }
+.sk.has-toast .skp-panel:not(.is-lobby) .skp-head .sk-heading, .sk:has(.skp-notices.is-shared > *) .skp-panel .skp-head .sk-heading { visibility: hidden; }
+.skp-ask-row { display: none; }
+.skp-ask-row.is-on { flex: none; display: block; height: 52px; }
+
 /* ---- in a run. As in hud.css: no blur, no filters, nothing endless. */
 .skp-host { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
 .skp-hud { display: none; }
@@ -228,6 +241,8 @@ canvas.skp-qr { width: auto; }
 .skp-tally-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .skp-tally-name.is-me { color: var(--gold); }
 @media (max-width: 720px) {
+  .sk-toasts.is-spot .sk-toast, .skp-notices.is-spot .skp-notice p { font-size: 13px; }
+  .skp-notices.is-spot .skp-notice > .sk-ic { display: none; }
   .skp-home { grid-template-columns: 186px minmax(0, 1fr); gap: 10px; }
   .skp-tab { padding: 0 11px; }
   .skp-me { padding-left: 11px; }

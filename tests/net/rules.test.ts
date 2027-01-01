@@ -224,7 +224,12 @@ describe('names and codes', () => {
     const code = makeCode(6);
     expect(readCode(showCode(code).toLowerCase(), 6)).toBe(code);
     expect(readInvite(`Come climb! ${inviteLink(code)} `)).toBe(code);
-    expect(readInvite(`shikhar://join/${code}`)).toBe(code);
+    expect(inviteLink(code)).toBe(`https://git-nash-init.github.io/Shikhar/?join=${code}`);
+    expect(readInvite(`https://git-nash-init.github.io/Shikhar/?utm=x&join=${code.toLowerCase()}#top`)).toBe(code);
+    expect(readInvite(`शिखर में मेरे साथ चढ़ें! कमरा कोड ${showCode(code)}:\n${inviteLink(code)}`)).toBe(code);
+    expect(readInvite(`shikhar://join?code=${code}`)).toBe(code);
+    expect(readInvite(`shikhar://join/?a=1&code=${code}&b=2`)).toBe(code);
+    for (const bad of ['shikhar://join', 'shikhar://join?code=', 'shikhar://join?code=AAAAAA', `shikhar://join?code=${code}X`, `shikhar://join?code=%3Cb%3E`, `shikhar://other?code=${code}`]) expect(readInvite(bad), bad).toBeNull();
     expect(readInvite('?join=AAAAAA')).toBeNull();
     expect(readInvite('hello')).toBeNull();
   });

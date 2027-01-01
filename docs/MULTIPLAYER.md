@@ -67,7 +67,7 @@ connections: this way only people *in a room* use one.
 
 ### B. Room code or link
 
-Six letters or digits without look-alikes, or `https://git-nash-init.github.io/shikhar/?join=CODE`. No friend list needed. Needs the internet and Supabase.
+Six letters or digits without look-alikes, or `https://git-nash-init.github.io/Shikhar/?join=CODE`. No friend list needed. Needs the internet and Supabase.
 The code is the key: whoever has it can enter until the run starts.
 
 ### C. Local (same Wi-Fi or hotspot)
@@ -385,8 +385,7 @@ New sounds: friend joined, countdown, ping, emote, teammate down, helping up, in
 
 - See section 7 for when ads may appear.
 - Manifest, only if QR scanning ships: `<uses-permission android:name="android.permission.CAMERA" />` and `<uses-feature android:name="android.hardware.camera.any" android:required="false" />`. Without the second line, Play hides the game from devices without a camera.
-- Links that open the app: a second `<intent-filter>` for `shikhar://join/CODE` works at once. Opening the `https` link in the app needs a file `/.well-known/assetlinks.json` at the *root* of `git-nash-init.github.io`, which is another repository; without it the link opens the web version, which also works.
-  Deliver the address to the game with `@capacitor/app` (`appUrlOpen`), then `readInvite(url)`.
+- Links that open the app: the app answers to `shikhar://join?code=CODE` (second `<intent-filter>`). The `https` link still opens the web version, which offers "Open in the app" in Android browsers, by an `intent://` address that leads back to the same page where the app is missing; never in a frame. `src/ui/party/applink.ts` hears the links through `@capacitor/app` and keeps one that arrives during a run until the title or camp, where it is offered. Opening the `https` link in the app directly needs verified App Links, see `docs/RELEASE_CHECKLIST.md`.
 - Keep the screen on in lobby, QR screen and run.
 
 ### Suggested order
@@ -424,6 +423,7 @@ address**: the web version deletes only the identity of that browser, so the pol
 | `node scripts/net-test.mjs` | Two real browser pages over real WebRTC, by room code and by the two local texts (`--slow`: the answer is scanned 40 s later). No special browser flags |
 | the same with `--no-network` | A real browser without any network address: falls back to the relay; local mode says why it cannot work |
 | `node scripts/coop-test.mjs` (`--players 4` measures traffic and cost) | The whole game in two or four pages: same mountain and creatures, blows, kills, falling and helping up, rockfall, stampede, yeti, all down, summit, back to the lobby |
+| `node scripts/invite-test.mjs` | Invitation links without the service: who is offered the app, the address behind the button, and, with a stand-in for Android, links that start the app, arrive in a run or are wrong |
 | `node scripts/party-test.mjs` | The same through the menus only, in two separate browsers on the **live** service: name, room code, link, a run with its results, friends, invitation, request to join, the two local texts; then both players delete themselves and the service is asked whether anyone remains. With `room --relay` the direct way is blocked and the whole run goes through the live relay |
 | `tests/coop/` | The same rules with two games and the loopback transport, without pictures |
 | `bash supabase/tests/run.sh` | The database rules: 49 checks as strangers, friends and blocked players |

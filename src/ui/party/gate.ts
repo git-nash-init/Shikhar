@@ -9,6 +9,7 @@
 import type { NetApi } from '../../net';
 import { h } from '../dom';
 import { dialog, type Kit, type Modals } from '../kit';
+import { hearLinks, LinkDesk } from './applink';
 import type { PartyUi } from './index';
 
 const STRINGS: Record<string, [string, string]> = {
@@ -33,8 +34,20 @@ export class PartyGate {
   readonly notices = h('div', 'skp-notices');
   private loading: Promise<PartyUi> | null = null;
   private wanted = false;
+  /** Invitation links tapped on the phone. They wait here while a run goes on. */
+  private readonly links = new LinkDesk((url, how) => {
+    this.load().then(
+      (ui) => {
+        const { state } = this.kit.ctx.flow;
+        // A run may have begun while the screens were loading.
+        if (state === 'menu' || state === 'camp') ui.linkCame(url, how);
+        else this.links.arrived(url, how, state);
+      },
+      (error: unknown) => console.warn('[party] not loaded', error),
+    );
+  });
 
-  constructor(private readonly kit: Kit, private readonly modals: Modals) {
+  constructor(private readonly kit: Kit, private readonly modals: Modals, private readonly toasts: HTMLElement) {
     const table = (i: 0 | 1) => Object.fromEntries(Object.entries(STRINGS).map(([key, text]) => [key, text[i]]));
     kit.ctx.i18n.register('en', table(0));
     kit.ctx.i18n.register('hi', table(1));
@@ -46,11 +59,14 @@ export class PartyGate {
     // The two-window test address brings its own network and is picked up in `update`.
     if (ctx.debug.coop) return;
     let known = false;
+    let storage: Storage | null = null;
     try {
+      storage = localStorage;
       known = KNOWN_KEYS.some((key) => localStorage.getItem(key) !== null);
     } catch {
       // No storage, no identity.
     }
+    hearLinks((url, how) => this.links.arrived(url, how, ctx.flow.state), { storage }).catch((error: unknown) => console.warn('[party] links unavailable', error));
     const invited = /[?&]join=/i.test(location.search);
     if (known || invited) this.load().catch((error: unknown) => console.warn('[party] not loaded', error));
   }
@@ -58,7 +74,7 @@ export class PartyGate {
   private load(): Promise<PartyUi> {
     const { kit, modals } = this;
     return (this.loading ??= Promise.all([kit.ctx.net ?? kit.ctx.openNet(), import('./index')]).then(
-      ([net, { PartyUi }]) => this.open(new PartyUi(kit, modals, net as NetApi, this.host, this.notices)),
+      ([net, { PartyUi }]) => this.open(new PartyUi(kit, modals, net as NetApi, this.host, this.notices, this.toasts)),
       (error) => {
         this.loading = null;
         throw error;
@@ -73,6 +89,7 @@ export class PartyGate {
   }
 
   update(dt: number): void {
+    this.links.look(this.kit.ctx.flow.state);
     if (this.ui) this.ui.update(dt);
     else if (this.kit.ctx.net && !this.loading) this.load().catch(() => undefined);
   }

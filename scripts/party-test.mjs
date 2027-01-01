@@ -5,7 +5,8 @@
  *   room     a name, a room code, the invitation link, ready, a whole run, the results with the tally, the lobby again
  *   friends  a friend code is added and accepted, an invitation, a request to join
  *   local    two texts are copied from one page and pasted into the other
- *   failures removed by the host, the host leaves, no internet: each with its message and a way on
+ *   failures removed by the host, the host leaves, no internet: each with its message and a way on; after the
+ *            internet is back, the first "Try again" has to work
  *
  * With --relay (and room) the two browsers are kept from finding a direct way to each other, as on some
  * mobile networks, so that everything passes through the online service.
@@ -63,6 +64,9 @@ async function player(who) {
   page.setDefaultTimeout(30_000);
   page.who = who;
   page.problems = [];
+  /** Connections to the meeting place that were begun. */
+  page.lines = 0;
+  page.on('websocket', (socket) => /\/realtime\//.test(socket.url()) && page.lines++);
   // Signing out after the identity is gone is answered with 403: that is as it should be.
   page.on('console', (m) => m.type() === 'error' && !/\/auth\/v1\/logout/.test(m.location().url) && page.problems.push(`${m.text()} ${new URL(m.location().url || 'about:blank').pathname}`));
   page.on('pageerror', (e) => page.problems.push(`pageerror: ${e.message}`));
@@ -346,13 +350,38 @@ async function failures() {
   await press(a, 'party-leave');
   await trouble(b, 'when the host leaves, the guest is told so', /host left/);
   await press(b, 'party-trouble-close');
+  // The internet goes and comes back. First with nothing open but the line that was used a moment ago,
+  // and for long enough that the library has begun to wait ten seconds between its own attempts.
+  await press(a, 'party-host');
+  await until(a, inLobby(1));
+  const open = await a.evaluate(() => document.querySelector('.skp-strip').dataset.code);
   await b.context().setOffline(true);
-  await type(b, 'party-room-code', code);
+  await type(b, 'party-room-code', open);
   await press(b, 'party-join');
   await trouble(b, 'without the internet it says so', /internet/i);
+  const gone = b.lines;
+  for (const end = Date.now() + 110_000; b.lines < gone + 3 && Date.now() < end; ) await wait(50);
+  await wait(300);
   await b.context().setOffline(false);
+  let asked = Date.now();
   await press(b, 'party-way-retry');
-  await trouble(b, 'and trying again really tries again', /No room with this code|No answer/);
+  check('back on the internet, the first "Try again" leads into the room', (await until(b, `document.querySelector('.skp-say.is-trouble') || ${inLobby(2)}`, 40_000)) && (await until(b, inLobby(2), 500)), `${Date.now() - asked} ms ${await words(b, '.skp-say p')}`);
+  if (relay) {
+    // Then out of a room: the connection to the party itself is lost. (Only the online line is cut here,
+    // so a party on a direct one would not notice.)
+    await until(a, inLobby(2));
+    await b.context().setOffline(true);
+    await trouble(b, 'a party that is lost with the internet is explained', /connection to the party was lost|internet/i);
+    await b.context().setOffline(false);
+    asked = Date.now();
+    await press(b, 'party-way-retry');
+    check('and the first "Try again" leads back into it', (await until(b, `document.querySelector('.skp-say.is-trouble') || ${inLobby(2)}`, 40_000)) && (await until(b, inLobby(2), 500)), `${Date.now() - asked} ms ${await words(b, '.skp-say p')}`);
+  }
+  await press(b, 'party-leave');
+  await until(a, inLobby(1));
+  await type(b, 'party-room-code', 'BBBBBB');
+  await press(b, 'party-join');
+  await trouble(b, 'a room that is not there is still said not to be there', /No room with this code/);
   await press(b, 'party-trouble-close');
   await press(b, 'party-host');
   check('back on the internet, a room can be made again', await until(b, inLobby(1)), await words(b, '.skp-say'));

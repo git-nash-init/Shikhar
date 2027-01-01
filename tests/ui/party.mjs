@@ -54,12 +54,37 @@ const helpers = () => {
       __shikhar.save.module('party', { name: '' }).name = names[0];
     },
     async open(view, tab) { const u = ui(); if (tab) u.tab = tab; u.trouble = u.busy = null; u.openPanel(view); await new Promise((r) => setTimeout(r, 60)); },
-    clear() { ui().modals.clear(); T.alone(); for (const id of [...ui().notices.keys()]) ui().drop(id); },
+    ask(kind) { ui().mailCame({ id: 'm1', kind, from: { id: 'f2', name: T.names()[2] }, roomCode: 'BCDFGH', expiresAt: performance.now() + 118000, asked: false }); },
+    /** Controls of the open sheet that a message or a question lies over, or a message that leaves the sheet. */
+    covered() {
+      const seen = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+      const sheet = document.querySelector('.sk-modal:not(.is-under) .skp-panel');
+      if (!sheet) return [];
+      // Where everything comes to rest, not where it flies in from.
+      for (const a of document.querySelector('.sk').getAnimations({ subtree: true })) if (Number.isFinite(a.effect.getComputedTiming().endTime)) a.finish();
+      ui().settle();
+      const out = [];
+      const p = sheet.getBoundingClientRect();
+      for (const el of [...document.querySelectorAll('.sk-toast.is-on, .skp-notice')].filter(seen)) {
+        const n = el.getBoundingClientRect();
+        if (n.left < p.left - 1 || n.right > p.right + 1 || n.top < p.top - 1 || n.bottom > p.bottom + 1) out.push('leaves the sheet');
+        const words = el.querySelector(el.matches('.sk-toast') ? 'span:last-child' : 'p').getBoundingClientRect();
+        if (words.top < n.top - 1 || words.bottom > n.bottom + 1) out.push(`text runs out of it: "${el.textContent.slice(0, 50)}"`);
+        for (const c of [...sheet.querySelectorAll('button, input'), ...document.querySelectorAll('.skp-notice .sk-btn')].filter((e) => seen(e) && !el.contains(e))) {
+          const b = c.getBoundingClientRect();
+          const x = Math.min(b.right, n.right) - Math.max(b.left, n.left), y = Math.min(b.bottom, n.bottom) - Math.max(b.top, n.top);
+          if (x > 1 && y > 1) out.push(`covers ${c.dataset.action} by ${Math.round(x)}x${Math.round(y)}: "${el.textContent.slice(0, 50)}"`);
+        }
+      }
+      return out;
+    },
+    clear() { document.querySelectorAll('.sk-toast.is-on').forEach((e) => e.classList.remove('is-on')); ui().modals.clear(); T.alone(); for (const id of [...ui().notices.keys()]) ui().drop(id); },
   };
 };
 
 const SCREENS = {
   async name(p) { await p.evaluate(async () => { T.social({ me: false }); __shikhar.save.module('party', { name: '' }).name = ''; await T.open('name'); }); },
+  async where(p) { await p.evaluate(async () => { T.social(); __shikharParty.invited = __shikharParty.panel.roomText = 'WMWMWM'; await T.open('where'); }); },
   async 'name-bad'(p) { await p.evaluate(async () => { T.social({ me: false }); __shikhar.save.module('party', { name: '' }).name = ''; await T.open('name'); document.querySelector('[data-action="party-name-go"]').click(); }); },
   async friends(p) { await p.evaluate(async () => { T.social(); await T.open('home', 'friends'); }); },
   async 'friends-empty'(p) { await p.evaluate(async () => { T.social({ friends: false }); await T.open('home', 'friends'); }); },
@@ -94,6 +119,15 @@ const SCREENS = {
       __shikharParty.mailCame({ id: 'm2', kind: 'joinRequest', from: { id: 'f2', name: n[1] }, roomCode: '', expiresAt: performance.now() + 61000, asked: false });
     });
   },
+  async 'ask-lobby'(p) { await p.evaluate(async () => { T.social(); T.party({ n: 3 }); await T.open('lobby'); T.ask('joinRequest'); }); },
+  async 'ask-invite'(p) { await p.evaluate(async () => { T.social(); T.party({ n: 3 }); await T.open('invite'); T.ask('joinRequest'); }); },
+  async 'ask-friends'(p) { await p.evaluate(async () => { T.social(); await T.open('home', 'friends'); T.ask('invite'); }); },
+  async 'ask-rejoin'(p) { await p.evaluate(async () => { T.social(); await T.open('home', 'room'); __shikharParty.notice('return', 'replay', 'party.rejoin', {}, null, 'party.rejoin.go', () => {}, () => {}, performance.now() + 30000, true); }); },
+  async 'say-friends'(p) { await p.evaluate(async () => { T.social(); await T.open('home', 'friends'); }); await says(p, 'friends'); },
+  async 'say-over-question'(p) { await p.evaluate(async () => { T.social(); await T.open('home', 'friends'); T.ask('invite'); __shikhar.ui.toast('party.add.friends'); }); },
+  async 'say-lobby'(p) { await p.evaluate(async () => { T.social(); T.party({ n: 4 }); await T.open('lobby'); }); await says(p, 'lobby'); },
+  async 'say-invite'(p) { await p.evaluate(async () => { T.social(); T.party({ n: 2 }); await T.open('invite'); }); await says(p, 'invite'); },
+  async 'say-local'(p) { await p.evaluate(async () => { T.social(); await T.open('localJoin'); }); await says(p, 'local'); },
   async delete(p) { await p.evaluate(async () => { T.social(); __shikharParty.openDelete(); }); },
   // The display of a run over the camp: what a party adds to it, with everything open at once.
   async 'z-hud'(p) {
@@ -124,6 +158,23 @@ const SCREENS = {
 const ERRORS = ['notSetUp', 'offline', 'serviceBusy', 'noWebRtc', 'roomNotFound', 'roomFull', 'roomInRun', 'codeTaken', 'versionMismatch', 'removedByHost', 'badCode', 'inviteExpired', 'noLocalNetwork', 'timeout', 'timeoutLocal', 'connectionLost', 'hostLeft', 'flooding', 'worldMismatch', 'badName', 'notFriends', 'notFound', 'blocked', 'rateLimited', 'busy', 'failed'];
 for (const code of ERRORS) {
   SCREENS[`error-${code}`] = (p) => p.evaluate(async (c) => { T.social(); await T.open('home', 'room'); const local = c === 'timeoutLocal'; __shikharParty.fail(local ? 'timeout' : c, () => {}, local); }, code);
+}
+
+/** Every short message that can come while the sheet is open, one after the other; the longest stays for the picture. */
+const SAYS = ['copied', 'copyFailed', 'add.sent', 'add.friends', 'report.done', 'removed', 'blocked', 'lobby.startHere', 'news.revived', 'news.dropped', ...['offline', 'serviceBusy', 'notFriends', 'notFound', 'blocked', 'rateLimited', 'inviteExpired', 'badCode', 'failed', 'busy'].map((c) => `err.${c}`)];
+async function says(page, where) {
+  await page.evaluate(() => document.fonts.ready);
+  const bad = await page.evaluate(async (keys) => {
+    const out = [];
+    const params = { name: T.names()[0], by: T.names()[2] };
+    keys.sort((a, b) => __shikhar.i18n.t(`party.${a}`, params).length - __shikhar.i18n.t(`party.${b}`, params).length);
+    for (const key of keys) {
+      __shikhar.ui.toast(`party.${key}`, params);
+      for (const c of T.covered()) out.push(`${key} ${c}`);
+    }
+    return out;
+  }, SAYS);
+  for (const b of bad) fail(`say in ${where}: ${b}`);
 }
 
 /** Anything cut off, pushed out of the screen, or said as a raw key. */
@@ -200,6 +251,7 @@ async function shoot(page, name, lang, width, height) {
   const path = `shots/party/${name}-${lang}-${width}.png`;
   await page.screenshot({ path, timeout: 120_000 });
   taken.push({ path, label: `${name} ${lang} ${width}x${height}`, width });
+  for (const fault of await page.evaluate(() => T.covered?.() ?? []).catch(() => [])) fail(`${name} ${lang} ${width}: ${fault}`);
   for (const fault of await page.evaluate(faults)) fail(`${name} ${lang} ${width}: ${fault}`);
 }
 

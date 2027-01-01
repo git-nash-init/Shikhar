@@ -201,6 +201,13 @@ const TABLE: Record<string, [string, string]> = {
   'party.tally.hostEnded': ['The host ended the climb.', 'मुखिया ने चढ़ाई खत्म की।'],
   'party.tally.hostLost': ['The connection to the host was lost.', 'मुखिया से संपर्क टूट गया।'],
 
+  // ---- a link with a room in it
+  'party.where.title': ['You are invited to climb', 'आपको चढ़ाई पर बुलाया गया है'],
+  'party.where.body': ['Room {code}. If Shikhar is installed on this phone, you can open the invitation there.', 'कमरा {code}। अगर शिखर ऐप इस फ़ोन में है, तो बुलावा उसी में खोल सकते हैं।'],
+  'party.where.app': ['Open in the app', 'ऐप में खोलें'],
+  'party.where.web': ['Play in the browser', 'ब्राउज़र में खेलें'],
+  'party.link': ['You are invited to room {code}', 'आपको कमरा {code} में बुलाया गया है'],
+
   // ---- when it goes wrong: what happened, then what to do
   'party.err.notSetUp': ['Online play is not set up in this version. You can still play in the same room.', 'इस संस्करण में ऑनलाइन खेल नहीं है। एक ही जगह पर साथ खेल सकते हैं।'],
   'party.err.offline': ['No internet connection. Check it and try again, or play in the same room without internet.', 'इंटरनेट नहीं है। देखकर फिर कोशिश करें, या एक ही जगह बिना इंटरनेट खेलें।'],

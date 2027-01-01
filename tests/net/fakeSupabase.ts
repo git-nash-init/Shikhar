@@ -20,6 +20,12 @@ export class FakeRealtime {
   rpcs: { name: string; args: unknown }[] = [];
   answer: (name: string, args: unknown) => { data: unknown; error: SupaError | null } = () => ({ data: null, error: null });
   signInError: SupaError | null = null;
+  /** Like a socket that died with the internet: rooms asked for over it get no answer until it is put down. */
+  stale = false;
+  /** How often the old socket is still closing when asked. */
+  closing = 0;
+  /** Attempts to connect that fail before one succeeds; the library makes the next by itself. */
+  unreachable = 0;
 
   client(): SupaClient & { channels: Set<FakeChannel> } {
     let session: { user: { id: string } } | null = null;
@@ -36,7 +42,14 @@ export class FakeRealtime {
         },
         signOut: async () => void (session = null),
       },
-      realtime: { setAuth: async () => void (authed = session !== null) },
+      realtime: {
+        setAuth: async () => void (authed = session !== null),
+        disconnect: async () => {
+          if (this.closing === 0) this.stale = false;
+        },
+        isDisconnecting: () => this.closing > 0 && this.closing-- > 0,
+        isConnected: () => this.unreachable === 0,
+      },
       rpc: async (name, args) => {
         this.rpcs.push({ name, args });
         return this.answer(name, args);
@@ -73,7 +86,14 @@ export class FakeChannel implements SupaChannel {
   }
   subscribe(status: (s: SubscribeStatus, e?: Error) => void): SupaChannel {
     this.status = status;
+    if (this.hub.stale || this.hub.closing > 0) return this;
     setTimeout(() => {
+      if (this.hub.unreachable > 0) {
+        status('CHANNEL_ERROR', new Error('socket error'));
+        this.hub.unreachable--;
+        this.subscribe(status);
+        return;
+      }
       if (this.hub.refuse || !this.allowed()) return status(this.hub.refuse ?? 'CHANNEL_ERROR', new Error('Unauthorized'));
       this.join();
     }, 5);
