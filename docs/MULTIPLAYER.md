@@ -130,14 +130,14 @@ any advertising of online play.
 | Stage | The first player to cross a stage line moves it on for all | host |
 | Dog | Follows the host | host |
 | Rewards | Each game works out its own player's and banks them in its own save | game |
-| Talking | Six pings and six emotes. No chat, by design | `PingKind`, `EmoteKind` |
+| Talking | Six pings and eight emotes (the last two, dance and snowball, only for those who have earned them in the wardrobe). No chat, by design | `PingKind`, `EmoteKind` |
 
 The party size is fixed at the start: if someone leaves, the mountain does not get easier.
 
 ## 4. Messages
 
 Every packet begins with `0x5` and a kind: `0` reliable batch, `1` acknowledgement, `2`/`3` ping and pong, `4` hero, `5` snapshot.
-Positions are sent to 1 cm across and 3 cm along and up, angles to 1.4 degrees. `PROTOCOL_VERSION` must go up with any change to a list or field; a guest with another version is told so.
+Positions are sent to 1 cm across and 3 cm along and up, angles to 1.4 degrees. `PROTOCOL_VERSION` must go up with any change to a list or field; a guest with another version is told so. It is 2 since game version 0.4.3 (two emotes added): 0.4.2 and older cannot join a 0.4.3 room and are told to update.
 
 | State | From | Rate direct / relay | Size |
 |---|---|---|---|

@@ -9,6 +9,8 @@ import type { HeroSample } from '../net';
 import { Pace, bodyRate, faceRate, inView } from './attention';
 import { gradeFor, type FigureMaterials } from './figure';
 import { HumanRig } from './humanRig';
+import { Showing } from './gestures';
+import { Snowball } from './snowball';
 import { ATTACK, DODGE, angleDelta } from './movement';
 
 const COLLAPSE_SECONDS = 1.2;
@@ -77,6 +79,10 @@ export class TeammateFigure implements RemoteHero {
   private heading = 0;
   private known = false;
   private readonly mouth = new THREE.Vector3();
+  /** A gesture of the whole body. */
+  private readonly show = new Showing();
+  /** Made with the figure, behind the loading screen: nothing is built at the first throw. */
+  private readonly ball: Snowball;
 
   constructor(private readonly ctx: GameContext, id: CharacterId, materials: FigureMaterials) {
     this.group.name = `teammate:${id}`;
@@ -85,12 +91,15 @@ export class TeammateFigure implements RemoteHero {
     this.rig.ground = (x, z) => ctx.world.heightAt(x, z);
     this.rig.onStep = () => this.footfall();
     this.group.add(this.rig.object);
+    this.ball = new Snowball(ctx, this.rig.ground);
+    this.ball.enter(ctx.render.scene);
   }
 
   place(x: number, y: number, z: number, facing: number): void {
     this.group.position.set(x, y, z);
     this.group.rotation.y = this.heading = facing;
     this.motion.reset();
+    this.show.stop();
     this.rig.resetMotion();
     this.rig.update(0);
     this.known = false;
@@ -156,17 +165,27 @@ export class TeammateFigure implements RemoteHero {
       rig.speed = Math.max(rig.speed, 0.8);
       rig.setClip('scramble', 0.14);
     } else if (rig.speed > 0.3) rig.setClip('gait', 0.13);
-    else rig.setClip('idle', 0.2);
+    else if (this.show.clip && !view.down && motion.strike < 0) {
+      rig.calm = ctx.save.data.settings.reduceMotion === true;
+      rig.setClip(this.show.clip, 0.3);
+    } else rig.setClip('idle', 0.2);
+    this.show.step(dt, rig.showing);
 
-    rig.setExpression(view.down ? 'hurt' : view.health < 0.3 ? 'strained' : this.sprinting ? 'strained' : 'calm', 0.8);
+    rig.setExpression(view.down ? 'hurt' : this.show.clip ? 'joy' : view.health < 0.3 ? 'strained' : this.sprinting ? 'strained' : 'calm', 0.8);
     const dx = camera.position.x - at.x, dz = camera.position.z - at.z;
     rig.face.rate = faceRate({ tier, distance, fov: camera.fov, onScreen: seen, towards: (dx * Math.sin(view.facing) + dz * Math.cos(view.facing)) / (Math.hypot(dx, dz) || 1), running: true });
     rig.update(dt);
+    this.ball.update(rig, dt);
   }
 
   /** A preset gesture. */
-  gesture(kind: 'wave' | 'cheer'): void {
-    this.rig.wantWave = kind === 'wave' || kind === 'cheer';
+  gesture(kind: 'wave' | 'cheer' | 'dance' | 'snowball'): void {
+    if (kind === 'dance' || kind === 'snowball') {
+      this.show.ask(kind);
+      // Again from the start when asked twice.
+      if (this.rig.clip === kind) this.rig.setClip('idle', 0.1);
+      if (kind === 'snowball') this.ball.start();
+    } else this.rig.wantWave = true;
     this.rig.setExpression('joy', 1);
   }
   endGesture(): void {
@@ -196,6 +215,7 @@ export class TeammateFigure implements RemoteHero {
   }
 
   dispose(): void {
+    this.ball.dispose();
     this.rig.dispose();
     this.group.removeFromParent();
   }

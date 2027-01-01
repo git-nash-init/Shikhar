@@ -209,7 +209,7 @@ export interface Mover {
 // ---------------------------------------------------------------- events
 
 export type PingKind = 'thisWay' | 'help' | 'wait' | 'danger' | 'gather' | 'item';
-export type EmoteKind = 'nice' | 'thanks' | 'wave' | 'cheer' | 'sorry' | 'tired';
+export type EmoteKind = 'nice' | 'thanks' | 'wave' | 'cheer' | 'sorry' | 'tired' | 'dance' | 'snowball';
 
 /** Facts any player may report about themselves. Sent to everyone else through the host. */
 export interface PlayerEventMap {

@@ -221,6 +221,7 @@ canvas.skp-qr { width: auto; }
 .skp-tray.is-on { position: absolute; z-index: 1; right: calc(var(--r) + 208px); top: calc(var(--t) + 48px); display: grid; gap: 4px; padding: 6px; border-radius: 20px; background: linear-gradient(170deg, rgba(50, 65, 79, 0.95), rgba(13, 19, 26, 0.95)); box-shadow: var(--capsule-edge); pointer-events: auto; }
 .skp-tray-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
 .skp-say-btn.sk-btn { position: relative; flex-direction: column; gap: 0; width: 54px; min-width: 0; min-height: 50px; padding: 2px 0; border-radius: 14px; }
+.skp-say-btn.is-off { display: none; }
 .skp-say-btn small { font-size: 12px; font-weight: 600; line-height: 1.25; white-space: nowrap; }
 .skp-say-btn .sk-ic { color: var(--gold); }
 .skp-say-btn .sk-icon { width: 23px; height: 23px; }

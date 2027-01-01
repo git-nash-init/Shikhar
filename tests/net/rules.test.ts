@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../../src/net/config';
 import { describe, expect, it } from 'vitest';
 import { TIMING } from '../../src/net/config';
 import { CoopRules, packSize, partyScale, type CoopHero } from '../../src/net/coop';
@@ -11,7 +12,7 @@ describe('the lobby', () => {
     const m = new LobbyMachine({ name: 'Asha', climber: 'tara', routeId: 'route1' });
     let now = 0;
     const go = (input: LobbyInput, at = now) => m.dispatch(input, (now = at));
-    const hello = (peer: string, token = '', name = 'Binod', version = 1) =>
+    const hello = (peer: string, token = '', name = 'Binod', version = PROTOCOL_VERSION) =>
       go({ t: 'hello', peer, token: `new-${peer}`, hello: { version, name, climber: 'dorje', token } });
     return { m, go, hello };
   };
@@ -51,7 +52,7 @@ describe('the lobby', () => {
     ['someone is no longer ready', { t: 'set', slot: 1, ready: false, climber: 'kabir' }],
     ['someone leaves', { t: 'leave', slot: 1 }],
     ['the host cancels', { t: 'cancel' }],
-    ['someone new arrives', { t: 'hello', peer: 'z', token: 'z', hello: { version: 1, name: 'Zoya', climber: 'tara', token: '' } }],
+    ['someone new arrives', { t: 'hello', peer: 'z', token: 'z', hello: { version: PROTOCOL_VERSION, name: 'Zoya', climber: 'tara', token: '' } }],
   ])('the countdown stops when %s', (_, input) => {
     const { m, go, hello } = make();
     hello('a');
@@ -71,7 +72,8 @@ describe('the lobby', () => {
 
   it('refuses other versions, full rooms, late comers and removed players', () => {
     const { hello, go } = make();
-    expect(refusal(hello('old', '', 'Old', 2))).toBe('versionMismatch');
+    expect(refusal(hello('old', '', 'Old', PROTOCOL_VERSION - 1))).toBe('versionMismatch');
+    expect(refusal(hello('new', '', 'New', PROTOCOL_VERSION + 1))).toBe('versionMismatch');
     hello('a');
     hello('b');
     hello('c');

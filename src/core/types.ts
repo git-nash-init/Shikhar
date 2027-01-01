@@ -517,8 +517,8 @@ export interface RemoteHero {
   readonly group: THREE.Object3D;
   /** Draws the newest smoothed state. The view is only read, never kept. */
   update(dt: number, view: HeroSample, fresh: boolean): void;
-  /** Waves the arm for a moment, for a preset greeting. */
-  gesture(kind: 'wave' | 'cheer'): void;
+  /** A preset greeting: the arm waves for a moment, or the whole body shows a gesture while standing still. */
+  gesture(kind: 'wave' | 'cheer' | 'dance' | 'snowball'): void;
   endGesture(): void;
   /** Puts it somewhere before the first state has arrived. */
   place(x: number, y: number, z: number, facing: number): void;
@@ -552,6 +552,10 @@ export interface PlayerApi extends Module {
   createRig(id: CharacterId | NpcId): CharacterRig;
   /** Playing together: a teammate's figure, driven by what the network says. */
   createRemoteHero?(id: CharacterId): RemoteHero;
+  /** Playing together: this hero shows a wardrobe gesture where they stand. Moving on ends it. */
+  gesture?(kind: 'dance' | 'snowball'): void;
+  /** The gesture the hero's body is doing right now, or null. */
+  readonly gesturing?: 'dance' | 'snowball' | null;
   /** Playing together: fills in what teammates need to see of this hero. */
   sample?(out: HeroSample): void;
   /**

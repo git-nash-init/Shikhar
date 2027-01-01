@@ -17,7 +17,7 @@ export const NET_CONFIG = {
 };
 
 /** Raised whenever peers of the old and the new build can no longer understand each other. */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const MAX_PLAYERS = 4;
 
 export const TIMING = {

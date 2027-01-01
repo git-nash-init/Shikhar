@@ -11,6 +11,8 @@ import type { Kit } from '../kit';
 
 const PINGS: [PingKind, IconName][] = [['thisWay', 'arrow'], ['danger', 'warn'], ['help', 'heal'], ['wait', 'hand'], ['gather', 'camp'], ['item', 'star']];
 const EMOTES: [EmoteKind, string][] = [['wave', '👋'], ['nice', '👍'], ['thanks', '🙏'], ['cheer', '🎉'], ['sorry', '😅'], ['tired', '😮‍💨']];
+/** Gestures of the whole body, from the wardrobe: offered only to a player who has earned them. */
+const GESTURES: [EmoteKind, string, string][] = [['dance', '💃', 'emote.dance'], ['snowball', '❄️', 'emote.snowball']];
 const TICK = 0.1;
 /** From here on the prompt says what to do; further away it only says where. */
 const NEAR = 6;
@@ -91,6 +93,9 @@ export class PartyHud {
   /** Which row the number keys speak of: 0 shut, 1 places, 2 feelings. */
   private keyRow = 0;
 
+  private gestureOff: ((on: boolean) => void)[] = [];
+  private gestureOwned: boolean[] = [];
+
   constructor(private readonly kit: Kit) {
     const mates = h('div', 'skp-mates');
     for (let i = 0; i < 3; i++) {
@@ -121,7 +126,7 @@ export class PartyHud {
     const live = on && this.kit.ctx.coop !== null;
     this.element.classList.toggle('is-on', live);
     this.since = TICK;
-    if (live) return;
+    if (live) return this.ownGestures();
     this.openTray(0);
     for (const row of this.rows) row.on(false);
     this.bandOn(false);
@@ -156,8 +161,25 @@ export class PartyHud {
     };
     this.tray.replaceChildren(
       row(kit.t('party.run.places'), PINGS.map(([kind, icon], i) => button(`ping-${kind}`, iconEl(icon), kit.t(`party.ping.${kind}`), i + 1, () => this.ping(kind)))),
-      row(kit.t('party.run.feelings'), EMOTES.map(([kind, face], i) => button(`emote-${kind}`, h('span', 'skp-face-mark', face), kit.t(`party.emote.${kind}`), i + 1, () => this.emote(kind)))),
+      row(kit.t('party.run.feelings'), [
+        ...EMOTES.map(([kind, face], i) => button(`emote-${kind}`, h('span', 'skp-face-mark', face), kit.t(`party.emote.${kind}`), i + 1, () => this.emote(kind))),
+        ...GESTURES.map(([kind, face], i) => {
+          const el = button(`emote-${kind}`, h('span', 'skp-face-mark', face), kit.t(`party.emote.${kind}`), EMOTES.length + i + 1, () => this.emote(kind));
+          this.gestureOff[i] = classToggler(el, 'is-off');
+          return el;
+        }),
+      ]),
     );
+    this.ownGestures();
+  }
+
+  /** Which wardrobe gestures this player may show. Looked up when a run begins, not while playing. */
+  private ownGestures(): void {
+    const { progress } = this.kit.ctx;
+    GESTURES.forEach(([, , id], i) => {
+      this.gestureOwned[i] = progress?.owns(id) === true;
+      this.gestureOff[i]?.(!this.gestureOwned[i]);
+    });
   }
 
   private openTray(row: number): void {
@@ -172,12 +194,15 @@ export class PartyHud {
     const { flow, coop } = this.kit.ctx;
     if (flow?.state !== 'run' || !coop || event.repeat) return;
     if (event.code === 'KeyG') return this.openTray((this.keyRow + 1) % 3);
-    const n = this.keyRow > 0 ? /^(?:Digit|Numpad)([1-6])$/.exec(event.code) : null;
+    const n = this.keyRow > 0 ? /^(?:Digit|Numpad)([1-8])$/.exec(event.code) : null;
     if (!n) return;
+    const at = Number(n[1]) - 1;
+    // 7 and 8 are the gestures of the second row, for those who have them.
+    if (at >= EMOTES.length && (this.keyRow !== 2 || !this.gestureOwned[at - EMOTES.length])) return;
     // These numbers also light flares and drink tea.
     event.stopImmediatePropagation();
     if (this.keyRow === 1) this.ping(PINGS[Number(n[1]) - 1][0]);
-    else this.emote(EMOTES[Number(n[1]) - 1][0]);
+    else this.emote(at < EMOTES.length ? EMOTES[at][0] : GESTURES[at - EMOTES.length][0]);
   };
 
   /** Help and gather are here; everything else is where the player looks. */

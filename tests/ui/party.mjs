@@ -142,6 +142,21 @@ const SCREENS = {
       hud.show(true); hud.openTray(1); hud.update(1);
     });
   },
+  // The same with both wardrobe gestures earned: eight greetings in the tray.
+  async 'z-hud-gestures'(p) {
+    await p.evaluate(async () => {
+      T.social();
+      const hero = (slot, health, down) => ({ slot, health, down, fresh: true, x: __shikhar.player.position.x + 5 * slot, z: __shikhar.player.position.z, reviveProgress: 0 });
+      const party = T.party({ n: 2, phase: 'run', self: 1, heroes: [hero(0, 0.8, false)] });
+      __shikhar.coop = { host: false, self: 1, live: false, party, heroes: [], loaded() {} };
+      __shikhar.progress.unlockWardrobe();
+      document.querySelector('.sk').dataset.state = 'run';
+      document.querySelector('.sk-screen-host').style.visibility = 'hidden';
+      const { hud } = __shikharParty;
+      hud.show(true); hud.openTray(2); hud.update(1);
+      if (document.querySelectorAll('.skp-say-btn:not(.is-off)').length !== 14) throw new Error('the tray does not show fourteen buttons');
+    });
+  },
   async 'z-results'(p) {
     await p.evaluate(async () => {
       T.social(); const party = T.party({ n: 4, phase: 'results', self: 1 });

@@ -151,7 +151,9 @@ export class CoopSession {
 
   private showEmote(from: Slot, kind: Parameters<Signs['emote']>[1]): void {
     this.signs?.emote(from, kind);
-    if (kind === 'wave' || kind === 'cheer' || kind === 'thanks') this.figures.find((f) => f.slot === from)?.rig.gesture(kind === 'cheer' ? 'cheer' : 'wave');
+    const figure = this.figures.find((f) => f.slot === from);
+    if (kind === 'dance' || kind === 'snowball') figure?.rig.gesture(kind);
+    else if (kind === 'wave' || kind === 'cheer' || kind === 'thanks') figure?.rig.gesture(kind === 'cheer' ? 'cheer' : 'wave');
   }
 
   /** For the wheel of pings: marks the place for everyone, this player included. */
@@ -162,7 +164,10 @@ export class CoopSession {
   }
 
   emote(kind: Parameters<Signs['emote']>[1]): void {
-    if (this.run?.live) this.run.party.send('emote', { kind });
+    if (!this.run?.live) return;
+    this.run.party.send('emote', { kind });
+    // The sender's own climber does it too: teammates see the same on their screens.
+    if (kind === 'dance' || kind === 'snowball') this.ctx.player.gesture?.(kind);
   }
 
   // ------------------------------------------------------------ per frame

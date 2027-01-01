@@ -86,6 +86,25 @@ describe('the first runs', () => {
   });
 });
 
+describe('what is owned', () => {
+  it('is nothing at first, what was earned later, and everything in the owner\'s test build', () => {
+    const { meta } = setup();
+    expect(meta.owns('emote.dance')).toBe(false);
+    expect(meta.owns('emote.snowball')).toBe(false);
+    quick(meta, DAY);
+    quick(meta, DAY);
+    expect(meta.owns('jacket.marigold')).toBe(true);
+    expect(meta.owns('emote.dance')).toBe(false);
+    meta.unlockWardrobe();
+    for (const def of COSMETICS) expect(meta.owns(def.id), def.id).toBe(true);
+    expect(meta.camp(DAY).wardrobe.every((w) => w.owned)).toBe(true);
+    // Asked again it adds nothing twice.
+    meta.unlockWardrobe();
+    expect(meta.camp(DAY).wardrobe).toHaveLength(COSMETICS.length);
+    expect(meta.equip('emote', 'emote.dance')).toBe(true);
+  });
+});
+
 describe('end of a run', () => {
   it('asked twice, answers the same and pays once', () => {
     const { meta, save } = setup();

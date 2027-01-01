@@ -200,6 +200,10 @@ export interface MetaLayer {
   reroll(index: number, now: LocalDay): boolean;
   /** Wears a piece the player owns, or takes the slot off with null. */
   equip(slot: CosmeticSlot, id: string | null): boolean;
+  /** True when the player has earned this wardrobe piece. Cheap: reads only. */
+  owns(id: string): boolean;
+  /** The owner's own test build: every wardrobe piece is there to look at. Never called in a store build. */
+  unlockWardrobe(): void;
   perks(): Perks;
   /** What is worn, by slot. */
   readonly equipped: Readonly<Partial<Record<CosmeticSlot, string>>>;
@@ -759,6 +763,18 @@ export function createMeta(save: MetaSave, now: LocalDay): MetaLayer {
       dayRecord.rerolled = true;
       save.commit();
       return true;
+    },
+    owns(id) {
+      return state.cosmetics.includes(id);
+    },
+    unlockWardrobe() {
+      let added = false;
+      for (const def of COSMETICS) {
+        if (state.cosmetics.includes(def.id)) continue;
+        state.cosmetics.push(def.id);
+        added = true;
+      }
+      if (added) save.commit();
     },
     equip(slot, id) {
       fresh();

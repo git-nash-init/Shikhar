@@ -66,6 +66,7 @@ async function boot(): Promise<void> {
   } as unknown as GameContext;
 
   ctx.progress = connectProgress(ctx);
+  if (OWNER_PREVIEW) ctx.progress.unlockWardrobe();
   // Factories only store the context. Modules talk to each other from init() onwards.
   ctx.content = createContent(ctx);
   ctx.render = createRender(ctx, canvas);

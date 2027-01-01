@@ -552,7 +552,11 @@ to `MIGRATIONS`. Players from before this layer get names for their relics, cred
   than the 3 s above) are in `src/player/gestures.ts`; the camera steps back for both, and for sitting down, so that
   head and boots are seen. With "Reduce motion" it cuts instead of moving, the dance does not turn round and the ball leaves no puff.
   The ball is one mesh of 80 triangles, in the camp from the start, so no shader compiles at the first throw.
-  Teammates do not see these two: the signal sent between players has no kind for them. A future gesture without
+  Playing together, teammates see both: they are the seventh and eighth emote (`src/net/protocol.ts`), offered in the
+  signal tray only to a player who has earned them, and played by the sender's own climber and by the teammate's figure
+  (`Showing` in `src/player/gestures.ts`: it waits 0.8 s for the body to stand still, plays once, and ends when the body
+  does anything else). Each teammate's figure and the own hero get their snowball while the run loads. Checked by
+  `node scripts/gesture-test.mjs` with two pages. A future gesture without
   movement goes into `NO_MOVE` in `src/ui/wardrobe.ts`, which says so and does not let it be worn.
 - A hat replaces the climber's own headwear; hair on top is left out under it.
 - Gestures during a run. What friends see of each other (clothes, title, rank) is not sent yet; `coop:party` and

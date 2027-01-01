@@ -10,7 +10,7 @@ const PING_SECONDS = 6;
 const EMOTE_SECONDS = 3;
 /** Pictures instead of words, so they need no translation. */
 const PING_SIGNS: Record<PingKind, string> = { thisWay: '➜', help: '✚', wait: '✋', danger: '⚠', gather: '⌂', item: '★' };
-const EMOTE_SIGNS: Record<EmoteKind, string> = { nice: '👍', thanks: '🙏', wave: '👋', cheer: '🎉', sorry: '😅', tired: '😮‍💨' };
+const EMOTE_SIGNS: Record<EmoteKind, string> = { nice: '👍', thanks: '🙏', wave: '👋', cheer: '🎉', sorry: '😅', tired: '😮‍💨', dance: '💃', snowball: '❄️' };
 const SEGMENTS = 40;
 
 function picture(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void): THREE.CanvasTexture {

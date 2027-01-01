@@ -21,6 +21,8 @@ import {
 import { leaveTrail, outfitOf } from './outfit';
 import { Portraits } from './portraits';
 import { TeammateFigure } from './remoteHero';
+import { Showing } from './gestures';
+import { Snowball } from './snowball';
 
 const HURT_SECONDS = 0.3;
 const VAULT_SECONDS = 0.34;
@@ -88,6 +90,10 @@ export function createPlayer(ctx: GameContext): PlayerApi {
   let sinceLunge = 99;
   let triumph = 0;
   let summit = -1;
+  /** Playing together: a wardrobe gesture of the whole body. */
+  const show = new Showing();
+  /** Made while a party's run loads, with the teammates' figures: nothing is built at the first throw. */
+  let ownBall: Snowball | null = null;
   let braceTime = 0;
   let chased = false;
   let exhaled = false;
@@ -603,11 +609,16 @@ export function createPlayer(ctx: GameContext): PlayerApi {
       r.progress = clamp(summit / 1.5, 0, 1);
       r.setClip('cheer', 0.3);
     } else if (r.speed > 0.3) r.setClip('gait', 0.13);
-    else r.setClip('idle', 0.2);
+    else if (show.clip && state === 'idle') {
+      r.calm = ctx.save.data.settings.reduceMotion === true;
+      r.setClip(show.clip, 0.3);
+    } else r.setClip('idle', 0.2);
+    show.step(dt, r.showing);
 
     feel(r, dt, sprinting);
     seeFace(r);
     r.update(dt);
+    ownBall?.update(r, dt);
     object.rotation.y = facing;
 
     // Lantern light with a restless flame.
@@ -764,7 +775,23 @@ export function createPlayer(ctx: GameContext): PlayerApi {
       state = 'idle';
       control = true;
     },
+    get gesturing() {
+      return rig?.showing ? (rig.clip as 'dance' | 'snowball') : null;
+    },
+    gesture(kind: 'dance' | 'snowball'): void {
+      if (!rig || deadTime >= 0) return;
+      if (kind === 'snowball') {
+        if (!ownBall) return;
+        ownBall.start();
+      }
+      // Again from the start when asked twice.
+      if (rig.clip === kind) rig.setClip('idle', 0.1);
+      show.ask(kind);
+    },
     createRemoteHero(id: CharacterId): RemoteHero {
+      // The hero's own snowball comes with the party, while the run loads.
+      ownBall ??= new Snowball(ctx, heightAt);
+      ownBall.enter(ctx.render.scene);
       const made = new TeammateFigure(ctx, id, getMaterials());
       const dispose = made.dispose.bind(made);
       made.dispose = () => {
@@ -834,6 +861,8 @@ export function createPlayer(ctx: GameContext): PlayerApi {
       portraits.dispose();
       companion.hide();
       for (const extra of [...extraRigs]) extra.dispose();
+      ownBall?.dispose();
+      ownBall = null;
       rig?.dispose();
       rig = null;
       swoosh.geometry.dispose();

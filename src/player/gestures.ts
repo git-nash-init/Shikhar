@@ -329,3 +329,37 @@ export function snowball(p: P.Pose, t: number, shoulder: number): void {
   boot(p, 1, THROW_L, t, yaw);
   boot(p, -1, THROW_R, t, yaw);
 }
+
+/** A teammate is seen a moment late: this long a gesture waits for the body to stand still. */
+const SHOW_WAIT = 0.8;
+
+/**
+ * A wardrobe gesture asked for during a run. It waits a moment for the body to stand still,
+ * plays once from the start, and ends as soon as the body does anything else.
+ */
+export class Showing {
+  clip: 'dance' | 'snowball' | null = null;
+  private left = 0;
+  private wait = 0;
+  private begun = false;
+
+  ask(kind: 'dance' | 'snowball'): void {
+    this.clip = kind;
+    this.left = kind === 'dance' ? DANCE.loop * DANCE.rounds : SNOWBALL.end;
+    this.wait = SHOW_WAIT;
+    this.begun = false;
+  }
+
+  /** Once a frame, after the body has chosen what it does. `showing`: it is doing the gesture now. */
+  step(dt: number, showing: boolean): void {
+    if (!this.clip) return;
+    if (showing) {
+      this.begun = true;
+      if ((this.left -= dt) <= 0) this.clip = null;
+    } else if (this.begun || (this.wait -= dt) <= 0) this.clip = null;
+  }
+
+  stop(): void {
+    this.clip = null;
+  }
+}

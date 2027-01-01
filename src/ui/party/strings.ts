@@ -187,6 +187,8 @@ const TABLE: Record<string, [string, string]> = {
   'party.emote.cheer': ['Hooray', 'वाह'],
   'party.emote.sorry': ['Sorry', 'माफ़ करें'],
   'party.emote.tired': ['Tired', 'थक गए'],
+  'party.emote.dance': ['Dance', 'नाच'],
+  'party.emote.snowball': ['Snowball', 'बर्फ़ का गोला'],
   'party.pause.note': ['Your party climbs on while this is open. You can still be hurt.', 'यह खुला रहने पर भी दल चढ़ता रहेगा। आपको चोट लग सकती है।'],
   'party.pause.host': ['You are the host: the climb ends for everyone. All keep what they found.', 'आप मुखिया हैं: चढ़ाई सबके लिए खत्म होगी। जो मिला वह सबके पास रहेगा।'],
   'party.pause.guest': ['You leave the party. You keep what you found.', 'आप दल छोड़ देंगे। जो मिला वह आपके पास रहेगा।'],
