@@ -33,6 +33,27 @@ try {
     window.__shikhar.events.on('thrill:cinematic', (e) => window.__shown.push(e.kind));
   });
   const cdp = await context.newCDPSession(page);
+
+  const differs = await page.evaluate(async () => {
+    const [{ previewSource }, { readRoute }] = await Promise.all([import('/src/map/source.ts'), import('/src/map/route.ts')]);
+    const { world, gameplay } = window.__shikhar;
+    const { plan } = gameplay.run;
+    const found = {};
+    for (const step of previewSource(plan, found)) void step;
+    const marks = (features, centre) => {
+      const r = readRoute(plan, features, centre);
+      return [...r.landmarks, ...r.checkpoints].map((m) => `${m.kind ?? 'checkpoint'} ${Math.round(m.x)} ${Math.round(m.z)}`).sort();
+    };
+    const a = marks(found.features, found.source.centreX);
+    const b = marks(world.features, (z) => world.pathCenterX(z));
+    const out = [...a.filter((m) => !b.includes(m)).map((m) => `only preview: ${m}`), ...b.filter((m) => !a.includes(m)).map((m) => `only run: ${m}`)];
+    for (let z = 0; z < plan.length; z += 50) {
+      const d = Math.abs(found.source.centreX(z) - world.pathCenterX(z));
+      if (d > 0.1) out.push(`path off by ${d.toFixed(1)} at ${z}`);
+    }
+    return out;
+  });
+  check('the preview shows the same mountain as the run', differs.length === 0, differs.slice(0, 12).join(' | '));
   const isOpen = () => page.evaluate(() => window.__map.isOpen);
   const state = () => page.evaluate(() => window.__shikhar.flow.state);
   // Times are given, because this machine draws so slowly that a tap would count as a long press.
