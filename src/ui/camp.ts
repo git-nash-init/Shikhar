@@ -9,6 +9,7 @@ import { hasIcon, type IconName } from './icons';
 import { dialog, type Kit, type Modals } from './kit';
 import { difficultyPips } from './logic';
 import { journey } from './menus';
+import type { PartyGate } from './party/gate';
 import type { SettingsUi } from './settings';
 import { Slider } from './slider';
 
@@ -79,6 +80,7 @@ export class CampScreen {
     private kit: Kit,
     private modals: Modals,
     private settings: SettingsUi,
+    private party: PartyGate,
   ) {}
 
   /** Called when the camp is entered: a new line of talk for each character. */
@@ -136,6 +138,7 @@ export class CampScreen {
       }),
       kit.heading('h1', t('ui.camp.title')),
       this.talk,
+      this.party.entry('camp'),
       this.chip,
       kit.button({ action: 'settings', icon: 'gear', aria: t('ui.settings'), className: 'sk-round', sound: 'uiOpen', onTap: () => this.settings.openSettings() }),
     );

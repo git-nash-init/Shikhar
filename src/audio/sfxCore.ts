@@ -1,5 +1,6 @@
 /** The interface, footsteps, the hero, items and hazards: the contract's everyday sounds. */
 import type { SfxId } from '../core/types';
+import type { PartySfxId } from './sfxParty';
 import type { SfxSpec } from './sfxTypes';
 import { bell, BOWL_PARTIALS, grains, knock, noise, thud, tone, voiceBox, whoosh, type Patch } from './synth';
 
@@ -26,8 +27,8 @@ function step(p: Patch, f: Foot): void {
   noise(p, { at: 0.01, gain: 0.05, attack: 0.05, decay: 0.09, filter: { type: 'highpass', freq: 3800 + p.rand() * 1500 } });
 }
 
-/** The six newer interface sounds live with the rest of that family in sfxExtra. */
-type CoreSfxId = Exclude<SfxId, 'uiTab' | 'uiOpen' | 'uiClose' | 'uiSelect' | 'uiTick' | 'uiLocked'>;
+/** The six newer interface sounds live with the rest of that family in sfxExtra, a party's in sfxParty. */
+type CoreSfxId = Exclude<SfxId, PartySfxId | 'uiTab' | 'uiOpen' | 'uiClose' | 'uiSelect' | 'uiTick' | 'uiLocked'>;
 
 export const CORE_SFX: Record<CoreSfxId, SfxSpec> = {
   // ------------------------------------------------------------ interface

@@ -4,6 +4,7 @@ import { drawnFace, ridge } from './art';
 import { h, iconEl, type Child } from './dom';
 import type { IconName } from './icons';
 import { formatNumber, prettifyId } from './logic';
+import type { PartyUi } from './party';
 
 export interface UiPrefs {
   sprintToggle: boolean;
@@ -38,6 +39,8 @@ export class Kit {
   private lastTick = 0;
   /** Route whose vista the loading screen shows; null means the way back to camp. */
   loadingRoute: RouteId | null = null;
+  /** The screens of playing together, once they have been loaded. */
+  party: PartyUi | null = null;
 
   constructor(readonly ctx: GameContext) {}
 

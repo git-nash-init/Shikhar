@@ -200,10 +200,14 @@ whether purchase history must be declared. You are responsible for the answers.
 - **Advertising ID:** yes, used for advertising, analytics and fraud prevention.
 - **Target audience:** 13 and over (age groups 13-15, 16-17 and 18+). Do not include children; that
   brings the Families rules, which this setup is not configured for.
-- **Data safety:** the app collects and shares data (through Google's SDKs). Data is encrypted in
-  transit. Collection is required, not optional, and not only processed temporarily. The game has
-  no account and sends nothing to the developer, so there is no account or developer-held data to
-  request deletion of.
+- **Data safety:** the app collects and shares data (through Google's SDKs), and collects data itself
+  when a player uses "Play with friends". Data is encrypted in transit. Collection by the SDKs is
+  required; collection for playing with friends is optional. Neither is only processed temporarily.
+- **Account and data deletion:** playing with friends creates an anonymous identity, so answer that
+  users can ask for deletion. In the app: **Settings > Delete my multiplayer data**, at once. Google
+  also asks for a **web address**: give the address of the privacy policy, whose section "Playing with
+  friends" says how to ask without the app. The same button in the web version deletes only the
+  identity of that browser, not that of a phone. Answering such e-mails is your task.
 
 | Data type | Collected and shared | Purposes |
 |---|---|---|
@@ -211,12 +215,22 @@ whether purchase history must be declared. You are responsible for the answers.
 | App interactions | yes | advertising, analytics, fraud prevention |
 | Crash logs and diagnostics | yes | analytics, fraud prevention |
 | Device or other IDs (advertising ID, app set ID) | yes | advertising, analytics, fraud prevention |
+| Name (the name typed for playing with friends) | collected, not shared; optional | app functionality |
+| User IDs (random identity, friend code) | collected, not shared; optional | app functionality |
+| Other actions (friends, presence, reports, invitations) | collected, not shared; optional | app functionality |
 
   Payments are handled by Google Play; the app never sees card details.
 - **Privacy policy:** required. Host the policy text on a public web page and give Play its address.
 - **Permissions in the built app:** internet, network state, advertising ID, vibration, Play
-  billing, plus the ads-related permissions Google's SDK adds. The game asks the player for none of
-  them.
+  billing, camera, plus the ads-related permissions Google's SDK adds. The game asks the player only
+  for the camera, and only when they tap "Scan" to read a friend's QR code. Pictures are read on the
+  phone and never sent, so the camera is not a data type to declare. The camera is marked as not
+  required, so that phones without one can install the game.
+- **Content rating:** answer "users can interact" with yes: names are visible to others, and players
+  send ready-made signs and greetings. There is no chat. Players can report and block friends and
+  whoever sends them a request; a host can remove anyone from a party.
+- **Sharing with other players:** a name, and in a direct connection the internet address, reach the
+  other players of a party. Google does not count data sent at the user's own action as "shared".
 
 **Backups.** Game progress is not backed up to a Google account and does not move to a new phone.
 The Remove Ads purchase does come back through "Restore purchase", because Google Play remembers it.

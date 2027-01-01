@@ -220,6 +220,7 @@ export class RunOverUi {
     }
     if (this.tipKey) extras.append(h('p', 'sk-tip', iconEl('bulb'), h('span', '', h('b', 'sk-sr', t('ui.tip')), t(this.tipKey))));
 
+    const shared = kit.party?.results();
     const score = h('strong', 'sk-num');
     count(score, result.score, (n) => kit.num(n), 1000, 200);
     const screen = h(
@@ -238,18 +239,18 @@ export class RunOverUi {
           h('div', 'sk-climbed', this.climbBar(climbed / 100), h('small', 'sk-num', t('ui.revive.kept', { p: climbed }))),
           h('div', `sk-score${result.isBest ? ' is-best' : ''}`, h('small', '', t('ui.result.score')), score, result.isBest ? h('em', '', iconEl('trophy'), t('ui.result.best')) : null),
         ),
-        h('div', 'sk-results-side sk-scroll', tiles, extras),
+        h('div', 'sk-results-side sk-scroll', shared?.tally, tiles, extras),
         h(
           'div',
           'sk-actions',
           kit.button({ action: 'to-camp', icon: 'tent', label: t('ui.result.camp'), onTap: once(() => kit.ctx.flow.toCamp()) }),
           kit.button({
             action: 'retry',
-            icon: 'replay',
-            label: t('ui.result.retry'),
+            icon: shared?.again ? 'friends' : 'replay',
+            label: shared?.again ?? t('ui.result.retry'),
             className: 'sk-primary sk-hero',
             onTap: once(() => {
-              kit.loadingRoute = result.routeId;
+              if (!shared) kit.loadingRoute = result.routeId;
               return kit.ctx.flow.retry();
             }),
           }),

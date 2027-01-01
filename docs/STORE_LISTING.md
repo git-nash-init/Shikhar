@@ -33,7 +33,8 @@ Features
 - Full-screen ads appear only after a run has ended, never during play.
 - Optional: watch an ad to revive once, if you choose to.
 - A one-time purchase removes ads.
-- Plays offline. No account and no sign-in.
+- Plays offline. Alone, you need no account and no sign-in.
+- Play with up to three friends: by friend code, by room code, or on the same Wi-Fi.
 - Four climbers, each with their own strengths.
 - Monsters and obstacles: yetis, wolves, frost wraiths, crevasses, avalanches and more, with readable warnings before they strike.
 - Five routes. Each one opens when you reach the pass on the route before.
@@ -53,7 +54,7 @@ Version 1.0: first release, with four climbers, five routes, monsters, obstacles
 
 ```text
 Category: Adventure
-Suggested tags (choose from the Play Console list where they exist): Adventure, Survival, Offline, Single player, 3D
+Suggested tags (choose from the Play Console list where they exist): Adventure, Survival, Offline, Single player, Multiplayer, 3D
 ```
 
 ## Hindi
@@ -82,7 +83,8 @@ Suggested tags (choose from the Play Console list where they exist): Adventure, 
 - पूरी-स्क्रीन विज्ञापन सिर्फ़ सफ़र ख़त्म होने के बाद आते हैं, खेल के बीच में नहीं।
 - चाहें तो विज्ञापन देखकर एक बार दोबारा जी उठने का विकल्प भी है।
 - एक बार की ख़रीद से विज्ञापन हट जाते हैं।
-- बिना इंटरनेट के चलता है। कोई खाता या साइन-इन नहीं।
+- बिना इंटरनेट के चलता है। अकेले खेलने के लिए न खाता चाहिए, न साइन-इन।
+- तीन दोस्तों तक के साथ खेलिए: फ़्रेंड कोड से, कमरे के कोड से, या एक ही वाई-फ़ाई पर।
 - चार पर्वतारोही, हर एक की अपनी ख़ूबी के साथ।
 - जीव और रुकावटें: येति, भेड़िये, पाले के साये, दरारें, हिमस्खलन और भी बहुत कुछ, जो वार से पहले साफ़ इशारा देते हैं।
 - पाँच रास्ते। हर एक तब खुलता है जब आप उससे पहले वाले रास्ते का दर्रा पार करते हैं।
@@ -102,5 +104,5 @@ Suggested tags (choose from the Play Console list where they exist): Adventure, 
 
 ```text
 श्रेणी: Adventure (एडवेंचर)
-सुझाए गए टैग (Play Console की सूची में से चुनिए): Adventure, Survival, Offline, Single player, 3D
+सुझाए गए टैग (Play Console की सूची में से चुनिए): Adventure, Survival, Offline, Single player, Multiplayer, 3D
 ```

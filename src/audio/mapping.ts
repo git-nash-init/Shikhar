@@ -105,6 +105,7 @@ export const DIPS: Partial<Record<AnySfxId, readonly [depth: number, seconds: nu
   wraith: [0.2, 0.8],
   hurt: [0.25, 0.3],
   death: [0.5, 1.5],
+  partyDowned: [0.3, 0.8],
   avalanche: [0.4, 2.5],
   rockfall: [0.25, 1],
   iceCrack: [0.25, 0.5],

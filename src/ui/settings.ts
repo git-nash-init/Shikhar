@@ -7,6 +7,7 @@ import { h, iconEl } from './dom';
 import type { IconName } from './icons';
 import { dialog, type Kit, type Modals } from './kit';
 import { snapTo } from './logic';
+import type { PartyGate } from './party/gate';
 import { fullscreenOffered, watchFullscreen } from './screenmode';
 
 export class SettingsUi {
@@ -22,6 +23,7 @@ export class SettingsUi {
     private kit: Kit,
     private modals: Modals,
     private toast: (key: string) => void,
+    private party: PartyGate,
   ) {}
 
   /** The renderer moved to another tier, by hand or by itself. */
@@ -362,6 +364,7 @@ export class SettingsUi {
     );
     // Never offer a wipe while an expedition is in progress.
     if (ctx.flow.state === 'menu' || ctx.flow.state === 'camp') {
+      links.append(kit.button({ action: 'party-delete', label: t('party.delete'), onTap: () => this.party.show('delete') }));
       links.append(kit.button({ action: 'reset-progress', label: t('ui.set.reset'), className: 'sk-danger', onTap: () => this.confirmReset(1) }));
     }
     body.append(group('shield', t('ui.set.purchases'), this.storeBlock(), links));
@@ -404,7 +407,7 @@ export class SettingsUi {
     ctx.save.reset();
     ctx.save.data.settings = settings;
     ctx.save.data.adsRemoved = adsRemoved;
-    for (const name of ['ui', 'monetization']) if (modules[name]) ctx.save.data.modules[name] = modules[name];
+    for (const name of ['ui', 'monetization', 'party']) if (modules[name]) ctx.save.data.modules[name] = modules[name];
     ctx.save.flush();
     this.modals.clear();
     ctx.events.emit('meta:changed', {});

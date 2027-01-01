@@ -95,6 +95,8 @@ export class CoopSession {
     const run = (this.run = new SharedRun(this.ctx, party));
     run.onPrepare = () => this.prepare(run);
     run.onLoaded = () => this.signs?.reveal(false);
+    run.onPing = (kind, x, z) => this.ping(kind, x, z);
+    run.onEmote = (kind) => this.emote(kind);
     void this.ctx.flow.startCoopRun?.(run).then(() => {
       if (this.run !== run || this.ctx.coop !== run) return;
       this.built = true;
