@@ -7,6 +7,9 @@
  *   local    two texts are copied from one page and pasted into the other
  *   failures removed by the host, the host leaves, no internet: each with its message and a way on
  *
+ * With --relay (and room) the two browsers are kept from finding a direct way to each other, as on some
+ * mobile networks, so that everything passes through the online service.
+ *
  * Nothing is called in the game to get there: everything is pressed and typed. Only the run itself
  * is cut short. Both test players are deleted in the end through Settings; whatever was left by a
  * failure is deleted with its own sign-in, and the service is asked whether anyone remains.
@@ -19,7 +22,8 @@ import { createServer } from 'vite';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const here = dirname(fileURLToPath(import.meta.url));
-const named = process.argv.slice(2);
+const relay = process.argv.includes('--relay');
+const named = process.argv.slice(2).filter((a) => a !== '--relay');
 const wants = (part) => named.length === 0 || named.includes(part);
 mkdirSync('shots', { recursive: true });
 const checks = [];
@@ -46,6 +50,15 @@ async function player(who) {
     const body = await r.json().catch(() => null);
     if (body?.access_token) signIns.set(body.user?.id, { token: body.access_token, key: r.request().headers().apikey, origin: new URL(r.url()).origin });
   });
+  if (relay) {
+    await context.addInitScript(() => {
+      RTCPeerConnection.prototype.addIceCandidate = async () => undefined;
+      const set = RTCPeerConnection.prototype.setRemoteDescription;
+      RTCPeerConnection.prototype.setRemoteDescription = function (d) {
+        return set.call(this, { type: d.type, sdp: d.sdp.replace(/^a=candidate:.*\r?\n/gm, '') });
+      };
+    });
+  }
   const page = await context.newPage();
   page.setDefaultTimeout(30_000);
   page.who = who;
@@ -213,6 +226,7 @@ async function room() {
   check('the countdown shows on both', (await sees(a, '.skp-countdown.is-on', 5000)) && (await sees(b, '.skp-countdown.is-on', 5000)));
   const on = await Promise.all([a, b].map((p) => until(p, '__shikhar.coop?.live', 240_000)));
   check('the run starts by itself for both', on.every(Boolean), JSON.stringify(await a.evaluate(() => __shikhar.net.party?.stats)));
+  if (relay) check('through the relay', (await b.evaluate(() => __shikhar.net.party.stats.route)) === 'relay');
   await wait(1200);
   check('each sees the other in the display', (await words(a, '.skp-mate.is-on b')) === 'बिनोद टेस्ट' && (await words(b, '.skp-mate.is-on b')) === 'Test Asha');
 

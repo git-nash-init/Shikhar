@@ -424,7 +424,7 @@ address**: the web version deletes only the identity of that browser, so the pol
 | `node scripts/net-test.mjs` | Two real browser pages over real WebRTC, by room code and by the two local texts (`--slow`: the answer is scanned 40 s later). No special browser flags |
 | the same with `--no-network` | A real browser without any network address: falls back to the relay; local mode says why it cannot work |
 | `node scripts/coop-test.mjs` (`--players 4` measures traffic and cost) | The whole game in two or four pages: same mountain and creatures, blows, kills, falling and helping up, rockfall, stampede, yeti, all down, summit, back to the lobby |
-| `node scripts/party-test.mjs` | The same through the menus only, in two separate browsers on the **live** service: name, room code, link, a run with its results, friends, invitation, request to join, the two local texts; then both players delete themselves and the service is asked whether anyone remains |
+| `node scripts/party-test.mjs` | The same through the menus only, in two separate browsers on the **live** service: name, room code, link, a run with its results, friends, invitation, request to join, the two local texts; then both players delete themselves and the service is asked whether anyone remains. With `room --relay` the direct way is blocked and the whole run goes through the live relay |
 | `tests/coop/` | The same rules with two games and the loopback transport, without pictures |
 | `bash supabase/tests/run.sh` | The database rules: 49 checks as strangers, friends and blocked players |
 
